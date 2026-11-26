@@ -1,5 +1,6 @@
 //! Batched live-event persistence for deferred seccomp observations.
 
+use process_identity::ProcessIdentityLookup;
 use std::collections::{BTreeMap, BTreeSet};
 
 use collector_event::{RawCollectorEvent, RawObservationPayload};
@@ -57,9 +58,8 @@ impl StorageAttachService {
                     .insert(record.identity, record.clone());
             }
             let parent = parent.map(|(identity, _)| identity);
-            let applied =
-                RuntimeProcessEventApplier::new(trace_runtime, &mut self.process_registry)
-                    .apply(&raw_event, process, parent)?;
+            let applied = RuntimeProcessEventApplier::new(trace_runtime, &mut self.processes)
+                .apply(&raw_event, process, parent)?;
             let matched = applied.matched;
             if let Some(matched) = &matched {
                 self.attach_mcp_stdio_client_identity(
@@ -388,11 +388,11 @@ impl StorageAttachService {
         else {
             return;
         };
-        let Some(client) = self.process_registry.active_host_pid(client_host_pid) else {
+        let Some(client) = self.processes.active_host_pid(client_host_pid) else {
             return;
         };
         let Some(host) = self
-            .process_registry
+            .processes
             .record(client)
             .and_then(|record| record.host.as_ref())
         else {

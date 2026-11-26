@@ -38,48 +38,42 @@ class ActivityAnomalyTask:
     def run(self) -> dict[str, TestResult]:
         marker = f"ACTRAIL_ACTIVITY_RESPONSE_{secrets.token_hex(CASE_CONSTANTS.response_marker_random_bytes).upper()}"
         trace_name = f"activity-anomaly-{secrets.token_hex(CASE_CONSTANTS.trace_random_bytes)}"
-        self._test_context.report_progress(
-            "Run the task with a real Agent",
-            "running deterministic three-turn activity through real Xiaoo",
-        )
-        self._environment.start_provider(marker)
-        trace_id, reply = self._environment.run_xiaoo(trace_name)
-        self._wait_terminal(trace_id)
-        document = self._wait_for_scenario(trace_id, reply)
-        results = {
-            "real-agent-scenario": TestResult(
+        with self._test_context.step("Run the task with a real Agent"):
+            self._environment.start_provider(marker)
+            trace_id, reply = self._environment.run_xiaoo(trace_name)
+            self._wait_terminal(trace_id)
+            document = self._wait_for_scenario(trace_id, reply)
+            results = {
+                "real-agent-scenario": TestResult(
+                    TestStatus.PASSED,
+                    f"trace-{trace_id} captured three real LLM turns and two Bash tools",
+                )
+            }
+
+        with self._test_context.step("Wait for activity alerts") as progress_step:
+            api_alerts, database_alerts = self._wait_for_stable_alerts(trace_id)
+            results["three-alerts"] = TestResult(
                 TestStatus.PASSED,
-                f"trace-{trace_id} captured three real LLM turns and two Bash tools",
+                "request growth, response growth, and command duration each alerted once",
             )
-        }
+            progress_step.details['three-alerts'] = results['three-alerts']
 
-        self._test_context.report_progress(
-            "Wait for activity alerts",
-            "waiting for exactly one alert from each activity rule",
-        )
-        api_alerts, database_alerts = self._wait_for_stable_alerts(trace_id)
-        results["three-alerts"] = TestResult(
-            TestStatus.PASSED,
-            "request growth, response growth, and command duration each alerted once",
-        )
+        with self._test_context.step("Check alerts against recorded actions") as progress_step:
+            self._assert_api_database_match(api_alerts, database_alerts)
+            self._assert_alert_evidence(trace_id, trace_name, document, api_alerts)
+            results["real-action-evidence"] = TestResult(
+                TestStatus.PASSED,
+                "all alert findings resolve to real captured actions and call links",
+            )
+            progress_step.details['real-action-evidence'] = results['real-action-evidence']
 
-        self._test_context.report_progress(
-            "Check alerts against recorded actions",
-            "checking every alert finding against captured actions and LLM links",
-        )
-        self._assert_api_database_match(api_alerts, database_alerts)
-        self._assert_alert_evidence(trace_id, trace_name, document, api_alerts)
-        results["real-action-evidence"] = TestResult(
-            TestStatus.PASSED,
-            "all alert findings resolve to real captured actions and call links",
-        )
-
-        self._assert_plugin_health()
-        results["plugin-health"] = TestResult(
-            TestStatus.PASSED,
-            "plugin is active, consumed records, and reports no runtime error",
-        )
-        return results
+            self._assert_plugin_health()
+            results["plugin-health"] = TestResult(
+                TestStatus.PASSED,
+                "plugin is active, consumed records, and reports no runtime error",
+            )
+            progress_step.details['plugin-health'] = results['plugin-health']
+            return results
 
     def _wait_terminal(self, trace_id: int) -> None:
         deadline = time.monotonic() + self._environment.activity_config.alert_timeout_seconds

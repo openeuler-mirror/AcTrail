@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tests.e2e.common.core import TestRunDirectories, TestCase, TestResult, TestStatus
+from tests.e2e.common.core import TestRunDirectories, TestCase, TestResult
 from tests.e2e.common.runner import TestingContextSingleton
 
 from .config import AlertForwardingRegressionConfig
@@ -19,27 +19,16 @@ class AlertForwardingCase(TestCase):
         self._environment: AlertForwardingEnvironment | None = None
 
     def run(self, test_context: TestingContextSingleton) -> TestResult:
-        results: dict[str, TestResult] = {}
-        try:
-            test_context.report_progress(
-                "Start the observation services",
-                "starting isolated daemon, auto-launched proxy, and real alert plugin",
-            )
-            self._environment = AlertForwardingEnvironment(
-                self._config,
-                test_context.output,
-            )
-            self._environment.prepare()
-            results.update(
-                AlertForwardingScenario(self._environment, test_context).run()
-            )
-        except Exception as error:
-            results["failure"] = TestResult(TestStatus.FAILED, str(error))
-        return TestResult(
-            TestStatus.COMPOSITE,
-            "real alert forwarding path",
-            results,
-        )
+        with test_context.case("real alert forwarding path") as case:
+            with case.step("Start the observation services"):
+                self._environment = AlertForwardingEnvironment(
+                    self._config,
+                    test_context.output,
+                )
+                self._environment.prepare()
+            results = AlertForwardingScenario(self._environment, test_context).run(case)
+            case.result.details.update(results)
+        return case.result
 
     def cleanup(self, test_context: TestingContextSingleton) -> TestResult | None:
         del test_context

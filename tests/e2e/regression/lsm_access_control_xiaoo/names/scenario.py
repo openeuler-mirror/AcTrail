@@ -47,25 +47,26 @@ class FileNamesScenario(FileSemanticsScenario):
             try:
                 for phase in self.phases:
                     self.wait(self.root / f"ready-{phase}", agent)
-                    context.report_progress({
+                    with context.step({
                         'initial': 'Check rename and link access before policy changes',
                         'source': 'Check source permissions for rename and link',
                         'target': 'Check destination permissions for rename and link',
                         'overwrite': 'Check permissions when overwriting a destination',
                         'restore': 'Check rename and link access after restoring permissions',
-                    }[phase], "real Xiaoo checks rename/link names and objects")
-                    self.prepare(phase)
-                    (self.root / f"go-{phase}").touch()
-                    destination = self.root / f"result-{phase}.json"
-                    self.wait(destination, agent)
-                    document = json.loads(destination.read_text())
-                    if str(case._xiaoo) not in {p["executable"] for p in document["processes"]}:
-                        raise AssertionError("workload did not descend from real Xiaoo")
-                    for name, observed in document["operations"].items():
-                        denied = phase in ("source", "target") or (phase == "overwrite" and name == "replace")
-                        if observed["allowed"] == denied or (denied and observed["errno"] not in (errno.EACCES, errno.EPERM)):
-                            raise AssertionError(f"{phase}/{name}: {observed}")
-                    phases[phase] = TestResult(TestStatus.PASSED, "syscall results, file names, contents and inodes verified")
+                    }[phase]) as progress_step:
+                        self.prepare(phase)
+                        (self.root / f"go-{phase}").touch()
+                        destination = self.root / f"result-{phase}.json"
+                        self.wait(destination, agent)
+                        document = json.loads(destination.read_text())
+                        if str(case._xiaoo) not in {p["executable"] for p in document["processes"]}:
+                            raise AssertionError("workload did not descend from real Xiaoo")
+                        for name, observed in document["operations"].items():
+                            denied = phase in ("source", "target") or (phase == "overwrite" and name == "replace")
+                            if observed["allowed"] == denied or (denied and observed["errno"] not in (errno.EACCES, errno.EPERM)):
+                                raise AssertionError(f"{phase}/{name}: {observed}")
+                        phases[phase] = TestResult(TestStatus.PASSED, "syscall results, file names, contents and inodes verified")
+                        progress_step.details[str(phase)] = phases[phase]
                 trace = agent.result(timeout=case._config.launch_timeout_seconds)
                 required = {f"names-{phase}-{name}": "deny" for phase in ("source", "target") for name in self.cases}
                 required["names-overwrite-replace"] = "deny"

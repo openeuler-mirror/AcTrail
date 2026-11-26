@@ -7,7 +7,7 @@ use linux_platform::process_seccomp::KernelProcessSyscall;
 use model_core::ids::TraceId;
 use model_core::process::ProcessIdentity;
 use plugin_system::{CommandExecutionContext, ControlActorProcessIdentity};
-use process_identity::ProcessIdentityManager;
+use process_identity::ProcessIdentityLookup;
 use sha2::{Digest, Sha256};
 
 use crate::services::identity::{ControlActorIdentityResolver, ResolvedTraceProcess};
@@ -96,7 +96,7 @@ impl ExecNotificationContext {
     pub(super) fn capture(
         listener_trace_id: TraceId,
         resolved: ResolvedTraceProcess,
-        process_registry: &ProcessIdentityManager,
+        processes: &dyn ProcessIdentityLookup,
         notification: &libc::seccomp_notif,
         path_max_bytes: u32,
     ) -> Result<Option<Self>, ExecCaptureError> {
@@ -118,7 +118,7 @@ impl ExecNotificationContext {
             .into());
         }
         let process = resolved.process;
-        let mut actor = ControlActorIdentityResolver::new(process_registry)
+        let mut actor = ControlActorIdentityResolver::new(processes)
             .resolve(process)
             .map_err(|error| format!("{}: {}", error.code, error.message))?;
         actor.task_id = Some(notification.pid);

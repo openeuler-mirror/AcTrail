@@ -57,10 +57,7 @@ class FileSemanticsScenario:
                     details = str(error) + (log.read_text() if log.exists() else "")
                     if "requires access_control.file.open backend lsm" not in details:
                         raise
-                    context.report_progress({
-                        'fanotify': 'Check rejection of static read rules with fanotify',
-                        'open-disabled': 'Check rejection of static read rules with open enforcement disabled',
-                    }[mode], "static read rule rejected at admission")
+                    context.output.line('static read rule rejected at admission')
                 else:
                     runtime.stop()
                     raise AssertionError(f"{mode} accepted an unsupported static read rule")
@@ -106,7 +103,7 @@ class FileSemanticsScenario:
             try:
                 for phase in self.phases:
                     self.wait(self.root / f"ready-{phase}", agent)
-                    context.report_progress({
+                    with context.step({
                         'empty': 'Check file access without operation rules',
                         'open': 'Check file open permissions',
                         'write': 'Check file write permissions',
@@ -114,35 +111,36 @@ class FileSemanticsScenario:
                         'delete': 'Check file deletion permissions',
                         'attr': 'Check file attribute permissions',
                         'restore': 'Check file access after restoring permissions',
-                    }[phase], "real Xiaoo checks independent file permissions")
-                    rules = [] if phase in ("empty", "restore") or (not lsm and phase != "open") else [{
-                        "rule_id": f"semantics-{phase}", "operation": phase, "decision": "deny",
-                        "path": f"{self.root}/remove/**" if phase == "delete" else str(self.root / "protected"), "priority": 20,
-                    }]
-                    document = {"rules": rules}
-                    if lsm and phase == "write":
-                        rules.append({"rule_id": "semantics-truncate", "operation": "write",
-                                      "decision": "deny", "path": str(self.root / "truncate"), "priority": 20})
-                    if resources and phase == "write":
-                        rules.extend({"rule_id": f"resource-{label}", "operation": "open",
-                                      "decision": "allow", "path": str(path), "priority": 20}
-                                     for label, path in (("long", resources.long), ("short", resources.short)))
-                    dynamic = case._dynamic
-                    updated = dynamic.api.update_config(dynamic.owner("file"), document)
-                    if updated.get("config") != document:
-                        raise AssertionError(f"publication failed: {updated}")
-                    before = (self.root / "protected").read_bytes()
-                    (self.root / "truncate").write_bytes(b"t" * 4096)
-                    for name in ("absolute", "relative"):
-                        (self.root / "remove" / name).write_text("delete me")
-                    (self.root / f"go-{phase}").touch()
-                    destination = self.root / f"result-{phase}.json"
-                    self.wait(destination, agent)
-                    document = json.loads(destination.read_text())
-                    self.verify(phase, document, before)
-                    if resources:
-                        resources.verify(document["resources"])
-                    phases[phase] = TestResult(TestStatus.PASSED, "content access, mappings, deletion, attributes and truncation verified")
+                    }[phase]) as progress_step:
+                        rules = [] if phase in ("empty", "restore") or (not lsm and phase != "open") else [{
+                            "rule_id": f"semantics-{phase}", "operation": phase, "decision": "deny",
+                            "path": f"{self.root}/remove/**" if phase == "delete" else str(self.root / "protected"), "priority": 20,
+                        }]
+                        document = {"rules": rules}
+                        if lsm and phase == "write":
+                            rules.append({"rule_id": "semantics-truncate", "operation": "write",
+                                          "decision": "deny", "path": str(self.root / "truncate"), "priority": 20})
+                        if resources and phase == "write":
+                            rules.extend({"rule_id": f"resource-{label}", "operation": "open",
+                                          "decision": "allow", "path": str(path), "priority": 20}
+                                         for label, path in (("long", resources.long), ("short", resources.short)))
+                        dynamic = case._dynamic
+                        updated = dynamic.api.update_config(dynamic.owner("file"), document)
+                        if updated.get("config") != document:
+                            raise AssertionError(f"publication failed: {updated}")
+                        before = (self.root / "protected").read_bytes()
+                        (self.root / "truncate").write_bytes(b"t" * 4096)
+                        for name in ("absolute", "relative"):
+                            (self.root / "remove" / name).write_text("delete me")
+                        (self.root / f"go-{phase}").touch()
+                        destination = self.root / f"result-{phase}.json"
+                        self.wait(destination, agent)
+                        document = json.loads(destination.read_text())
+                        self.verify(phase, document, before)
+                        if resources:
+                            resources.verify(document["resources"])
+                        phases[phase] = TestResult(TestStatus.PASSED, "content access, mappings, deletion, attributes and truncation verified")
+                        progress_step.details[str(phase)] = phases[phase]
                 trace = agent.result(timeout=case._config.launch_timeout_seconds)
                 required = self.phases[1:-1] if lsm else ("open",)
                 audits = {f"semantics-{op}": "deny" for op in required}

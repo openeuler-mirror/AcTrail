@@ -16,7 +16,7 @@ use plugin_system::{
     NetworkPolicyMatchDryRunRequest, NetworkPolicyMatchDryRunResult, NetworkPolicyRulesApplyGrant,
     PluginRuntimeError,
 };
-use process_identity::ProcessIdentityManager;
+use process_identity::ProcessIdentityLookup;
 use trace_runtime::registry::TraceRuntime;
 
 use super::alerts::NetworkBoundaryAlerts;
@@ -153,7 +153,7 @@ impl NetworkControlService {
         &self,
         listener_trace_id: TraceId,
         trace_runtime: &TraceRuntime,
-        process_registry: &ProcessIdentityManager,
+        processes: &dyn ProcessIdentityLookup,
         prepared_process: Result<ResolvedTraceProcess, String>,
         notification: &libc::seccomp_notif,
         continuation: &mut NotificationContinuation,
@@ -205,7 +205,7 @@ impl NetworkControlService {
             NetworkConnectContext::capture(
                 listener_trace_id,
                 resolved,
-                process_registry,
+                processes,
                 notification.pid,
                 notification.data.args[0],
                 remote.clone(),
@@ -218,7 +218,7 @@ impl NetworkControlService {
                     backend_ref,
                     listener_trace_id,
                     trace_runtime,
-                    process_registry,
+                    processes,
                     notification,
                     &remote,
                     continuation,
@@ -252,7 +252,7 @@ impl NetworkControlService {
                     NetworkDecisionSource::Default,
                     elapsed_us(started_at),
                 )
-                .build(process_registry)?,
+                .build(processes)?,
             ]);
         };
         match rule.decision {
@@ -270,12 +270,12 @@ impl NetworkControlService {
                 if !audit_enabled {
                     return Ok(Vec::new());
                 }
-                Ok(vec![audit.build(process_registry)?])
+                Ok(vec![audit.build(processes)?])
             }
             NetworkPolicyDecision::Gray => self.handle_gray(
                 backend_ref,
                 plugins,
-                process_registry,
+                processes,
                 context,
                 rule,
                 continuation,
@@ -307,7 +307,7 @@ impl NetworkControlService {
         backend_ref: &Arc<Mutex<NetworkControlBackend>>,
         listener_trace_id: TraceId,
         trace_runtime: &TraceRuntime,
-        process_registry: &ProcessIdentityManager,
+        processes: &dyn ProcessIdentityLookup,
         notification: &libc::seccomp_notif,
         remote: &NetworkRemote,
         continuation: &mut NotificationContinuation,
@@ -344,7 +344,7 @@ impl NetworkControlService {
             notification.data.args[0],
             config.failure_decision,
             error,
-            process_registry,
+            processes,
         )?])
     }
 
@@ -353,7 +353,7 @@ impl NetworkControlService {
         &self,
         backend_ref: &Arc<Mutex<NetworkControlBackend>>,
         plugins: &ControlPluginRuntime,
-        process_registry: &ProcessIdentityManager,
+        processes: &dyn ProcessIdentityLookup,
         context: NetworkConnectContext,
         rule: StoredNetworkRule,
         continuation: &mut NotificationContinuation,
@@ -394,7 +394,7 @@ impl NetworkControlService {
             if !audit_enabled {
                 return Ok(Vec::new());
             }
-            return Ok(vec![audit.build(process_registry)?]);
+            return Ok(vec![audit.build(processes)?]);
         }
         let Some((target_instance_index, instance_limit)) =
             plugins.active_instance_registration(&target)
@@ -402,7 +402,7 @@ impl NetworkControlService {
             return immediate_gray_fallback(
                 &backend.config,
                 continuation,
-                process_registry,
+                processes,
                 &context,
                 &rule,
                 EnforcementDecision::Deny,
@@ -418,7 +418,7 @@ impl NetworkControlService {
             return immediate_gray_fallback(
                 &backend.config,
                 continuation,
-                process_registry,
+                processes,
                 &context,
                 &rule,
                 fallback,
@@ -456,7 +456,7 @@ impl NetworkControlService {
                     },
                     elapsed_us(started_at),
                 )
-                .build(process_registry)?,
+                .build(processes)?,
             ]);
         }
         Ok(Vec::new())
@@ -543,7 +543,7 @@ impl NetworkPolicyHostFacade {
 fn immediate_gray_fallback(
     config: &NetworkControlConfig,
     continuation: &mut NotificationContinuation,
-    process_registry: &ProcessIdentityManager,
+    processes: &dyn ProcessIdentityLookup,
     context: &NetworkConnectContext,
     rule: &StoredNetworkRule,
     decision: EnforcementDecision,
@@ -567,7 +567,7 @@ fn immediate_gray_fallback(
             },
             elapsed_us(started_at),
         )
-        .build(process_registry)?,
+        .build(processes)?,
     ])
 }
 

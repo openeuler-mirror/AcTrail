@@ -29,21 +29,19 @@ class ContainerAutoCase(TestCase):
         self._deployment_test_path = self._case_dir / "test_deployment.py"
 
     def run(self, test_context: TestingContextSingleton) -> TestResult:
-        test_context.report_progress(
-            "Check container deployment contracts",
-            "checking one-command deployment and distribution contracts",
-        )
-        contract_problem = self._deployment_contract_problem()
-        if contract_problem is not None:
-            return contract_problem
-        problem = self._prerequisite_problem()
-        if problem is not None:
-            return problem
-        test_context.report_progress(
-            "Check Docker and release binaries",
-            "checking Docker and release binaries",
-        )
-        ContainerAutoScenario(self._config, test_context).run()
+        with test_context.step("Check container deployment contracts") as progress_step:
+            contract_problem = self._deployment_contract_problem()
+            if contract_problem is not None:
+                phase_result = contract_problem
+                progress_step.status = phase_result.effective_status()
+                return phase_result
+            problem = self._prerequisite_problem()
+            if problem is not None:
+                phase_result = problem
+                progress_step.status = phase_result.effective_status()
+                return phase_result
+        with test_context.step("Run the container permission matrix"):
+            ContainerAutoScenario(self._config, test_context).run()
         return TestResult(
             TestStatus.PASSED,
             "container permission auto-selection matrix completed",

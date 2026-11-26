@@ -20,9 +20,24 @@
 │   └── [x] src/ # 身份、trace、事件、能力、载荷与诊断模型。
 ├── [x] process_identity/ # 将不同 PID 坐标收敛到稳定身份；身份解析不拥有 trace membership。
 │   └── [x] src/ # 来源端口、身份分配及索引维护。
-│       ├── [x] lib.rs # 导出读取端口和管理器。
-│       ├── [x] contract.rs # 定义身份读取端口和查找错误。
-│       │   └── [x] trait ProcessIdentityReader # 根据可见 PID 返回身份观测或明确的读取错误。
+│       ├── [x] lib.rs # 导出身份读取、号段分配、登记和进程树观察能力。
+│       ├── [x] service.rs # 构造并持有唯一身份管理器、读取来源、快照来源和长期号段分配入口。
+│       │   └── [x] struct ProcessService # 为接入、实时事件和治理提供相同的进程状态及完整登记操作。
+│       ├── [x] access.rs # 定义注册身份的查询、代际核验和更新能力。
+│       │   ├── [x] trait ProcessIdentityLookup # 查询记录、观察匹配和活跃宿主 PID 索引。
+│       │   └── [x] trait ProcessIdentityAccess # 登记身份并处理退出，号段补充由服务完成。
+│       ├── [x] contract.rs # 定义身份、任务所属进程和启动代际读取，以及存活检查端口。
+│       │   ├── [x] trait ProcessIdentityReader # 根据可见 PID 返回身份观测或明确的读取错误。
+│       │   └── [x] trait ProcessLiveness # 确认已知坐标对应进程是否消失或代际被替换。
+│       ├── [x] registration.rs # 登记进程观察，号段耗尽后补充分配并继续登记。
+│       ├── [x] target.rs # 定义 namespace 目标选择和 launch 描述符校验承诺。
+│       │   ├── [x] struct ProcessSelector # 使用 PID namespace 和其中可见的 PID 定位进程。
+│       │   └── [x] trait ProcessTargetResolver # 解析目标、读取容器身份，并检查借用的pidfd是否指向该目标。
+│       ├── [x] targets/ # 完整目标观察契约。
+│       │   └── [x] observation.rs # ProcessTargetObserver通过可选launch pidfd定点核验根目标，再登记进程树并返回容器元数据和身份事实。
+│       ├── [x] tree.rs # 扫描进程树，登记根和父子身份，汇总本次观察涉及的完整记录。
+│       │   ├── [x] ObservedProcessTree # 使用进程树契约返回身份、父子关系、工作目录及本次完整进程记录。
+│       │   └── [x] observe_tree # 使用唯一身份管理器整理观察结果，保留扫描期间已登记的事实。
 │       └── [x] manager.rs # 维护身份记录及精确坐标索引，处理 alias 补充和活跃 PID 复用。
 │           ├── [x] struct ProcessIdentityManager # 拥有身份分配区间、记录、代际索引和活跃 PID 索引。
 │           │   ├── [x] resolve_or_create # 查找唯一候选，分配或补充身份，并返回被替换的活跃映射。
@@ -30,10 +45,15 @@
 │           │   └── [x] mark_exited # 移除活跃坐标映射并保留可供历史关联的身份记录。
 │           ├── [x] struct ProcessResolution # 返回身份、是否创建或补充及被置换的活跃身份。
 │           └── [x] enum ProcessIdentityError # 区分 ID 耗尽、多个候选和 observer 坐标冲突。
-├── [x] trace_runtime/ # 管理运行中的 trace、进程归属与生命周期；持久化由应用边界协调。
+├── [x] trace_runtime/ # 管理运行中的 trace、进程归属与生命周期，通过仓储端口提交接入记录。
 │   └── [x] src/ # 生命周期注册表、membership 索引与采集能力协商。
 │       ├── [x] lib.rs # 导出 TraceRuntime 及各运行时协作模块。
-│       ├── [x] registry.rs # 拥有活跃 trace，并依据根进程及后代状态推进生命周期。
+│       ├── [x] contracts/ # 定义接入请求、结果和原子持久化能力。
+│       │   ├── [x] mod.rs # 导出公开接入契约。
+│       │   └── [x] admission.rs # 接入开始与完成请求、记录集合、结果和仓储端口。
+│       ├── [x] admission.rs # 创建含初始成员的Starting条目；提交成功后发布Active状态，提交失败标为Failed。
+│       ├── [x] entry.rs # 私有构造Trace元数据、随机令牌与根成员。
+│       ├── [x] registry.rs # 拥有活跃 trace，公开元数据、计划能力和可采集身份查询，并依据成员状态推进生命周期。
 │       │   ├── [x] struct TraceRuntime # 持有 trace ID 分配器、collector 描述和 TraceEntry 注册表。
 │       │   │   ├── [x] create_starting_trace # 创建 trace、根 membership、告警令牌和导出 trace 身份。
 │       │   │   ├── [x] activate_trace # 将已准入 trace 及其初始 membership 转为活跃状态。
@@ -44,7 +64,7 @@
 │       │   └── [x] struct TraceOwnerPrincipal # 记录准入主体 UID、PID namespace 和 mount namespace。
 │       ├── [x] membership.rs # 按稳定 ProcessIdentity 查找和维护 trace 内进程归属。
 │       │   └── [x] struct MembershipIndex # 保存根与后代 membership，提供活跃采集成员判定。
-│       ├── [x] sensor_plan.rs # 将 profile 的必需与可选能力分配给支持它们的 collector。
+│       ├── [x] sensor_plan.rs # 将 profile 能力分配给支持它们的 collector，并按原请求顺序和模式提供绑定请求。
 │       │   ├── [x] struct SensorPlan # 保存 profile 名称、collector 能力分配及未绑定的可选能力。
 │       │   └── [x] struct NegotiationFailure # 说明无法满足的能力与失败原因，交准入方处理。
 │       ├── [x] state_machine.rs # 校验 trace 状态迁移，分别维护生命周期和健康状态。
@@ -52,21 +72,21 @@
 │       └── [x] commands.rs # 接收创建 trace 与移除根进程的领域请求。
 │           ├── [x] struct TrackTraceRequest # 携带根身份、profile 快照、标签及初始环境事实。
 │           └── [x] struct RootRemovalRequest # 指定待停止传播的 trace 及发生时间。
-├── [x] attach_runtime/ # 协调已有进程的采集绑定、树快照与身份合并，记录 bootstrap 覆盖情况。
-│   └── [x] src/ # 接入协调器及快照合并步骤。
-│       ├── [x] lib.rs # 导出接入请求、结果和 BootstrapCoordinator。
-│       ├── [x] bootstrap.rs # 借用 collector、身份读取器和快照源，完成已有进程接入。
-│       │   ├── [x] struct BootstrapCoordinator # 使用请求中的 sensor plan，编排身份读取、采集绑定与快照交接。
-│       │   │   └── [x] attach_existing # 消费接入请求并返回 bootstrap 结果或带阶段的失败。
-│       │   ├── [x] struct AttachRequest # 指定根进程、profile 和 trace 的初始属性。
-│       │   └── [x] struct BootstrapResult # 返回 trace、根身份、接入时刻和 bootstrap 覆盖不完整标记。
-│       ├── [x] coverage_guard.rs # 将采集与快照时刻转换为 bootstrap 覆盖窗口。
-│       │   ├── [x] struct BootstrapTimings # 保存绑定、快照开始及结束等关键时间。
-│       │   └── [x] struct CoverageWindow # 表达快照和实时采集衔接的覆盖范围。
-│       ├── [x] identity_merge.rs # 对比快照与实时事件中的进程观察集合。
-│       │   └── [x] struct IdentityMergeSummary # 区分快照独有、实时事件独有及两者共有的进程观察。
-│       └── [x] snapshot_merge.rs # 将快照进程关系转换为 trace membership。
-│           └── [x] struct SnapshotMergeResult # 汇总快照合并后的成员与覆盖结果。
+├── [x] attach_runtime/ # 编排完整接入：目标校验、采集准备、进程观察、Trace创建、绑定、持久化和失败收尾。
+│   └── [x] src/ # 完整接入操作与组件协作步骤。
+│       ├── [x] lib.rs # 导出 AttachRuntime 及公开接入契约。
+│       ├── [x] contracts/ # 完整接入的公开请求、等待操作、结果和组件构造端口。
+│       │   ├── [x] mod.rs # 导出完整接入契约，内部计划与阶段数据仅在crate内可见。
+│       │   ├── [x] admission.rs # 定义接入模式、已授权的profile快照、采集计划和明确的失败阶段。
+│       │   ├── [x] completion.rs # 定义构造时的组件借用、原子提交和失败状态持久化端口，以及内部完成阶段输入。
+│       │   ├── [x] initialization.rs # 内部已规划请求和Starting阶段事实，不向调用方暴露阶段编排。
+│       │   └── [x] operation.rs # 定义完整请求、opaque等待操作、完成报告及保留类型的进程错误。
+│       │       ├── [x] struct AttachmentOperation # 独立拥有本次计划、pidfd和采集准备，不持有长期组件借用。
+│       │       └── [x] enum AttachmentProgress # 返回等待操作或已完成的接入结果。
+│       ├── [x] runtime.rs # 构造时借用唯一组件实例，内部校验接入模式和协商采集能力。
+│       ├── [x] operation.rs # begin/advance统一推进准备、观察、Trace创建和完成操作；TLS准备复用pidfd核验结果，准备文件保活至绑定返回。
+│       ├── [x] completion.rs # 安排资源准入、Collector绑定、Trace原子提交和资源激活；失败时协调中止、解绑和失败状态保存。
+│       └── [x] initialization.rs # 调用Process完整观察并创建Starting Trace，保留元数据和初始成员来源。
 ├── [x] ingest_runtime/ # 将 collector 事件转为带身份、策略及 provider 分类的领域事件。
 │   └── [x] src/ # 单事件摄入步骤；应用提供精确归属及记录 ID。
 │       ├── [x] lib.rs # 组合规范化、观测策略与 provider 分类，返回事件和诊断。

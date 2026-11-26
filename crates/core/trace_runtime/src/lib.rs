@@ -1,4 +1,6 @@
-//! Trace lifecycle and membership orchestration skeleton.
+//! Trace lifecycle, membership ownership, and admission completion.
+
+pub mod contracts;
 
 pub mod commands;
 pub mod membership;

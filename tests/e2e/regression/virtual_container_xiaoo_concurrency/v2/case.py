@@ -41,44 +41,44 @@ class VirtualContainerXiaooConcurrencyCase(TestCase):
         problem = self._host_prerequisite_problem()
         if problem is not None:
             return problem
-        test_context.report_progress(
-            "Check concurrency deployment assets",
-            "validating concurrency deployment assets",
-        )
-        deployment, problem = self._resolve_deployment()
-        if problem is not None:
-            return problem
-        problem = self._prerequisite_problem(deployment)
-        if problem is not None:
-            return problem
-        runtime_config = (
-            deployment.data_config
-            if deployment is not None
-            else self._config.runtime_config
-        )
-        assert runtime_config is not None
-
-        test_context.report_progress(
-            "Check the data profile and guest kernel",
-            "validating data Profile and guest kernel capabilities",
-        )
-        validation = SubprocessRunner().run(
-            [
-                str(self._validator),
-                "--backend",
-                self._config.backend,
-                "--require-kernel-config",
-                "--require-ebpf",
-                str(runtime_config),
-            ],
-            timeout=self._config.command_timeout_seconds,
-        )
-        test_context.output.command_output(validation.stdout, validation.stderr)
-        if validation.returncode != 0:
-            return TestResult(
-                TestStatus.FAILED,
-                "Kata data runtime configuration is invalid",
+        with test_context.step("Check concurrency deployment assets") as progress_step:
+            deployment, problem = self._resolve_deployment()
+            if problem is not None:
+                phase_result = problem
+                progress_step.status = phase_result.effective_status()
+                return phase_result
+            problem = self._prerequisite_problem(deployment)
+            if problem is not None:
+                phase_result = problem
+                progress_step.status = phase_result.effective_status()
+                return phase_result
+            runtime_config = (
+                deployment.data_config
+                if deployment is not None
+                else self._config.runtime_config
             )
+            assert runtime_config is not None
+
+        with test_context.step("Check the data profile and guest kernel") as progress_step:
+            validation = SubprocessRunner().run(
+                [
+                    str(self._validator),
+                    "--backend",
+                    self._config.backend,
+                    "--require-kernel-config",
+                    "--require-ebpf",
+                    str(runtime_config),
+                ],
+                timeout=self._config.command_timeout_seconds,
+            )
+            test_context.output.command_output(validation.stdout, validation.stderr)
+            if validation.returncode != 0:
+                phase_result = TestResult(
+                    TestStatus.FAILED,
+                    "Kata data runtime configuration is invalid",
+                )
+                progress_step.status = phase_result.effective_status()
+                return phase_result
         return DualKataXiaooScenario(
             self._config,
             test_context,

@@ -229,7 +229,7 @@ install_packages() {
 
   case "$manager" in
     dnf)
-      command=("${prefix[@]}" dnf -q install)
+      command=("${prefix[@]}" dnf -q --disablerepo='*' --enablerepo=openEuler-24.03LTSSP3 install)
       if bool_enabled "$assume_yes"; then
         command+=(-y)
       fi

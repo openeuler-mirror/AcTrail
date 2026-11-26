@@ -1,5 +1,6 @@
 //! Trace shutdown draining before root removal and collector unbind.
 
+use process_identity::ProcessIdentityLookup;
 use std::time::{Duration, Instant, SystemTime};
 
 use collector_instance::CollectorInstance;
@@ -7,7 +8,6 @@ use config_core::daemon::DiagnosticLogLevel;
 use control_contract::reply::ControlError;
 use model_core::diagnostics::{DiagnosticKind, DiagnosticRecord, DiagnosticSeverity};
 use model_core::ids::TraceId;
-use model_core::process::MembershipState;
 use model_core::trace::TraceLifecycleState;
 use recording_runtime::RecordingWriter;
 use trace_runtime::commands::RootRemovalRequest;
@@ -17,7 +17,7 @@ use crate::services::attach::StorageAttachService;
 
 use super::{RuntimeDropDiagnosticDraft, warn_best_effort};
 
-#[path = "shutdown/progress.rs"]
+#[path = "progress.rs"]
 mod progress;
 
 use progress::{ShutdownDeadline, ShutdownDrainStage, shutdown_deadline_exhausted};
@@ -193,9 +193,21 @@ impl StorageAttachService {
 
     fn finalize_unsettled_semantics_for_shutdown(
         &mut self,
-        trace_runtime: &TraceRuntime,
+        trace_runtime: &mut TraceRuntime,
         timeout: Duration,
     ) -> Result<(), ControlError> {
+        let deadline = Instant::now().checked_add(timeout);
+        let mut failures = Vec::new();
+        // Active workloads can outlive the daemon. Read the current transport
+        // batch before cutting their bindings and ending semantic projection.
+        if deadline.is_some_and(|deadline| Instant::now() < deadline) {
+            if let Err(error) = self.drain_live_events_impl(trace_runtime) {
+                failures.push(format!(
+                    "live event drain: {}: {}",
+                    error.code, error.message
+                ));
+            }
+        }
         let trace_ids = trace_runtime
             .list_trace_records()
             .into_iter()
@@ -203,12 +215,17 @@ impl StorageAttachService {
             .map(|trace| trace.trace_id)
             .collect::<Vec<_>>();
         let finished_at = SystemTime::now();
-        let deadline = Instant::now().checked_add(timeout);
-        let mut failures = Vec::new();
         for trace_id in trace_ids {
             if deadline.is_none_or(|deadline| Instant::now() >= deadline) {
                 failures.push("global shutdown deadline exhausted".to_string());
                 break;
+            }
+            if let Err(error) = self.stop_trace_collection(trace_runtime, trace_id) {
+                failures.push(format!(
+                    "{trace_id} collection: {}: {}",
+                    error.code, error.message
+                ));
+                continue;
             }
             if let Err(error) =
                 self.finalize_semantic_projection_for_trace(trace_runtime, trace_id, finished_at)
@@ -418,11 +435,7 @@ impl StorageAttachService {
             }
             if !self.post_trace_coordinator.barrier_ready(trace_id) {
                 let finished_at = terminal_trace_finished_at(trace_runtime, trace_id)?;
-                self.collector
-                    .unbind_trace(trace_id)
-                    .map_err(|error| ControlError::new(error.stage, error.message))?;
-                let file_summaries = self.collector.take_pending_file_io_events();
-                self.process_live_event_batch(trace_runtime, file_summaries)?;
+                self.stop_trace_collection(trace_runtime, trace_id)?;
                 self.finalize_semantic_projection_for_trace(trace_runtime, trace_id, finished_at)?;
                 self.post_trace_coordinator.mark_barrier_ready(trace_id);
             }
@@ -479,6 +492,22 @@ impl StorageAttachService {
         Ok(())
     }
 
+    /// Delivers the collector's complete stop result while Trace identity and
+    /// semantic state are still available to consume it.
+    fn stop_trace_collection(
+        &mut self,
+        trace_runtime: &mut TraceRuntime,
+        trace_id: TraceId,
+    ) -> Result<(), ControlError> {
+        let tail = self
+            .collector
+            .stop_trace(trace_id)
+            .map_err(|error| ControlError::new(error.stage, error.message))?;
+        self.process_live_event_batch(trace_runtime, tail.observations)?;
+        self.process_payload_segments_impl(trace_runtime, tail.payload_segments)?;
+        self.process_payload_stream_closes_impl(trace_runtime, tail.payload_stream_closes)
+    }
+
     pub(in crate::services) fn remove_root_impl(
         &mut self,
         trace_runtime: &mut TraceRuntime,
@@ -495,7 +524,7 @@ impl StorageAttachService {
             })
             .ok_or_else(|| ControlError::new("track_remove", "trace not found"))?;
         let root_host_pid = self
-            .process_registry
+            .processes
             .record(root_identity)
             .and_then(|record| record.host.as_ref())
             .map(|host| host.pid)
@@ -554,17 +583,12 @@ fn terminal_trace_has_open_memberships(
     trace_id: TraceId,
 ) -> Result<bool, ControlError> {
     trace_runtime
-        .get_trace(trace_id)
-        .map(|entry| {
-            entry.memberships.memberships().any(|membership| {
-                membership.capture_enabled
-                    && matches!(
-                        membership.state,
-                        MembershipState::Starting | MembershipState::Active
-                    )
-            })
-        })
-        .ok_or_else(|| ControlError::new("terminal_trace", "trace not found"))
+        .trace_record(trace_id)
+        .ok_or_else(|| ControlError::new("terminal_trace", "trace not found"))?;
+    Ok(trace_runtime
+        .capturable_processes(trace_id)
+        .next()
+        .is_some())
 }
 
 fn terminal_trace_finished_at(

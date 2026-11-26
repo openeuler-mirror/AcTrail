@@ -2,7 +2,7 @@
 
 use std::time::SystemTime;
 
-use model_core::process::ProcessObservation;
+use process_identity_contracts::ProcessObservation;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProcessSnapshot {

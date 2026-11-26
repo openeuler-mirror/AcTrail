@@ -1,14 +1,14 @@
 use std::sync::OnceLock;
 
 use model_core::process::HostProcessCoordinates;
-use process_identity::IdentityLookupError;
+use process_identity::{IdentityLookupError, ProcessLiveness};
 
 use super::{ProcfsIdentityReader, read_stat};
 
-impl ProcfsIdentityReader {
+impl ProcessLiveness for ProcfsIdentityReader {
     /// Check an existing identity without resolving namespaces or enriching it.
     /// Unknown generations and inaccessible procfs entries remain observable.
-    pub fn process_is_gone(&self, host: &HostProcessCoordinates) -> bool {
+    fn process_is_gone(&self, host: &HostProcessCoordinates) -> bool {
         let current = match read_stat(host.pid) {
             Ok(current) => current,
             Err(IdentityLookupError::NotFound { .. }) => return true,
@@ -17,7 +17,9 @@ impl ProcfsIdentityReader {
         self.expected_start_time_ticks(host)
             .is_some_and(|expected| current.start_time_ticks != expected)
     }
+}
 
+impl ProcfsIdentityReader {
     /// Return this identity's start time in the observer's procfs clock.
     /// Unknown generations or an unverifiable observer clock return `None`.
     /// The observer must keep the same time namespace for its lifetime.

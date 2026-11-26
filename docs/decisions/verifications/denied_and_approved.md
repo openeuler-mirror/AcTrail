@@ -428,7 +428,7 @@
 - 触发：`SeccompNotifyService::register_listener` 已确认通知功能启用并取得传入的 listener FD，准备登记新监听器时。
 - 检查：`seccomp(SECCOMP_GET_NOTIF_SIZES)` 调用成功。内核返回的 `seccomp_notif`、`seccomp_notif_resp`、`seccomp_data` 三个大小，分别与对应 libc 类型的 `size_of` 一致。
 - 失败：返回阶段为 `seccomp_notif_sizes` 的 `ControlError`，本次 listener 不加入 `listeners`。调用方将该错误作为本次监听器注册操作的结果返回。校验发生在监听器注册时。
-- 源码：[notify.rs:112](../../../crates/apps/daemon/src/services/seccomp_notify/notify.rs#L112)。[service.rs:29](../../../crates/apps/daemon/src/services/seccomp_notify/service.rs#L29)。调用 [service.rs:383](../../../crates/apps/daemon/src/services/attach/service.rs#L383)。
+- 源码：[notify.rs:112](../../../crates/apps/daemon/src/services/seccomp_notify/notify.rs#L112)。[service.rs:29](../../../crates/apps/daemon/src/services/seccomp_notify/service.rs#L29)。调用 [service.rs:369](../../../crates/apps/daemon/src/services/attach/control/service.rs#L369)。
 
 ## 待补充记录
 

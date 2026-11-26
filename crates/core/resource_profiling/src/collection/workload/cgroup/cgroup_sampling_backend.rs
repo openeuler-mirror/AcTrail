@@ -1,3 +1,5 @@
+//! Own cgroup version selection, admission, sampling precedence and final barriers.
+
 use super::CgroupPersistence;
 use super::cgroup_backend::VersionBackend;
 use super::common::managed::{ManagedScopeAdmission, ResourceFinalizationPoll};
@@ -115,7 +117,17 @@ impl CgroupSamplingBackend {
         Ok(())
     }
 
-    pub fn activate_scope(&mut self, scope: &TraceResourceScope) -> Result<(), ProfilingError> {
+    /// Releases prepared external bindings after admission fails. Managed pending
+    /// scopes stay with their owner until the stopped child exits and the group empties.
+    pub(crate) fn abort_admission(&mut self, id: TraceId) {
+        self.finish_v2_binding_finalization(id);
+        self.launch_fallback_reasons.remove(&id);
+    }
+
+    pub(crate) fn activate_scope(
+        &mut self,
+        scope: &TraceResourceScope,
+    ) -> Result<(), ProfilingError> {
         for backend in &mut self.backends {
             if backend.activate_scope(scope)? {
                 self.launch_fallback_reasons.remove(&scope.trace_id);

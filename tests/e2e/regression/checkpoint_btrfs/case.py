@@ -365,11 +365,15 @@ class CheckpointBtrfsCase(TestCase):
         return "a running Agent is restored at its next LLM request, before it gets the response"
 
     def _daemon_restart(self) -> str:
-        self._run(self._binary("actraild"), "--config", self._config, "restart",
-                  timeout=C.launch_timeout_seconds)
-        if not self._listed(self._first_trace, r"^checkpoint-0 "):
-            raise AssertionError("the history did not survive a daemon restart")
-        self._refused_restore(self._first_trace)
+        context = TestingContextSingleton.current()
+        with context.step("Restart the daemon"):
+            self._run(self._binary("actraild"), "--config", self._config, "restart",
+                      timeout=C.launch_timeout_seconds)
+        with context.step("Read checkpoint history"):
+            if not self._listed(self._first_trace, r"^checkpoint-0 "):
+                raise AssertionError("the history did not survive a daemon restart")
+        with context.step("Check that restore remains refused"):
+            self._refused_restore(self._first_trace)
         return "the history survives a daemon restart and restores stay refused"
 
     def _daemon_log(self) -> str:
@@ -424,7 +428,7 @@ class CheckpointBtrfsCase(TestCase):
         results: dict[str, TestResult] = {}
         try:
             for name, step in steps:
-                context.report_progress({
+                with context.step({
                     'setup': 'Prepare the Btrfs checkpoint environment',
                     'initial_checkpoint': 'Check the initial checkpoint',
                     'manual_save': 'Save a checkpoint manually',
@@ -436,13 +440,18 @@ class CheckpointBtrfsCase(TestCase):
                     'web': 'Check checkpoint Web APIs',
                     'running_restore': 'Restore a checkpoint while the process runs',
                     'daemon_restart': 'Check checkpoint history after daemon restart',
-                }[name])
-                try:
-                    results[name] = TestResult(TestStatus.PASSED, step())
-                except Exception as error:
-                    results[name] = TestResult(TestStatus.FAILED, f"{error}\n{self._daemon_log()}")
+                }[name]) as progress:
+                    try:
+                        results[name] = TestResult(TestStatus.PASSED, step())
+                    except Exception as error:
+                        results[name] = TestResult(TestStatus.FAILED, f"{error}\n{self._daemon_log()}")
+                    progress.status = results[name].status
+                results[name].duration_seconds = progress.duration_seconds
+                if results[name].has_failure():
                     break
         finally:
-            if failure := self._teardown():
-                results["cleanup"] = TestResult(TestStatus.FAILED, failure)
+            with context.step("Clean up the Btrfs checkpoint environment") as cleanup:
+                if failure := self._teardown():
+                    cleanup.status = TestStatus.FAILED
+                    results["cleanup"] = TestResult(TestStatus.FAILED, failure)
         return TestResult(TestStatus.COMPOSITE, "checkpoint with the Btrfs backend", results)

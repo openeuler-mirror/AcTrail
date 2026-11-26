@@ -54,76 +54,44 @@ class SandboxResourceAlertHostScenario:
         self._provider_port = 0
 
     def run(self) -> TestResult:
-        results: dict[str, TestResult] = {}
         alert_path: SandboxAlertPath | None = None
         processes = OwnedProcesses()
-        cleanup_errors: list[str] = []
-        try:
-            alert_path = self._start_alert_path()
-            outcome = self._execute_path(alert_path, processes)
-            results["observation"] = TestResult(
-                TestStatus.PASSED,
-                "host resource and named-root I/O observations reached the "
-                "independent database and subscriber: "
-                + ", ".join(sorted(outcome.records)),
-            )
-            results["agent"] = TestResult(
-                TestStatus.PASSED,
-                "real xiaoO completed host file read, write and isolated OOM tool calls",
-            )
-            results["policy"] = TestResult(
-                TestStatus.PASSED,
-                "actrailweb changed the loaded memory threshold and persisted it",
-            )
-            oom = outcome.records["sandbox.resource.oom_killed"]
-            results["oom"] = TestResult(
-                TestStatus.PASSED,
-                "kernel OOM victim was attributed to the monitored lineage: "
-                f"pid={oom.extras['victim_pid']} comm={oom.extras['victim_comm']}",
-            )
-            results["control"] = TestResult(
-                TestStatus.PASSED,
-                "daemon remained idle without persistence before connection; "
-                "CLI connection and reconnection succeeded without replay: "
-                f"initial={outcome.initial_connection}; "
-                f"reconnect={outcome.reconnection}",
-            )
-        except Exception as error:
-            results["failure"] = TestResult(TestStatus.FAILED, str(error))
-        finally:
-            for name, process in (
-                ("workload", processes.workload),
-                ("sb", processes.sandbox_agent),
-                ("gateway", processes.gateway),
-            ):
-                if process is None:
-                    continue
-                try:
-                    stopped = process.terminate(grace_seconds=CASE_CONSTANTS.run_grace_seconds)
-                    if "failure" in results and stopped.diagnostic:
-                        results["failure"].message += (
-                            f"\n{name} diagnostics:\n" + stopped.diagnostic[-CASE_CONSTANTS.launch_diagnostic_tail_characters:]
-                        )
-                except Exception as error:
-                    cleanup_errors.append(f"{name}: {error}")
-            if alert_path is not None:
-                try:
-                    cleanup_errors.extend(alert_path.stop())
-                except Exception as error:
-                    cleanup_errors.append(f"alert path: {error}")
-            results["cleanup"] = TestResult(
-                TestStatus.FAILED if cleanup_errors else TestStatus.PASSED,
-                (
-                    "; ".join(cleanup_errors)
-                    if cleanup_errors
-                    else "owned resources removed"
-                ),
-            )
-        return TestResult(
-            TestStatus.COMPOSITE,
-            "host-native sandbox resource alert path",
-            results,
-        )
+        failure: Exception | None = None
+        with self._context.case("host-native sandbox resource alert path") as case:
+            try:
+                with case.step("Start the sandbox observation services"):
+                    alert_path = self._start_alert_path()
+                self._execute_path(alert_path, processes, case)
+            except Exception as error:
+                failure = error
+                raise
+            finally:
+                # Cleanup keeps its own result and preserves an earlier failure.
+                with case.step("Stop the sandbox observation services", propagate=False) as step:
+                    cleanup_errors: list[str] = []
+                    for name, process in (
+                        ("workload", processes.workload),
+                        ("sb", processes.sandbox_agent),
+                        ("gateway", processes.gateway),
+                    ):
+                        if process is None:
+                            continue
+                        try:
+                            stopped = process.terminate(grace_seconds=CASE_CONSTANTS.run_grace_seconds)
+                            if failure is not None and stopped.diagnostic:
+                                failure.add_note(
+                                    f"{name} diagnostics:\n" + stopped.diagnostic[-CASE_CONSTANTS.launch_diagnostic_tail_characters:]
+                                )
+                        except Exception as error:
+                            cleanup_errors.append(f"{name}: {error}")
+                    if alert_path is not None:
+                        try:
+                            cleanup_errors.extend(alert_path.stop())
+                        except Exception as error:
+                            cleanup_errors.append(f"alert path: {error}")
+                    step.status = TestStatus.FAILED if cleanup_errors else TestStatus.PASSED
+                    step.message = "; ".join(cleanup_errors) if cleanup_errors else "owned resources removed"
+        return case.result
 
     def _start_alert_path(self) -> SandboxAlertPath:
         provider_port = resolve_test_port(
@@ -165,39 +133,44 @@ class SandboxResourceAlertHostScenario:
         self,
         alert_path: SandboxAlertPath,
         processes: OwnedProcesses,
+        case,
     ) -> ScenarioOutcome:
-        profile = SandboxAgentProfile(
-            binary=self._config.bin_dir / "actrail-sb",
-            work_dir=self._run_dir,
-            runner=self._runner,
-            command_timeout_seconds=self._config.command_timeout_seconds,
-        )
-        timing = profile.refresh_default_config("actrail-root")
-        processes.sandbox_agent = self._runner.start(profile.daemon_argv())
-        profile.wait_ready(
-            processes.sandbox_agent,
-            self._config.ready_timeout_seconds,
-        )
-        self._verify_disconnected_no_storage(
-            alert_path,
-            processes.sandbox_agent,
-            timing.disconnected_observation_window_seconds,
-        )
-
-        self._write_gateway_config(alert_path.daemon_port)
-        processes.gateway = self._start_gateway()
-        initial = profile.connect(host_cid=1, port=self._config.vsock_port)
+        with case.step("Start the sandbox Agent"):
+            profile = SandboxAgentProfile(
+                binary=self._config.bin_dir / "actrail-sb",
+                work_dir=self._run_dir,
+                runner=self._runner,
+                command_timeout_seconds=self._config.command_timeout_seconds,
+            )
+            timing = profile.refresh_default_config("actrail-root")
+            processes.sandbox_agent = self._runner.start(profile.daemon_argv())
+            profile.wait_ready(
+                processes.sandbox_agent,
+                self._config.ready_timeout_seconds,
+            )
+        with case.step("Check sandbox observation before connection"):
+            self._verify_disconnected_no_storage(
+                alert_path,
+                processes.sandbox_agent,
+                timing.disconnected_observation_window_seconds,
+            )
+        with case.step("Connect the sandbox Agent to the gateway"):
+            self._write_gateway_config(alert_path.daemon_port)
+            processes.gateway = self._start_gateway()
+            initial = profile.connect(host_cid=1, port=self._config.vsock_port)
         records = self._run_alert_workload(
             alert_path,
             processes,
             timing,
+            case,
         )
-        reconnect = self._verify_disconnect_reconnect(
-            alert_path,
-            profile,
-            timing,
-            processes,
-        )
+        with case.step("Check sandbox disconnect and reconnection"):
+            reconnect = self._verify_disconnect_reconnect(
+                alert_path,
+                profile,
+                timing,
+                processes,
+            )
         return ScenarioOutcome(
             records,
             initial.stdout.strip(),
@@ -209,72 +182,76 @@ class SandboxResourceAlertHostScenario:
         alert_path: SandboxAlertPath,
         processes: OwnedProcesses,
         timing: SandboxAgentTiming,
+        case,
     ) -> dict[str, SandboxAlertRecord]:
         gateway = self._require_owned(processes.gateway, "gateway")
         sandbox_agent = self._require_owned(
             processes.sandbox_agent,
             "actrail-sb",
         )
-        processes.workload = self._runner.start(
-            ("/bin/sh", str(self._assets / "workload.sh")),
-            environment=self._workload_environment(),
-        )
-        workload = processes.workload
-        self._wait_path(
-            self._coord / "provider.ready",
-            workload,
-            "real xiaoO provider readiness",
-        )
-        self._wait_memory_baseline(alert_path, gateway, sandbox_agent)
-        self._verify_dynamic_memory_policy(
-            alert_path,
-            gateway,
-            sandbox_agent,
-            timing,
-        )
-
-        (self._coord / "workload.release").touch()
-        self._wait_path(
-            self._coord / "root.pid",
-            workload,
-            "named Agent root discovery",
-        )
-        root_marker = self._read_root_marker()
-        time.sleep(self._config.root_discovery_settle_seconds)
-        child_release_ms = int(time.time() * 1000)
-        (self._coord / "child.release").touch()
-        completed = workload.wait(timeout=self._config.runtime_timeout_seconds)
-        processes.workload = None
-        if completed.returncode != 0:
-            raise RuntimeError(
-                "real xiaoO workload failed: " + completed.diagnostic
+        with case.step("Start the real Agent workload"):
+            processes.workload = self._runner.start(
+                ("/bin/sh", str(self._assets / "workload.sh")),
+                environment=self._workload_environment(),
             )
-        if "ACTRAIL_HOST_XIAOO_WORKLOAD_OK" not in completed.stdout:
-            raise RuntimeError("real xiaoO workload omitted completion evidence")
-        oom_victim_pid = OomAlertAssertions.read_victim_pid(self._coord / "oom.pid")
-
-        records = self._wait_all_alerts(
-            alert_path,
-            gateway,
-            sandbox_agent,
-            root_marker,
-            child_release_ms,
-            oom_victim_pid,
-        )
-        time.sleep(timing.io_poll_seconds * CASE_CONSTANTS.observation_window_poll_count + CASE_CONSTANTS.observation_window_slack_seconds)
-        OomAlertAssertions.assert_single(
-            alert_path,
-            root_marker,
-            child_release_ms,
-            oom_victim_pid,
-        )
-        deliveries = alert_path.matching_deliveries(
-            records,
-            self._config.ready_timeout_seconds,
-        )
-        for category, message in deliveries.items():
-            alert_path.assert_delivery(records[category], message)
-        alert_path.assert_independent_database()
+            workload = processes.workload
+            self._wait_path(
+                self._coord / "provider.ready",
+                workload,
+                "real xiaoO provider readiness",
+            )
+        with case.step("Wait for the sandbox memory baseline"):
+            self._wait_memory_baseline(alert_path, gateway, sandbox_agent)
+        with case.step("Check changes to the memory alert policy"):
+            self._verify_dynamic_memory_policy(
+                alert_path,
+                gateway,
+                sandbox_agent,
+                timing,
+            )
+        with case.step("Run the task with a real Agent"):
+            (self._coord / "workload.release").touch()
+            self._wait_path(
+                self._coord / "root.pid",
+                workload,
+                "named Agent root discovery",
+            )
+            root_marker = self._read_root_marker()
+            time.sleep(self._config.root_discovery_settle_seconds)
+            child_release_ms = int(time.time() * 1000)
+            (self._coord / "child.release").touch()
+            completed = workload.wait(timeout=self._config.runtime_timeout_seconds)
+            processes.workload = None
+            if completed.returncode != 0:
+                raise RuntimeError(
+                    "real xiaoO workload failed: " + completed.diagnostic
+                )
+            if "ACTRAIL_HOST_XIAOO_WORKLOAD_OK" not in completed.stdout:
+                raise RuntimeError("real xiaoO workload omitted completion evidence")
+            oom_victim_pid = OomAlertAssertions.read_victim_pid(self._coord / "oom.pid")
+        with case.step("Wait for sandbox resource alerts"):
+            records = self._wait_all_alerts(
+                alert_path,
+                gateway,
+                sandbox_agent,
+                root_marker,
+                child_release_ms,
+                oom_victim_pid,
+            )
+            time.sleep(timing.io_poll_seconds * CASE_CONSTANTS.observation_window_poll_count + CASE_CONSTANTS.observation_window_slack_seconds)
+            OomAlertAssertions.assert_single(
+                alert_path,
+                root_marker,
+                child_release_ms,
+                oom_victim_pid,
+            )
+            deliveries = alert_path.matching_deliveries(
+                records,
+                self._config.ready_timeout_seconds,
+            )
+            for category, message in deliveries.items():
+                alert_path.assert_delivery(records[category], message)
+            alert_path.assert_independent_database()
         return records
 
     def _verify_dynamic_memory_policy(

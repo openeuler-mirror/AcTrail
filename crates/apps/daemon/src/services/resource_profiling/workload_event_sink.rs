@@ -18,7 +18,7 @@ impl StorageAttachService {
     ) -> Result<(), ControlError> {
         let drain = match self.resource_metrics.drain_due(
             trace_runtime,
-            &self.process_registry,
+            &self.processes,
             self.storage.as_mut(),
         ) {
             Ok(d) => d,
@@ -75,7 +75,7 @@ impl StorageAttachService {
     ) -> Result<(), ControlError> {
         let drafts = self.resource_metrics.poll_v2_binding_finalizations(
             trace_runtime,
-            &self.process_registry,
+            &self.processes,
             self.storage.as_mut(),
         )?;
         for draft in drafts {
@@ -102,7 +102,7 @@ impl StorageAttachService {
     ) -> Result<(), ControlError> {
         let poll = self
             .resource_metrics
-            .poll_finalizations(trace_runtime, &self.process_registry)?;
+            .poll_finalizations(trace_runtime, &self.processes)?;
         for trace_id in poll.waiting {
             if let Err(error) = self.persist_resource_waiting(trace_id) {
                 tracing::warn!(%trace_id,message=%error.message,"resource waiting state persistence failed; retrying");

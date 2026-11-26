@@ -59,7 +59,7 @@ class NetworkSemanticsScenario(ContinuedAccessScenario):
             try:
                 for phase in self.phases:
                     self.wait(self.root / f"ready-{phase}", agent)
-                    context.report_progress({
+                    with context.step({
                         'empty': 'Check network access without operation rules',
                         'tcp': 'Check TCP access rules',
                         'udp': 'Check UDP access rules',
@@ -67,23 +67,24 @@ class NetworkSemanticsScenario(ContinuedAccessScenario):
                         'bind': 'Check network bind permissions',
                         'listen': 'Check network listen permissions',
                         'restore': 'Check network access after restoring permissions',
-                    }[phase], "real Xiaoo checks protocol and operation separation")
-                    document = {"rules": self.rules(phase)}
-                    if not lsm and self.requires_lsm and document["rules"]:
-                        before = dynamic.api.config(owner)
-                        for suffix in ("/validate", ""):
-                            status, response = dynamic._config_response("network", suffix, document)
-                            if not (status >= 400 or response.get("valid") is False) or "requires LSM" not in json.dumps(response):
-                                raise AssertionError(f"non-LSM accepted new operation: {status} {response}")
-                        if dynamic.api.config(owner) != before:
-                            raise AssertionError("rejected rules changed configuration")
-                    else:
-                        dynamic._publish_network(owner, document["rules"])
-                    (self.root / f"go-{phase}").touch()
-                    destination = self.root / f"result-{phase}.json"
-                    self.wait(destination, agent)
-                    self.verify_network(phase if lsm or not self.requires_lsm else "restore", json.loads(destination.read_text()))
-                    phases[phase] = TestResult(TestStatus.PASSED, "actual sends, peer data, connections, bind and listen effects verified")
+                    }[phase]) as progress_step:
+                        document = {"rules": self.rules(phase)}
+                        if not lsm and self.requires_lsm and document["rules"]:
+                            before = dynamic.api.config(owner)
+                            for suffix in ("/validate", ""):
+                                status, response = dynamic._config_response("network", suffix, document)
+                                if not (status >= 400 or response.get("valid") is False) or "requires LSM" not in json.dumps(response):
+                                    raise AssertionError(f"non-LSM accepted new operation: {status} {response}")
+                            if dynamic.api.config(owner) != before:
+                                raise AssertionError("rejected rules changed configuration")
+                        else:
+                            dynamic._publish_network(owner, document["rules"])
+                        (self.root / f"go-{phase}").touch()
+                        destination = self.root / f"result-{phase}.json"
+                        self.wait(destination, agent)
+                        self.verify_network(phase if lsm or not self.requires_lsm else "restore", json.loads(destination.read_text()))
+                        phases[phase] = TestResult(TestStatus.PASSED, "actual sends, peer data, connections, bind and listen effects verified")
+                        progress_step.details[str(phase)] = phases[phase]
                 trace = agent.result(timeout=case._config.launch_timeout_seconds)
                 required = {rule["rule_id"]: "deny" for phase in self.phases[:-1]
                             for rule in self.rules(phase)[:2]} if lsm else {}

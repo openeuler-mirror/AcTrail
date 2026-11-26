@@ -351,7 +351,7 @@ class CheckpointCompositeCase(CheckpointBtrfsCase):
                  ("restore_other", self._restore_other), ("trace_end", self._end_other)]
         try:
             for name, step in steps:
-                context.report_progress({
+                with context.step({
                     'setup': 'Prepare the composite checkpoint environment',
                     'files_only': 'Check file checkpoints before context capture',
                     'launch': 'Start XiaoO',
@@ -364,13 +364,17 @@ class CheckpointCompositeCase(CheckpointBtrfsCase):
                     'delete_disconnect': 'Check checkpoint deletion and disconnection',
                     'restore_other': 'Restore the second trace',
                     'trace_end': 'Check checkpoints after the second trace ends',
-                }[name])
-                try:
-                    results[name] = TestResult(TestStatus.PASSED, step())
-                except Exception as error:
-                    results[name] = TestResult(TestStatus.FAILED, f"{error}\n{self._daemon_log()}")
-                    break
+                }[name]) as progress_step:
+                    try:
+                        results[name] = TestResult(TestStatus.PASSED, step())
+                        progress_step.details[str(name)] = results[name]
+                    except Exception as error:
+                        results[name] = TestResult(TestStatus.FAILED, f"{error}\n{self._daemon_log()}")
+                        progress_step.details[str(name)] = results[name]
+                        break
         finally:
-            if failure := self._teardown():
-                results["cleanup"] = TestResult(TestStatus.FAILED, failure)
+            with context.step("Clean up the composite checkpoint environment") as cleanup:
+                if failure := self._teardown():
+                    results["cleanup"] = TestResult(TestStatus.FAILED, failure)
+                    cleanup.status = TestStatus.FAILED
         return TestResult(TestStatus.COMPOSITE, "real Xiaoo and Btrfs composite checkpoint", results)

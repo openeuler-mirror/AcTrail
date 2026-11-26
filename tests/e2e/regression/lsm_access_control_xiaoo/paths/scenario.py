@@ -192,7 +192,7 @@ class PathBindingScenario:
 
     def _verify(self, phase: str, bound: str, alias: str, network: str, context, results: dict) -> None:
         name = f"{self.source}_{phase}"
-        context.report_progress({
+        with context.step({
             'static_bound_b': 'Check initial static path bindings',
             'dynamic_bound_b': 'Check initial published path bindings',
             'static_retarget_c_network_deny': 'Check static path bindings after alias and network policy changes',
@@ -201,63 +201,64 @@ class PathBindingScenario:
             'dynamic_network_owner_unloaded': 'Check published path bindings after unloading the network policy',
             'static_republished_c': 'Check static path bindings after restarting capture',
             'dynamic_republished_c': 'Check path bindings after republishing policies',
-        }[name], f"real Xiaoo verifies path binding to {bound}, alias to {alias}")
-        probes = []
-        expected = {}
-        for operation, domain in (("open", "file"), ("exec", "exec")):
-            for target in ("a", "b", "c"):
-                label = f"{domain}-{target}"
-                probes.append({"name": label, "operation": operation, "path": str(self.root / label)})
-                expected[label] = (alias if target == "a" else target) != bound
-        for target in ("b", "c"):
-            label = f"exec-fd-{target}"
-            probes.append({"name": label, "operation": "exec-fd", "path": str(self.root / f"exec-{target}")})
-            expected[label] = target != bound
-        probes.extend([
-            {"name": "future-file", "operation": "open", "path": str(self.root / "future-file")},
-            {"name": "future-directory", "operation": "mkdir", "path": str(self.root / "future-directory")},
-            {"name": "future-alias", "operation": "open", "path": str(self.root / "future-alias")},
-            {"name": "future-target", "operation": "open", "path": str(self.root / "future-target")},
-        ])
-        expected.update({"future-file": False, "future-directory": False, "future-alias": False, "future-target": False})
-        directories = self._directory_probes(probes, expected, bound, alias)
-        files = [self.root / f"file-{target}" for target in ("b", "c")] + [
-            self.root / "future-file", self.root / "future-target",
-        ]
-        if self.case._selection.name == "lsm":
-            files.append(self.root / "future-tree/child")
-            probes.append({"name": "tree-child", "operation": "open", "path": str(files[-1])})
-            expected["tree-child"] = False
-        for path in files:
-            path.write_text("", encoding="utf-8")
-        (self.case._work / "path-probes.json").write_text(json.dumps(probes), encoding="utf-8")
-        trace_id = self.case._run_xiaoo(name)
-        self.case._require_workload("allow", network_decision=network)
-        observed = json.loads(self.case._results.read_text(encoding="utf-8"))["path_probes"]
-        for label, allowed in expected.items():
-            result = observed[label]
-            if result.get("allowed") != allowed or (
-                not allowed and result.get("errno") not in (errno.EPERM, errno.EACCES)
-            ):
-                raise AssertionError(f"{name}: unexpected {label} operation result: {result}")
-        for target in ("b", "c"):
-            content = (self.root / f"file-{target}").read_text(encoding="utf-8")
-            if content != ("" if target == bound else "ACTRAIL_PATH_WRITE"):
-                raise AssertionError(f"{name}: file-{target} has unexpected content: {content!r}")
-        if any(path.read_text(encoding="utf-8") for path in files[2:]):
-            raise AssertionError(f"{name}: future file protection was bypassed")
-        if (self.root / "future-directory").exists():
-            raise AssertionError(f"{name}: denied future directory was created")
-        for label, path, operation in directories:
-            should_exist = expected[label] if operation == "mkdir" else not expected[label]
-            if path.exists() != should_exist:
-                raise AssertionError(f"{name}: unexpected directory effect for {label}: {path}")
-        required = {rule["rule_id"]: "deny" for document in self.documents.values() for rule in document["rules"]}
-        if network == "deny":
-            required["lsm-path-network"] = "deny"
-        self.case._require_evidence(trace_id, "allow", required)
-        self._require_bound_paths(trace_id, bound)
-        results[name] = TestResult(TestStatus.PASSED, f"trace-{trace_id}: path operations, filesystem effects and audits verified")
+        }[name]) as progress_step:
+            probes = []
+            expected = {}
+            for operation, domain in (("open", "file"), ("exec", "exec")):
+                for target in ("a", "b", "c"):
+                    label = f"{domain}-{target}"
+                    probes.append({"name": label, "operation": operation, "path": str(self.root / label)})
+                    expected[label] = (alias if target == "a" else target) != bound
+            for target in ("b", "c"):
+                label = f"exec-fd-{target}"
+                probes.append({"name": label, "operation": "exec-fd", "path": str(self.root / f"exec-{target}")})
+                expected[label] = target != bound
+            probes.extend([
+                {"name": "future-file", "operation": "open", "path": str(self.root / "future-file")},
+                {"name": "future-directory", "operation": "mkdir", "path": str(self.root / "future-directory")},
+                {"name": "future-alias", "operation": "open", "path": str(self.root / "future-alias")},
+                {"name": "future-target", "operation": "open", "path": str(self.root / "future-target")},
+            ])
+            expected.update({"future-file": False, "future-directory": False, "future-alias": False, "future-target": False})
+            directories = self._directory_probes(probes, expected, bound, alias)
+            files = [self.root / f"file-{target}" for target in ("b", "c")] + [
+                self.root / "future-file", self.root / "future-target",
+            ]
+            if self.case._selection.name == "lsm":
+                files.append(self.root / "future-tree/child")
+                probes.append({"name": "tree-child", "operation": "open", "path": str(files[-1])})
+                expected["tree-child"] = False
+            for path in files:
+                path.write_text("", encoding="utf-8")
+            (self.case._work / "path-probes.json").write_text(json.dumps(probes), encoding="utf-8")
+            trace_id = self.case._run_xiaoo(name)
+            self.case._require_workload("allow", network_decision=network)
+            observed = json.loads(self.case._results.read_text(encoding="utf-8"))["path_probes"]
+            for label, allowed in expected.items():
+                result = observed[label]
+                if result.get("allowed") != allowed or (
+                    not allowed and result.get("errno") not in (errno.EPERM, errno.EACCES)
+                ):
+                    raise AssertionError(f"{name}: unexpected {label} operation result: {result}")
+            for target in ("b", "c"):
+                content = (self.root / f"file-{target}").read_text(encoding="utf-8")
+                if content != ("" if target == bound else "ACTRAIL_PATH_WRITE"):
+                    raise AssertionError(f"{name}: file-{target} has unexpected content: {content!r}")
+            if any(path.read_text(encoding="utf-8") for path in files[2:]):
+                raise AssertionError(f"{name}: future file protection was bypassed")
+            if (self.root / "future-directory").exists():
+                raise AssertionError(f"{name}: denied future directory was created")
+            for label, path, operation in directories:
+                should_exist = expected[label] if operation == "mkdir" else not expected[label]
+                if path.exists() != should_exist:
+                    raise AssertionError(f"{name}: unexpected directory effect for {label}: {path}")
+            required = {rule["rule_id"]: "deny" for document in self.documents.values() for rule in document["rules"]}
+            if network == "deny":
+                required["lsm-path-network"] = "deny"
+            self.case._require_evidence(trace_id, "allow", required)
+            self._require_bound_paths(trace_id, bound)
+            results[name] = TestResult(TestStatus.PASSED, f"trace-{trace_id}: path operations, filesystem effects and audits verified")
+            progress_step.details[str(name)] = results[name]
 
     def _directory_probes(self, probes: list, expected: dict, bound: str, alias: str) -> list:
         for target in ("b", "c"):

@@ -1,17 +1,25 @@
 //! Attach service backed by procfs bootstrap and storage persistence.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::os::fd::{OwnedFd, RawFd};
 use std::time::{Duration, Instant, SystemTime};
 
+use attach_runtime::{
+    AttachRuntime,
+    contracts::{
+        AdmissionComponents, AdmissionMode, AttachmentFailure, AttachmentOperation,
+        AttachmentProgress, AttachmentRequest,
+    },
+};
+
+#[path = "attach/admission/operation.rs"]
+mod admission;
 #[path = "attach/debug.rs"]
 mod debug;
 #[path = "attach/factory.rs"]
 mod factory;
 #[path = "attach/helpers.rs"]
 mod helpers;
-#[path = "attach/launch/preparation.rs"]
-mod launch;
 #[path = "attach/logging.rs"]
 mod logging;
 #[path = "attach/plugin_config.rs"]
@@ -22,13 +30,12 @@ mod plugin_configuration;
 mod plugins;
 #[path = "attach/preflight.rs"]
 mod preflight;
-#[path = "attach/service.rs"]
+#[path = "attach/control/service.rs"]
 mod service;
 #[path = "attach/watched.rs"]
 mod watched;
 pub(crate) use watched::{HeldLlmRequest, WatchedTraces};
 
-use collector_binding::TraceBindingRequest;
 use collector_instance::CollectorInstance;
 use config_core::capture_profile::{
     DeploymentPermissionAvailability, DeploymentPermissionPolicy, LaunchSeccompRequirements,
@@ -47,46 +54,46 @@ use control_contract::reply::{
     ControlError, LaunchPermissionsReply, LaunchTlsPlanReply, PluginCommandReply, TrackAddReply,
 };
 use ebpf_collector::EbpfCollector;
-use ebpf_collector::procfs::{
-    ProcfsIdentityReader, ProcfsTreeSnapshotter, read_container_identity, resolve_namespaced_pid,
-};
+use ebpf_collector::procfs::{ProcfsIdentityReader, ProcfsTreeSnapshotter};
 use export_core::ExportRuntime;
 use model_core::capability::Capability;
-use model_core::diagnostics::{DiagnosticKind, DiagnosticRecord, DiagnosticSeverity};
+use model_core::diagnostics::{DiagnosticRecord, DiagnosticSeverity};
 use model_core::ids::TraceId;
 use model_core::process::{ProcessIdentity, ProcessObservation, ProcessRecord};
 use plugin_system_contracts::PluginInstanceStatus;
-use process_identity::ProcessIdentityError;
-use process_identity::ProcessIdentityManager;
+use process_identity::{
+    ProcessIdentityAccess, ProcessIdentityLookup, ProcessSelector, ProcessService,
+    ProcessTargetObservationError, ProcessTargetResolver, ProcessTreeObservationError,
+};
 use provider_label::ProviderClassifier;
 use recording_runtime::RecordingWriter;
-use resource_profiling::model::resource_scope::TraceResourceScope;
 use semantic_action_runtime::LiveSemanticActionRuntime;
 use storage_core::StorageBackend;
-use trace_runtime::commands::TrackTraceRequest;
-use trace_runtime::sensor_plan::SensorPlan;
 
 use crate::profiles::DaemonProfileRegistry;
-use crate::service_host::AttachService;
+use crate::service_host::{AttachService, LaunchAttachmentStep};
 use crate::services::alert_forwarding::AlertForwardingService;
 use crate::services::alert_ingress::AlertIngress;
 use crate::services::application_protocol::ApplicationProtocolAnalyzer;
 use crate::services::command_control::CommandControlService;
 use crate::services::control_runtime::ControlPluginRuntime;
 use crate::services::enforcement::FileEnforcementService;
+use crate::services::identity::ProcessErrorMapper;
 use crate::services::network_control::NetworkControlService;
 use crate::services::payload_gate::{PayloadBodyRetentionGate, SocketHttpPayloadGate};
 use crate::services::post_trace::{PostTraceBroker, PostTraceCoordinator};
 use crate::services::process_seccomp::{ProcessSeccompObservation, ProcessSeccompService};
-use crate::services::resource_profiling::ResourceProfilingAdapter;
+use crate::services::resource_profiling::{ResourceProfilingAdapter, ScopePersistenceAdapter};
 use crate::services::retention::StorageRetentionService;
 use crate::services::seccomp_notify::SeccompNotifyService;
 use crate::services::seccomp_socket::SeccompSocketService;
 use crate::services::seccomp_tls::SeccompTlsService;
 use crate::services::tls_sync::TlsSyncService;
 use crate::services::workload_diagnostics::WorkloadDiagnostics;
+pub(crate) type PendingLaunchAttachment =
+    AttachmentOperation<crate::services::tls_sync::PendingTlsPreparation>;
 
-use self::helpers::{capability_requested, collector_capability_requests};
+use self::helpers::capability_requested;
 
 pub(crate) struct StorageAttachService {
     pub(super) profiles: DaemonProfileRegistry,
@@ -95,16 +102,14 @@ pub(crate) struct StorageAttachService {
     pub(super) launch_seccomp_requirements: LaunchSeccompRequirements,
     pub(super) storage: Box<dyn StorageBackend>,
     pub(super) storage_config: storage_contracts::StorageConfig,
-    pub(super) process_registry: ProcessIdentityManager,
-    pub(super) process_id_block_size: u64,
+    pub(super) processes:
+        ProcessService<ProcfsIdentityReader, ProcfsTreeSnapshotter, storage_core::StorageError>,
     pub(super) collector: EbpfCollector,
     pub(super) lsm_access_control: Option<std::sync::Arc<access_control::lsm::LsmController>>,
     pub(super) lsm_boundary_alerts: crate::services::access_control::LsmBoundaryAlerts,
     pub(super) network_boundary_alerts: crate::services::network_control::NetworkBoundaryAlerts,
     pub(super) host_ebpf_preflight:
         BTreeMap<model_core::ids::ProfileName, preflight::EbpfPreflightReport>,
-    pub(super) identity_reader: ProcfsIdentityReader,
-    pub(super) snapshotter: ProcfsTreeSnapshotter,
     pub(super) next_event_id: u64,
     pub(super) next_diagnostic_id: u64,
     pub(super) next_payload_segment_id: u64,
@@ -171,36 +176,35 @@ pub(crate) struct StorageAttachService {
     pub(super) watched: watched::WatchedTraces,
 }
 impl StorageAttachService {
+    fn resolve_process_ref(
+        &self,
+        process: &ProcessRef,
+    ) -> Result<ProcessObservation, ControlError> {
+        self.processes
+            .resolve_target(&ProcessSelector {
+                namespace_pid: process.namespace_pid,
+                pid_namespace: process.pid_namespace.clone(),
+            })
+            .map_err(|error| ControlError::new("pid_resolution", error.to_string()))
+    }
+
     pub(super) fn resolve_process_observation(
         &mut self,
         observation: ProcessObservation,
     ) -> Result<(ProcessIdentity, Option<ProcessRecord>), ControlError> {
-        let resolution = loop {
-            match self.process_registry.resolve_or_create(observation.clone()) {
-                Ok(resolution) => break resolution,
-                Err(ProcessIdentityError::IdBlockExhausted) => {
-                    let block_size = factory::process_id_block_size()?;
-                    let (block_start, block_end) = self
-                        .storage
-                        .reserve_process_id_block(block_size)
-                        .map_err(|error| ControlError::new(error.stage, error.message))?;
-                    self.process_registry
-                        .install_reserved_block(block_start, block_end)
-                        .map_err(|error| {
-                            ControlError::new("process_id_block_install", format!("{error:?}"))
-                        })?;
-                }
-                Err(error) => {
-                    return Err(ControlError::new(
-                        "process_identity_resolution",
-                        format!("{error:?}"),
-                    ));
-                }
-            }
-        };
+        let resolution = self
+            .processes
+            .register_observation(observation)
+            .map_err(|error| {
+                ProcessErrorMapper::registration_error(
+                    error,
+                    "process_identity_resolution",
+                    "process_id_block_install",
+                )
+            })?;
         let changed = resolution.created || resolution.enriched;
         let record = changed
-            .then(|| self.process_registry.record(resolution.identity).cloned())
+            .then(|| self.processes.record(resolution.identity).cloned())
             .flatten();
         Ok((resolution.identity, record))
     }
@@ -231,410 +235,4 @@ impl StorageAttachService {
     pub(crate) fn set_payload_segment_id_seed(&mut self, next_payload_segment_id: u64) {
         self.next_payload_segment_id = next_payload_segment_id;
     }
-
-    fn bootstrap_snapshot(
-        &mut self,
-        trace_runtime: &mut trace_runtime::TraceRuntime,
-        command: &TrackAddCommand,
-        profile_snapshot: CaptureProfileSnapshot,
-        sensor_plan: SensorPlan,
-    ) -> Result<BootstrapSnapshot, ControlError> {
-        let root_observation = resolve_process_ref(&command.root)?;
-        let root_host_pid = root_observation
-            .host
-            .as_ref()
-            .map(|host| host.pid)
-            .ok_or_else(|| ControlError::new("pid_resolution", "root host PID is missing"))?;
-        let (root_identity, root_record) =
-            self.resolve_process_observation(root_observation.clone())?;
-        let root_pid_namespace = root_observation
-            .namespace
-            .as_ref()
-            .map(|coordinates| coordinates.pid_namespace.clone());
-        // Resolve the container identity host-side from the already-resolved
-        // host pid. This sees the full runtime cgroup path; a container-local
-        // `/proc/self/cgroup` may be masked to `0::/`). `None` = host process
-        // or unrecognized runtime layout. The pod UID (k8s.pod.uid) comes from
-        // the same parse and is `None` outside kubepods cgroups.
-        let (root_container_id, root_pod_uid) = match read_container_identity(root_host_pid) {
-            Some(identity) => (Some(identity.container_id), identity.pod_uid),
-            None => (None, None),
-        };
-        let snapshot = process_tree_snapshot_contract::snapshot::ProcessTreeSnapshotter::snapshot(
-            &self.snapshotter,
-            &root_observation,
-        )
-        .map_err(|error| ControlError::new("snapshot", error))?;
-        let root_working_directory = snapshot.root_working_directory().map(str::to_string);
-
-        let trace_id = trace_runtime.reserve_trace_id();
-        trace_runtime
-            .create_starting_trace(
-                trace_id,
-                TrackTraceRequest {
-                    root_identity: root_identity.clone(),
-                    root_pid_namespace,
-                    root_container_id,
-                    root_pod_uid,
-                    root_host_id: self.host_id.clone(),
-                    root_working_directory,
-                    display_name: command.display_name.clone(),
-                    profile_snapshot,
-                    tags: command.tags.clone(),
-                    created_at: SystemTime::now(),
-                },
-                sensor_plan,
-            )
-            .map_err(|error| ControlError::new("create_trace", format!("{:?}", error)))?;
-
-        let mut process_records = BTreeMap::new();
-        if let Some(record) = root_record {
-            process_records.insert(record.identity, record);
-        }
-        let mut bootstrap_partial = false;
-        for process in snapshot.processes {
-            let (identity, record) = self.resolve_process_observation(process.identity)?;
-            if let Some(record) = record {
-                process_records.insert(record.identity, record);
-            }
-            if identity == root_identity {
-                continue;
-            }
-            let Some(parent_observation) = process.parent else {
-                bootstrap_partial = true;
-                continue;
-            };
-            let (parent, parent_record) = self.resolve_process_observation(parent_observation)?;
-            if let Some(record) = parent_record {
-                process_records.insert(record.identity, record);
-            }
-            let membership = model_core::process::ProcessMembership::inherited(
-                trace_id,
-                identity,
-                parent,
-                snapshot.captured_at,
-            );
-            trace_runtime
-                .insert_membership(trace_id, membership)
-                .map_err(|error| ControlError::new("insert_membership", format!("{:?}", error)))?;
-        }
-        Ok(BootstrapSnapshot {
-            trace_id,
-            root_identity,
-            root_observation,
-            process_records: process_records.into_values().collect(),
-            diagnostic_kind: if bootstrap_partial {
-                DiagnosticKind::BootstrapPartial
-            } else {
-                DiagnosticKind::BootstrapGap
-            },
-        })
-    }
-
-    fn attach_snapshot_only(
-        &mut self,
-        trace_runtime: &mut trace_runtime::TraceRuntime,
-        command: &TrackAddCommand,
-        profile_snapshot: CaptureProfileSnapshot,
-        sensor_plan: SensorPlan,
-    ) -> Result<TrackAddReply, ControlError> {
-        let bootstrap =
-            self.bootstrap_snapshot(trace_runtime, command, profile_snapshot, sensor_plan)?;
-        self.finalize_trace(
-            trace_runtime,
-            bootstrap.trace_id,
-            bootstrap.root_identity,
-            bootstrap.process_records,
-            command.launch_mode,
-            bootstrap.diagnostic_kind,
-            "snapshot-only attach completed without eBPF coverage guard",
-        )
-    }
-
-    fn attach_with_collector(
-        &mut self,
-        trace_runtime: &mut trace_runtime::TraceRuntime,
-        command: &TrackAddCommand,
-        profile_snapshot: CaptureProfileSnapshot,
-        sensor_plan: SensorPlan,
-        launch_pidfd: Option<OwnedFd>,
-    ) -> Result<TrackAddReply, ControlError> {
-        let collector_name = self.collector_name();
-        let requested_capabilities = collector_capability_requests(
-            &profile_snapshot.capability_requests,
-            &sensor_plan,
-            &collector_name,
-        );
-        let uses_ebpf_collector = !requested_capabilities.is_empty();
-        if !uses_ebpf_collector && !command.tls_probe_plans.is_empty() {
-            return Err(ControlError::new(
-                "attach_dynamic_tls",
-                "static TLS plans require the Host eBPF collector",
-            ));
-        }
-        let pinned_tls_plans =
-            self.prepare_launch_tls(trace_runtime, command, uses_ebpf_collector)?;
-        let bootstrap = self.bootstrap_snapshot(
-            trace_runtime,
-            command,
-            profile_snapshot.clone(),
-            sensor_plan,
-        )?;
-
-        let pending_resource_scope = {
-            let entry = trace_runtime.get_trace(bootstrap.trace_id).ok_or_else(|| {
-                ControlError::new("trace_missing", "trace disappeared during bootstrap")
-            })?;
-            let coordinates =
-                bootstrap.root_observation.host.as_ref().ok_or_else(|| {
-                    ControlError::new("pid_resolution", "root host PID is missing")
-                })?;
-            match self.resource_metrics.admit_stopped_launch(
-                entry,
-                coordinates,
-                command.launch_mode,
-            ) {
-                Ok(scope) => scope,
-                Err(error) => {
-                    let _ = trace_runtime.fail_trace(bootstrap.trace_id, SystemTime::now());
-                    return Err(error);
-                }
-            }
-        };
-
-        let member_processes = trace_runtime
-            .get_trace(bootstrap.trace_id)
-            .ok_or_else(|| {
-                ControlError::new("trace_missing", "trace disappeared during bootstrap")
-            })?
-            .memberships
-            .memberships()
-            .map(|membership| {
-                self.process_registry
-                    .record(membership.identity)
-                    .cloned()
-                    .ok_or_else(|| {
-                        ControlError::new(
-                            "process_registry",
-                            format!("missing process record {}", membership.identity.get()),
-                        )
-                    })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-
-        if uses_ebpf_collector {
-            let binding_request = TraceBindingRequest {
-                trace_id: bootstrap.trace_id,
-                root_identity: bootstrap.root_identity,
-                root_observation: bootstrap.root_observation.clone(),
-                root_namespace_pid: command.root.namespace_pid,
-                requested_capabilities,
-            };
-            let bind_result = if command.launch_mode {
-                let pidfd = launch_pidfd.ok_or_else(|| {
-                    ControlError::new(
-                        "launch_pidfd",
-                        "eBPF launch attach requires an SCM_RIGHTS pidfd",
-                    )
-                })?;
-                self.collector.bind_launch_trace(&binding_request, pidfd)
-            } else {
-                self.collector.bind_trace(&binding_request)
-            };
-            if let Err(error) = bind_result {
-                let _ = trace_runtime.fail_trace(bootstrap.trace_id, SystemTime::now());
-                return Err(ControlError::new(error.stage, error.message));
-            }
-
-            for plan in &pinned_tls_plans {
-                let dynamic_plan = plan.dynamic_plan();
-                if let Err(error) = self.collector.attach_dynamic_tls_plan(&dynamic_plan) {
-                    if command.launch_mode {
-                        let _ = self.collector.unbind_trace(bootstrap.trace_id);
-                    }
-                    let _ = trace_runtime.fail_trace(bootstrap.trace_id, SystemTime::now());
-                    return Err(ControlError::new(error.stage, error.message));
-                }
-            }
-
-            if let Err(error) = self
-                .collector
-                .seed_trace_memberships(bootstrap.trace_id, member_processes)
-            {
-                if command.launch_mode {
-                    let _ = self.collector.unbind_trace(bootstrap.trace_id);
-                }
-                let _ = trace_runtime.fail_trace(bootstrap.trace_id, SystemTime::now());
-                return Err(ControlError::new(error.stage, error.message));
-            }
-        }
-
-        if pending_resource_scope.is_none() && !command.launch_mode {
-            if let Some(coordinates) = bootstrap.root_observation.host.as_ref() {
-                let entry = trace_runtime.get_trace(bootstrap.trace_id).ok_or_else(|| {
-                    ControlError::new("trace_missing", "trace disappeared during bootstrap")
-                })?;
-                if let Err(error) = self.resource_metrics.admit_binding(entry, coordinates) {
-                    if uses_ebpf_collector {
-                        let _ = self.collector.unbind_trace(bootstrap.trace_id);
-                    }
-                    let _ = trace_runtime.fail_trace(bootstrap.trace_id, SystemTime::now());
-                    return Err(error);
-                }
-            }
-        }
-
-        let result = self.finalize_trace(
-            trace_runtime,
-            bootstrap.trace_id,
-            bootstrap.root_identity,
-            bootstrap.process_records,
-            command.launch_mode,
-            bootstrap.diagnostic_kind,
-            if uses_ebpf_collector {
-                "snapshot bootstrap completed before live eBPF tracking and remains gap-marked"
-            } else {
-                "snapshot bootstrap completed before virtual collector sampling and remains gap-marked"
-            },
-        );
-        if let Err(error) = result {
-            if uses_ebpf_collector && command.launch_mode {
-                let _ = self.collector.unbind_trace(bootstrap.trace_id);
-            }
-            let _ = trace_runtime.fail_trace(bootstrap.trace_id, SystemTime::now());
-            return Err(error);
-        }
-        if let Some(scope) = pending_resource_scope {
-            if let Err(error) = self.persist_and_activate_resource_scope(&scope) {
-                if uses_ebpf_collector && command.launch_mode {
-                    let _ = self.collector.unbind_trace(bootstrap.trace_id);
-                }
-                let _ = trace_runtime.fail_trace(bootstrap.trace_id, SystemTime::now());
-                let _ = self.persist_trace_state(trace_runtime, bootstrap.trace_id);
-                return Err(error);
-            }
-        }
-        result
-    }
-
-    fn persist_and_activate_resource_scope(
-        &mut self,
-        scope: &TraceResourceScope,
-    ) -> Result<(), ControlError> {
-        self.storage
-            .create_resource_scope(scope.clone())
-            .map_err(|error| ControlError::new(error.stage, error.message))?;
-        self.resource_metrics.activate_scope(scope)
-    }
-
-    fn attach_command(
-        &mut self,
-        trace_runtime: &mut trace_runtime::TraceRuntime,
-        command: &TrackAddCommand,
-        launch_pidfd: Option<OwnedFd>,
-    ) -> Result<TrackAddReply, ControlError> {
-        if command.launch_mode != command.launch_target.is_some() {
-            return Err(ControlError::new(
-                "launch_target",
-                "a launch target is required for launch registration and must be absent for attach",
-            ));
-        }
-        if !command.launch_mode && self.profiles.is_launch_only_profile(&command.profile_name) {
-            return Err(ControlError::new(
-                "launch_admission",
-                "deployment-derived profiles require a daemon launch permission admission",
-            ));
-        }
-        let profile = self
-            .profiles
-            .capture_profile(&command.profile_name)
-            .ok_or_else(|| {
-                ControlError::new("unknown_profile", "capture profile does not exist")
-            })?;
-        let profile_snapshot = CaptureProfileSnapshot::from_profile(profile, SystemTime::now());
-        if profile.requires_lsm_access_control() && !command.launch_mode {
-            return Err(ControlError::new(
-                "lsm_launch_required",
-                "LSM access control requires actrailctl launch so kernel identity binding is ready before execution",
-            ));
-        }
-        if self.seccomp_tls.enabled()
-            && !command.launch_mode
-            && capability_requested(
-                &profile_snapshot.capability_requests,
-                &Capability::TlsPlaintextPayload,
-            )
-        {
-            return Err(ControlError::new(
-                "payload_tls_backend",
-                "TLS plaintext payload capture is only supported by actrailctl launch",
-            ));
-        }
-        if !command.launch_mode
-            && [
-                Capability::EnforcementFileMkdirSeccomp,
-                Capability::EnforcementFileRmdirSeccomp,
-                Capability::EnforcementCommandExecutionSeccomp,
-            ]
-            .iter()
-            .any(|capability| {
-                capability_requested(&profile_snapshot.capability_requests, capability)
-            })
-        {
-            return Err(ControlError::new(
-                "command_control_backend",
-                "command and directory seccomp enforcement require actrailctl launch",
-            ));
-        }
-        if !command.launch_mode
-            && capability_requested(
-                &profile_snapshot.capability_requests,
-                &Capability::EnforcementNetworkConnectSeccomp,
-            )
-        {
-            return Err(ControlError::new(
-                "network_control_backend",
-                "network connect enforcement is only supported by actrailctl launch",
-            ));
-        }
-        let sensor_plan = trace_runtime
-            .negotiate(&profile_snapshot)
-            .map_err(|error| ControlError::new("negotiate", format!("{:?}", error)))?;
-
-        if sensor_plan.collectors.is_empty() && !command.tls_probe_plans.is_empty() {
-            return Err(ControlError::new(
-                "attach_dynamic_tls",
-                "static TLS plans require the Host eBPF collector",
-            ));
-        }
-        if sensor_plan.collectors.is_empty() {
-            return self.attach_snapshot_only(
-                trace_runtime,
-                command,
-                profile_snapshot,
-                sensor_plan,
-            );
-        }
-
-        self.attach_with_collector(
-            trace_runtime,
-            command,
-            profile_snapshot,
-            sensor_plan,
-            launch_pidfd,
-        )
-    }
-}
-
-fn resolve_process_ref(process: &ProcessRef) -> Result<ProcessObservation, ControlError> {
-    resolve_namespaced_pid(process.namespace_pid, &process.pid_namespace)
-        .map_err(|error| ControlError::new("pid_resolution", error))
-}
-
-struct BootstrapSnapshot {
-    trace_id: model_core::ids::TraceId,
-    root_identity: ProcessIdentity,
-    root_observation: ProcessObservation,
-    process_records: Vec<ProcessRecord>,
-    diagnostic_kind: DiagnosticKind,
 }

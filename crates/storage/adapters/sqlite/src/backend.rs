@@ -140,9 +140,14 @@ impl StorageBackend for SqliteStorage {
             .map_err(|error| StorageError::new("payload_segment_id_seed", error.to_string()))
     }
 
-    fn reserve_process_id_block(&mut self, count: u64) -> Result<(u64, u64), StorageError> {
-        SqliteStorage::reserve_process_id_block(self, count)
-            .map_err(|error| StorageError::new("reserve_process_id_block", error.to_string()))
+    fn process_id_allocator(
+        &self,
+        block_size: u64,
+    ) -> Box<dyn process_identity_contracts::ProcessIdAllocator<Error = StorageError>> {
+        Box::new(crate::process_allocation::SqliteProcessIdAllocator {
+            storage: self.clone(),
+            block_size,
+        })
     }
 
     fn upsert_process_record(&mut self, record: ProcessRecord) -> Result<(), StorageError> {

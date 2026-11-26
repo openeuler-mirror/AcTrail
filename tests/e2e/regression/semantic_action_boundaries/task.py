@@ -55,67 +55,61 @@ class SemanticActionBoundariesTask:
             "SEMANTIC_ACTION_BOUNDARIES_"
             f"{secrets.token_hex(CASE_CONSTANTS.marker_random_bytes)}"
         )
-        TestingContextSingleton.current().report_progress(
-            "Run the Agent to observe action completion",
-            f"launching {self._agent.kind} boundary trace",
-        )
-        trace_id, _ = self._launch_agent(marker)
-        TestingContextSingleton.current().report_progress(
-            "Wait for completed actions to be exported",
-            "waiting for finalized exported actions",
-        )
-        self._observation.wait_for_terminal_trace(trace_id)
-        self._observation.wait_for_exported_kinds(
-            marker,
-            set(self._OBSERVED_KINDS),
-        )
-        spans = self._observation.extract_exported_spans(marker)
-        process_id = self._agent_process_id(spans)
-        root_spans = [
-            span for span in spans if span.process_id == process_id
-        ]
-        counts = Counter(span.kind for span in root_spans)
-        expected_exact = {
-            "agent.identity": 1,
-            "process.exit": 1,
-            "agent.exit": 1,
-        }
-        mismatches = {
-            kind: (counts.get(kind, 0), expected_count)
-            for kind, expected_count in expected_exact.items()
-            if counts.get(kind, 0) != expected_count
-        }
-        unexpected = set(counts).difference(
-            expected_exact,
-            {"llm.request", "process.exec", "command.invocation"},
-        )
-        missing = {"llm.request", "process.exec", "command.invocation"}.difference(counts)
-        if missing or mismatches or unexpected:
-            raise AssertionError(
-                f"semantic action root process {process_id} counts are "
-                f"{dict(sorted(counts.items()))}, expected exact "
-                f"{dict(sorted(expected_exact.items()))}, "
-                "at least one LLM request, exec and command, and no other kinds"
+        with TestingContextSingleton.current().step("Run the Agent to observe action completion"):
+            trace_id, _ = self._launch_agent(marker)
+        with TestingContextSingleton.current().step("Wait for completed actions to be exported"):
+            self._observation.wait_for_terminal_trace(trace_id)
+            self._observation.wait_for_exported_kinds(
+                marker,
+                set(self._OBSERVED_KINDS),
             )
-        action_id_counts = Counter(
-            span.action_id for span in root_spans
-        )
-        duplicates = {
-            action_id: count
-            for action_id, count in action_id_counts.items()
-            if not action_id or count != 1
-        }
-        if duplicates:
-            raise AssertionError(
-                "semantic action root process has non-one-shot action "
-                f"IDs: {dict(sorted(duplicates.items()))}"
+            spans = self._observation.extract_exported_spans(marker)
+            process_id = self._agent_process_id(spans)
+            root_spans = [
+                span for span in spans if span.process_id == process_id
+            ]
+            counts = Counter(span.kind for span in root_spans)
+            expected_exact = {
+                "agent.identity": 1,
+                "process.exit": 1,
+                "agent.exit": 1,
+            }
+            mismatches = {
+                kind: (counts.get(kind, 0), expected_count)
+                for kind, expected_count in expected_exact.items()
+                if counts.get(kind, 0) != expected_count
+            }
+            unexpected = set(counts).difference(
+                expected_exact,
+                {"llm.request", "process.exec", "command.invocation"},
             )
-        self._require_stored_boundary_actions(
-            trace_id,
-            int(process_id),
-            root_spans,
-        )
-        return counts
+            missing = {"llm.request", "process.exec", "command.invocation"}.difference(counts)
+            if missing or mismatches or unexpected:
+                raise AssertionError(
+                    f"semantic action root process {process_id} counts are "
+                    f"{dict(sorted(counts.items()))}, expected exact "
+                    f"{dict(sorted(expected_exact.items()))}, "
+                    "at least one LLM request, exec and command, and no other kinds"
+                )
+            action_id_counts = Counter(
+                span.action_id for span in root_spans
+            )
+            duplicates = {
+                action_id: count
+                for action_id, count in action_id_counts.items()
+                if not action_id or count != 1
+            }
+            if duplicates:
+                raise AssertionError(
+                    "semantic action root process has non-one-shot action "
+                    f"IDs: {dict(sorted(duplicates.items()))}"
+                )
+            self._require_stored_boundary_actions(
+                trace_id,
+                int(process_id),
+                root_spans,
+            )
+            return counts
 
     def _run_exec_edge_cases(self, case) -> None:
         with case.step("Check a failed exec attempt"):

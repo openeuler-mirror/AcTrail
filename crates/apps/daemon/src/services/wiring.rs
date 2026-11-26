@@ -405,7 +405,6 @@ fn process_seccomp_descriptor(
     CollectorDescriptor {
         name: CollectorName::new(PROCESS_SECCOMP_COLLECTOR_NAME),
         capabilities,
-        supports_attach_coverage_guard: false,
         supports_existing_pid_attach: false,
     }
 }
@@ -420,7 +419,6 @@ fn tls_sync_descriptor() -> CollectorDescriptor {
                 GuaranteeClass::RequiresPayloadCollector,
             )],
         )],
-        supports_attach_coverage_guard: false,
         supports_existing_pid_attach: false,
     }
 }
@@ -441,7 +439,6 @@ fn resource_metrics_descriptor() -> CollectorDescriptor {
                 ),
             ],
         )],
-        supports_attach_coverage_guard: false,
         supports_existing_pid_attach: true,
     }
 }
@@ -469,7 +466,6 @@ fn application_protocol_descriptor(config: &ApplicationProtocolConfig) -> Collec
     CollectorDescriptor {
         name: CollectorName::new(APPLICATION_PROTOCOL_COLLECTOR_NAME),
         capabilities,
-        supports_attach_coverage_guard: false,
         supports_existing_pid_attach: true,
     }
 }

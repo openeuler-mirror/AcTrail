@@ -69,7 +69,7 @@ class ResourceMetricsCase(TestCase):
                     self._directories, self._config, {trace: self._resource_samples(trace) for trace in (1, 2)},
                 )),
             ):
-                test_context.report_progress({
+                with test_context.step({
                     'exact': 'Check resource sample accuracy',
                     'isolation': 'Check resource isolation between traces',
                     'restart': 'Check resource sampling after daemon restart',
@@ -77,8 +77,9 @@ class ResourceMetricsCase(TestCase):
                     'lost': 'Check handling of a lost cgroup',
                     'column_storage': 'Check stored resource columns',
                     'resource_api': 'Check resource API results',
-                }[current], f"checking managed cgroup-v2 {current}")
-                results[current] = TestResult(TestStatus.PASSED, check())
+                }[current]) as progress_step:
+                    results[current] = TestResult(TestStatus.PASSED, check())
+                    progress_step.details[str(current)] = results[current]
             return TestResult(
                 TestStatus.COMPOSITE, "cgroup-v2 resource metrics", results,
             )
@@ -547,6 +548,7 @@ class ResourceMetricsCgroupCase(ResourceMetricsCase):
             bin_dir=self._directories.bin_dir,
             work_dir=self._directories.work_dir / "retention",
         )
-        test_context.report_progress("Check resource data retention", "checking resource backlog cleanup in an isolated database")
-        result.details["retention"] = ResourceStorageRetentionCase(directories).run(test_context)
-        return result
+        with test_context.step("Check resource data retention") as progress_step:
+            result.details["retention"] = ResourceStorageRetentionCase(directories).run(test_context)
+            progress_step.status = result.details["retention"].effective_status()
+            return result

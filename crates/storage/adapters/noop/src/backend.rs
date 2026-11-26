@@ -110,19 +110,14 @@ impl StorageBackend for NoOpStorage {
         Ok(1)
     }
 
-    fn reserve_process_id_block(&mut self, count: u64) -> Result<(u64, u64), StorageError> {
-        if count == 0 {
-            return Err(StorageError::new(
-                "process_id_range",
-                "range must not be empty",
-            ));
-        }
-        let start = self.next_process_id;
-        let end = start.checked_add(count).ok_or_else(|| {
-            StorageError::new("process_id_range", "process identity range exhausted")
-        })?;
-        self.next_process_id = end;
-        Ok((start, end))
+    fn process_id_allocator(
+        &self,
+        block_size: u64,
+    ) -> Box<dyn process_identity_contracts::ProcessIdAllocator<Error = StorageError>> {
+        Box::new(crate::process_allocation::NoOpProcessIdAllocator {
+            next_process_id: self.next_process_id.clone(),
+            block_size,
+        })
     }
 
     fn upsert_process_record(&mut self, _record: ProcessRecord) -> Result<(), StorageError> {
