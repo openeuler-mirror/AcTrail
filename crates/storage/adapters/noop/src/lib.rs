@@ -1,6 +1,7 @@
 //! Discarding observation storage with no retained history.
 
 mod backend;
+mod process_allocation;
 mod resource_state;
 mod storage;
 mod transaction;

@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from typing import Iterator, NoReturn
 
 from ..core import TestResult, TestStatus
+from ..core.output import ProgressStep
 
 
 class _CaseSkipped(Exception):
@@ -21,7 +22,12 @@ class CaseScope:
         self._propagating_failure: tuple[Exception, TestResult] | None = None
 
     def __enter__(self) -> CaseScope:
-        self._report(self.result.message, "started")
+        from .testing_context import TestingContextSingleton
+
+        self._scope = TestingContextSingleton.current().step(self.result.message)
+        self.result = self._scope.__enter__()
+        self.result.message = self.result.name
+        self._parents = [self.result]
         return self
 
     def __exit__(self, exception_type, exception, traceback) -> bool:
@@ -34,7 +40,9 @@ class CaseScope:
             self._record_failure(self.result, exception)
         self._propagating_failure = None
         if exception is None or handled:
-            self._report(self.result.message, self.result.effective_status().value)
+            self._scope.__exit__(None, None, None)
+        else:
+            self._scope.__exit__(exception_type, exception, traceback)
         return handled
 
     def skip(self, message: str) -> NoReturn:
@@ -42,33 +50,30 @@ class CaseScope:
         raise _CaseSkipped(message)
 
     @contextmanager
-    def step(self, name: str, propagate: bool = True) -> Iterator[TestResult]:
-        """嵌套步骤形成结果树；禁止传播时仅结束当前步骤。"""
+    def step(self, name: str, propagate: bool = True) -> Iterator[ProgressStep]:
+        """Attach the shared live step to the case result tree."""
+        from .testing_context import TestingContextSingleton
+
         parent = self._parents[-1]
         if name in parent.details:
             raise ValueError(f"duplicate step name: {name}")
-        result = TestResult(TestStatus.COMPOSITE)
-        parent.details[name] = result
-        self._parents.append(result)
-        self._report(name, "started")
-        try:
-            yield result
-        except _CaseSkipped as error:
-            if not result.has_failure():
-                result.status = TestStatus.SKIPPED
-            result.message = str(error)
-            self._report(name, result.effective_status().value)
-            raise
-        except Exception as error:
-            self._record_failure(result, error)
-            self._report(name, result.effective_status().value)
-            if propagate:
+        with TestingContextSingleton.current().step(name) as result:
+            parent.details[name] = result
+            self._parents.append(result)
+            try:
+                yield result
+            except _CaseSkipped as error:
+                if not result.has_failure():
+                    result.status = TestStatus.SKIPPED
+                result.message = str(error)
                 raise
-            self._propagating_failure = None
-        else:
-            self._report(name, result.effective_status().value)
-        finally:
-            self._parents.pop()
+            except Exception as error:
+                self._record_failure(result, error)
+                if propagate:
+                    raise
+                self._propagating_failure = None
+            finally:
+                self._parents.pop()
 
     def _record_failure(self, result: TestResult, error: Exception) -> None:
         message = str(error) or type(error).__name__
@@ -89,8 +94,3 @@ class CaseScope:
         result.details[key] = failure
         self._propagating_failure = (error, failure)
 
-    @staticmethod
-    def _report(name: str, message: str) -> None:
-        from .testing_context import TestingContextSingleton
-
-        TestingContextSingleton.current().report_progress(name, message)

@@ -121,7 +121,7 @@ impl StorageAttachService {
         self.persist_command_enforcement_outcomes(trace_runtime, command_drain.outcomes)?;
         let mut network_events = self.network_control.drain_completions(
             trace_runtime,
-            &self.process_registry,
+            &self.processes,
             &self.control_plugins,
             &self.alert_ingress,
             &mut self.network_boundary_alerts,
@@ -131,9 +131,8 @@ impl StorageAttachService {
         let seccomp_socket = &mut self.seccomp_socket;
         let tls_sync = &self.tls_sync;
         let collector = &mut self.collector;
-        let process_registry = &mut self.process_registry;
+        let processes = &mut self.processes;
         let storage = self.storage.as_mut();
-        let process_id_block_size = self.process_id_block_size;
         let mut enforcement_outcomes = Vec::new();
         let mut command_enforcement_outcomes = Vec::new();
         let pending_process_observations = &mut self.pending_process_seccomp_observations;
@@ -145,13 +144,12 @@ impl StorageAttachService {
             let alert_ingress = &self.alert_ingress;
             let control_plugins = &self.control_plugins;
             let enforcement = &mut self.enforcement;
-            let identity_reader = &self.identity_reader;
             seccomp_notify.drain_notifications(
                 |listener_trace_id, notification, continuation| {
                     if let Some(outcome) = enforcement.handle_seccomp_notification(
                         trace_runtime,
-                        process_registry,
-                        identity_reader,
+                        processes,
+                        processes,
                         control_plugins,
                         notification,
                         continuation,
@@ -170,28 +168,23 @@ impl StorageAttachService {
                         listener_trace_id,
                         notification,
                     ) {
-                        SeccompNotificationIdentityRegistrar::new(
-                            process_registry,
-                            identity_reader,
-                            storage,
-                            process_id_block_size,
-                        )
-                        .ensure(trace_runtime, listener_trace_id, notification.pid)
-                        .map(|preparation| preparation.resolved)
-                        .map_err(|error| format!("{}: {}", error.code, error.message))
+                        SeccompNotificationIdentityRegistrar::new(processes, storage)
+                            .ensure(trace_runtime, listener_trace_id, notification.pid)
+                            .map(|preparation| preparation.resolved)
+                            .map_err(|error| format!("{}: {}", error.code, error.message))
                     } else {
                         Err("command control identity was not requested".to_string())
                     };
                     process_seccomp.prepare_exec_notification(
                         trace_runtime,
-                        process_registry,
+                        processes,
                         notification,
                         &mut |candidate| prepare_exec_tls(candidate, tls_sync, collector),
                     )?;
                     command_enforcement_outcomes.extend(command_control.handle_notification(
                         listener_trace_id,
                         trace_runtime,
-                        process_registry,
+                        processes,
                         prepared_process.clone(),
                         control_plugins,
                         notification,
@@ -203,7 +196,7 @@ impl StorageAttachService {
                     network_events.extend(network_control.handle_notification(
                         listener_trace_id,
                         trace_runtime,
-                        process_registry,
+                        processes,
                         prepared_process,
                         notification,
                         continuation,
@@ -213,8 +206,8 @@ impl StorageAttachService {
                     )?);
                     pending_process_observations.extend(process_seccomp.handle_notification(
                         trace_runtime,
-                        process_registry,
-                        identity_reader,
+                        processes,
+                        processes,
                         notification,
                         continuation,
                     )?);
@@ -223,7 +216,7 @@ impl StorageAttachService {
                         seccomp_socket.handle_notification(
                             collector,
                             trace_runtime,
-                            process_registry,
+                            processes,
                             notification,
                         )?;
                     }
@@ -261,7 +254,7 @@ impl StorageAttachService {
                 .map(|observation| {
                     self.process_seccomp.materialize_observation(
                         trace_runtime,
-                        &self.process_registry,
+                        &self.processes,
                         observation,
                     )
                 })

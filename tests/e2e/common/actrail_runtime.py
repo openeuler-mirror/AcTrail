@@ -9,14 +9,14 @@ import signal
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from types import TracebackType
 from typing import ClassVar, Literal, Self
 
-from tests.e2e.common.core import TestOutput
+from tests.e2e.common.core import TestOutput, TestResult, TestStatus
 from tests.e2e.common.patch_builder import PatchBuilder
 
 from .constants import RUNTIME_DEFAULTS as DEFAULTS
@@ -231,10 +231,21 @@ class ActrailRuntime:
     def stop(self) -> CommandResult | None:
         if not self._started:
             return None
-        result = self.run([*self._daemon_command(), "stop"])
-        if result.returncode == 0:
-            self._started = False
-        return result
+        from .runner.testing_context import TestingContextSingleton
+
+        # Reuse the case stack; standalone scripts have no regression reporter.
+        reporter = TestingContextSingleton.active_progress()
+        scope = reporter.step("Stop AcTrail") if reporter else nullcontext(
+            TestResult(TestStatus.COMPOSITE)
+        )
+        with scope as step:
+            result = self.run([*self._daemon_command(), "stop"])
+            if result.returncode == 0:
+                self._started = False
+            else:
+                step.status = TestStatus.FAILED
+                step.message = result.output
+            return result
 
     def clean(self, *, echo: bool = DEFAULTS.echo_commands) -> CommandResult:
         return self.run([*self._control_command(), "clean"], echo=echo)

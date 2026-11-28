@@ -71,47 +71,47 @@ class StartupReuseScenario:
         case._write_patch()
         reports = []
         for sample in range(self.samples):
-            context.report_progress(f"Measure startup reuse for sample {sample + 1}", f"{case._selection.name}: sample {sample + 1}")
-            # Each sample refreshes defaults and creates an independent daemon.
-            case._write_rules("allow", port)
-            runtime = MeasuredRuntime(
-                case._config.repo, case._config.bin_dir, case._config.command_timeout_seconds,
-                context.output, case._work / "actraild.conf", operator_config_patches=case._patches(),
-            )
-            case._runtime = runtime
-            runtime.prepare()
-            runtime.run_checked(runtime.control_command("list-traces"), echo=False)
-            pid = int((case._work / "run/actraild.pid").read_text().strip())
-            initial = KernelResources(pid)
-            if not initial.ids["prog"] or not initial.ids["map"]:
-                raise AssertionError("prepared daemon has no BPF program/map FDs")
-            launch_ms = []
-            for _ in range(2):
-                started = time.monotonic_ns()
-                trace = case._run_xiaoo("allow")
-                launch_ms.append((time.monotonic_ns() - started) / 1_000_000)
-                case._require_workload("allow")
-                case._require_evidence(trace, "allow")
-                initial.require_same(KernelResources(pid))
-            log = (case._work / "log/actraild.log").read_text()
-            attempts = re.findall(r"host_ebpf_preparation started", log)
-            loads = re.findall(r"ebpf_runtime_load started", log)
-            prepared = re.findall(r"host_ebpf_preparation completed.*elapsed_ms=(\d+)", log)
-            if not self.baseline and (len(attempts) != 1 or len(prepared) != 1 or len(loads) != 1):
-                raise AssertionError(f"expected one load, attempts={len(attempts)} results={len(prepared)} loads={len(loads)}")
-            reports.append({
-                "start_ms": runtime.start_ms,
-                "launch_ms": launch_ms,
-                "preparation_ms": int(prepared[0]) if prepared else None,
-                "preparation_attempts": len(attempts) if not self.baseline else None,
-                "runtime_loads": len(loads) if not self.baseline else None,
-                "resources": initial.json(),
-            })
-            stopped = runtime.stop()
-            if stopped is None or stopped.returncode != 0:
-                raise AssertionError("daemon did not stop cleanly")
-            initial.require_released(case._timeout, case._poll)
-            case._runtime = None
+            with context.step(f"Measure startup reuse for sample {sample + 1}"):
+                # Each sample refreshes defaults and creates an independent daemon.
+                case._write_rules("allow", port)
+                runtime = MeasuredRuntime(
+                    case._config.repo, case._config.bin_dir, case._config.command_timeout_seconds,
+                    context.output, case._work / "actraild.conf", operator_config_patches=case._patches(),
+                )
+                case._runtime = runtime
+                runtime.prepare()
+                runtime.run_checked(runtime.control_command("list-traces"), echo=False)
+                pid = int((case._work / "run/actraild.pid").read_text().strip())
+                initial = KernelResources(pid)
+                if not initial.ids["prog"] or not initial.ids["map"]:
+                    raise AssertionError("prepared daemon has no BPF program/map FDs")
+                launch_ms = []
+                for _ in range(2):
+                    started = time.monotonic_ns()
+                    trace = case._run_xiaoo("allow")
+                    launch_ms.append((time.monotonic_ns() - started) / 1_000_000)
+                    case._require_workload("allow")
+                    case._require_evidence(trace, "allow")
+                    initial.require_same(KernelResources(pid))
+                log = (case._work / "log/actraild.log").read_text()
+                attempts = re.findall(r"host_ebpf_preparation started", log)
+                loads = re.findall(r"ebpf_runtime_load started", log)
+                prepared = re.findall(r"host_ebpf_preparation completed.*elapsed_ms=(\d+)", log)
+                if not self.baseline and (len(attempts) != 1 or len(prepared) != 1 or len(loads) != 1):
+                    raise AssertionError(f"expected one load, attempts={len(attempts)} results={len(prepared)} loads={len(loads)}")
+                reports.append({
+                    "start_ms": runtime.start_ms,
+                    "launch_ms": launch_ms,
+                    "preparation_ms": int(prepared[0]) if prepared else None,
+                    "preparation_attempts": len(attempts) if not self.baseline else None,
+                    "runtime_loads": len(loads) if not self.baseline else None,
+                    "resources": initial.json(),
+                })
+                stopped = runtime.stop()
+                if stopped is None or stopped.returncode != 0:
+                    raise AssertionError("daemon did not stop cleanly")
+                initial.require_released(case._timeout, case._poll)
+                case._runtime = None
         report = {"backend": case._selection.name, "baseline": self.baseline, "samples": reports}
         context.output.line("STARTUP_REUSE_EVIDENCE=" + json.dumps(report, sort_keys=True))
         results[case._selection.name] = TestResult(TestStatus.PASSED, "real Xiaoo launches retained program, link and map IDs")

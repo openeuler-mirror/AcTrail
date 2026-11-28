@@ -2,10 +2,10 @@
 
 use control_contract::command::ProcessRef;
 use control_contract::reply::ControlError;
-use ebpf_collector::procfs::resolve_namespaced_pid;
+use ebpf_collector::procfs::ProcfsIdentityReader;
 use model_core::ids::TraceId;
 use model_core::process::ProcessObservation;
-use process_identity::ProcessIdentityReader;
+use process_identity::{ProcessIdentityReader, ProcessSelector, ProcessTargetResolver};
 use trace_runtime::TraceOwnerPrincipal;
 use uds_control_server::PeerCredentials;
 
@@ -124,7 +124,11 @@ impl PeerIdentity {
         if self.is_trusted_host_root() {
             return Ok(());
         }
-        let process = resolve_namespaced_pid(target.namespace_pid, &target.pid_namespace)
+        let process = ProcfsIdentityReader
+            .resolve_target(&ProcessSelector {
+                namespace_pid: target.namespace_pid,
+                pid_namespace: target.pid_namespace.clone(),
+            })
             .map_err(|error| peer_error(format!("resolve target process: {error}")))?;
         let host_pid = process
             .host

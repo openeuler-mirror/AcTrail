@@ -9,7 +9,7 @@ use control_contract::reply::ControlError;
 use model_core::ids::{CollectorName, TraceId};
 use model_core::process::ProcessIdentity;
 use plugin_system::DecisionScope;
-use process_identity::ProcessIdentityManager;
+use process_identity::ProcessIdentityLookup;
 use trace_runtime::registry::TraceRuntime;
 
 use crate::services::alert_ingress::{AlertIngress, NetworkConnectionDenySource};
@@ -102,11 +102,11 @@ impl<'a> NetworkAuditBuilder<'a> {
 
     pub(super) fn build(
         self,
-        process_registry: &ProcessIdentityManager,
+        processes: &dyn ProcessIdentityLookup,
     ) -> Result<RawCollectorEvent, ControlError> {
         let mut metadata = self.metadata();
         Self::remote_metadata(&mut metadata, self.context.remote(), self.context.fd());
-        let process = process_registry
+        let process = processes
             .record(self.context.process())
             .ok_or_else(|| ControlError::new("network_control", "process record is missing"))?
             .observation();
@@ -259,7 +259,7 @@ pub(super) fn failure_event(
     fd: u64,
     decision: EnforcementDecision,
     error: String,
-    process_registry: &ProcessIdentityManager,
+    processes: &dyn ProcessIdentityLookup,
 ) -> Result<RawCollectorEvent, ControlError> {
     let mut metadata = BTreeMap::new();
     metadata.insert("subject".to_string(), "network-action".to_string());
@@ -268,7 +268,7 @@ pub(super) fn failure_event(
     metadata.insert("decision_source".to_string(), "failure".to_string());
     metadata.insert("failure_error".to_string(), error);
     NetworkAuditBuilder::remote_metadata(&mut metadata, remote, fd);
-    let process = process_registry
+    let process = processes
         .record(process)
         .ok_or_else(|| ControlError::new("network_control", "failure process record is missing"))?
         .observation();

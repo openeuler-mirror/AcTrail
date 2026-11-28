@@ -60,7 +60,7 @@
     │   │   └── [x] trait CgroupPersistence # 组合 managed、v1、v2 持久化端口，校验选定版本能恢复已有绑定。
     │   ├── [x] cgroup_resource_profiling_backend.rs # cgroup 后端族能力；版本私有计数与绑定结构留在所属后端。
     │   │   └── [x] trait CgroupResourceProfilingBackend # cgroup 后端族能力；版本私有计数与绑定结构留在所属后端。
-    │   ├── [x] cgroup_sampling_backend.rs # 门面：依次执行托管、v2 容器外部绑定、v1 现有 cgroup 绑定采样；统一终止屏障与回退原因。
+    │   ├── [x] cgroup_sampling_backend.rs # 选择各版本采样、统一屏障和回退原因；中止接入时释放外部绑定，保留managed空组清理。
     │   │   └── [x] struct CgroupSamplingBackend # 仅持有版本后端，不向服务层暴露 v1/v2 实现对象。
     │   ├── [x] common/ # common contract：与版本无关的自建范围生命周期与 cgroup 计数采样。
     │   │   ├── [x] availability.rs # 区分能力缺失与必须报错的故障，映射 cgroup 错误。
@@ -76,7 +76,7 @@
     │   │   │   │   └── [x] struct ManagedScopeManager # 创建、激活、恢复和清理自建范围，拥有范围及计数句柄。
     │   │   │   ├── [x] mod.rs # 声明模块并 re-export。
     │   │   │   ├── [x] payload.rs # cgroup 计数到资源事件字段映射（managed 与 external 共用）。
-    │   │   │   ├── [x] persistence.rs # 准备恢复记录、持久化丢失范围的最终状态。
+    │   │   │   ├── [x] persistence.rs # 持久化准入scope、准备恢复记录、保存丢失范围的最终状态。
     │   │   │   │   ├── [x] struct ManagedRecoveryRecord # 已持久化范围及权威根身份。
     │   │   │   │   └── [x] trait ManagedScopePersistence # 准备恢复记录、持久化丢失范围的最终状态。
     │   │   │   ├── [x] recovery.rs # 对照所属版本的范围登记与内核目录，分类恢复和清理候选。
@@ -224,7 +224,7 @@
     │   │   ├── [x] struct ResourceMetricsDrain # 本轮样本与失败批次。
     │   │   ├── [x] struct ResourceSampleDraft # 带 trace、进程身份、时间、覆盖范围的样本。
     │   │   └── [x] struct ResourceSamplingFailure # 单个目标的局部失败。
-    │   └── [x] workload_target.rs # 本轮目标身份、资源能力和生命周期事实。
+    │   └── [x] workload_target.rs # 从公开Trace记录和能力决定投影资源目标，供准入与采样共用。
     │       ├── [x] struct WorkloadTarget # 本轮目标身份、资源能力和生命周期事实。
     │       └── [x] trait WorkloadTargets # 获取权威目标、成员坐标和根进程存活状态。
     ├── [x] sampling/ # 定义批量采样接口及单轮候选路由，隔离各目标失败。

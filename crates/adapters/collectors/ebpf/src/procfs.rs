@@ -1,6 +1,8 @@
 //! `/proc`-backed helpers used for attach bootstrap and identity lookup.
 
+mod identity;
 mod liveness;
+mod target;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -10,7 +12,7 @@ use model_core::container::{ContainerIdentity, ContainerRuntime};
 use model_core::process::{
     HostProcessCoordinates, NamespaceIdentity, NamespaceProcessCoordinates, ProcessObservation,
 };
-use process_identity::{IdentityLookupError, ProcessIdentityReader};
+use process_identity::IdentityLookupError;
 use process_tree_snapshot_contract::snapshot::{
     ProcessSnapshot, ProcessTreeSnapshotter, TreeSnapshot,
 };
@@ -23,69 +25,6 @@ struct ProcStatRecord {
 }
 
 pub struct ProcfsIdentityReader;
-
-impl ProcessIdentityReader for ProcfsIdentityReader {
-    fn read_identity(&self, pid: u32) -> Result<ProcessObservation, IdentityLookupError> {
-        let stat = read_stat(pid)?;
-        let pid_namespace = read_pid_namespace(pid);
-        Ok(
-            ProcessObservation::host(HostProcessCoordinates::new(stat.pid, stat.start_time_ticks))
-                .with_namespace(NamespaceProcessCoordinates::new(
-                    pid_namespace,
-                    read_nspid_last(pid).ok().flatten().unwrap_or(stat.pid),
-                    stat.start_time_ticks,
-                )),
-        )
-    }
-}
-
-pub fn resolve_namespaced_pid(
-    namespace_pid: u32,
-    pid_namespace: &NamespaceIdentity,
-) -> Result<ProcessObservation, String> {
-    if pid_namespace.as_str() == "unknown" {
-        return Err("pid namespace is unknown; namespaced PID cannot be resolved".to_string());
-    }
-
-    let mut matches = Vec::new();
-    for entry in std::fs::read_dir("/proc").map_err(|error| error.to_string())? {
-        let entry = entry.map_err(|error| error.to_string())?;
-        let Ok(host_pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
-            continue;
-        };
-        if read_pid_namespace(host_pid) != *pid_namespace {
-            continue;
-        }
-        if read_nspid_last(host_pid).ok().flatten() != Some(namespace_pid) {
-            continue;
-        }
-        let Ok(stat) = read_stat(host_pid) else {
-            continue;
-        };
-        matches.push(
-            ProcessObservation::host(HostProcessCoordinates::new(stat.pid, stat.start_time_ticks))
-                .with_namespace(NamespaceProcessCoordinates::new(
-                    pid_namespace.clone(),
-                    namespace_pid,
-                    stat.start_time_ticks,
-                )),
-        );
-    }
-
-    match matches.as_slice() {
-        [identity] => Ok(identity.clone()),
-        [] => Err(format!(
-            "no host process matched namespace pid {} in {}",
-            namespace_pid,
-            pid_namespace.as_str()
-        )),
-        _ => Err(format!(
-            "multiple host processes matched namespace pid {} in {}",
-            namespace_pid,
-            pid_namespace.as_str()
-        )),
-    }
-}
 
 pub fn read_process_namespace_pid(pid: u32) -> Result<u32, String> {
     read_nspid_last(pid)?.ok_or_else(|| format!("process {pid} status does not expose NSpid"))

@@ -1,3 +1,4 @@
+use process_identity::ProcessIdentityAccess;
 use std::collections::BTreeMap;
 use std::os::fd::RawFd;
 use std::path::Path;
@@ -5,7 +6,6 @@ use std::sync::mpsc::Sender;
 use std::thread;
 
 use config_core::daemon::EnforcementDecision;
-use ebpf_collector::procfs::ProcfsIdentityReader;
 use ebpf_collector::{EbpfCollector, ForkTraceLookup};
 use model_core::capability::Capability;
 use model_core::ids::TraceId;
@@ -15,7 +15,7 @@ use plugin_system::{
     FILE_POLICY_CURRENT_CONTEXT_TOKEN, FilePolicyMatchedRule, FilePolicyOperation,
     FilePolicyReadContext,
 };
-use process_identity::{ProcessIdentityManager, ProcessIdentityReader};
+use process_identity::ProcessIdentityLookup;
 use trace_runtime::registry::TraceRuntime;
 
 use super::audit::{
@@ -39,8 +39,7 @@ pub(super) fn handle_permission_event(
     default_decision: EnforcementDecision,
     audit_enabled: bool,
     trace_runtime: &TraceRuntime,
-    process_registry: &mut ProcessIdentityManager,
-    identity_reader: &ProcfsIdentityReader,
+    processes: &mut dyn ProcessIdentityAccess<AllocationError = storage_core::StorageError>,
     collector: &EbpfCollector,
     control_plugins: &ControlPluginRuntime,
     reusable_decisions: &mut BTreeMap<ReusableDecisionKey, CachedDecision>,
@@ -67,8 +66,7 @@ pub(super) fn handle_permission_event(
     let traced = traced_process(
         metadata.pid,
         trace_runtime,
-        process_registry,
-        identity_reader,
+        processes,
         collector,
         fork_identity_records,
     );
@@ -119,7 +117,7 @@ pub(super) fn handle_permission_event(
         rule,
         trace_id,
         process,
-        process_registry,
+        processes,
         control_plugins,
         reusable_decisions,
         in_flight_by_rule,
@@ -145,17 +143,18 @@ pub(super) fn prune_reusable_decisions(
 fn traced_process(
     pid: i32,
     trace_runtime: &TraceRuntime,
-    process_registry: &mut ProcessIdentityManager,
-    identity_reader: &ProcfsIdentityReader,
+    processes: &mut dyn ProcessIdentityAccess<AllocationError = storage_core::StorageError>,
     collector: &EbpfCollector,
     fork_identity_records: &mut BTreeMap<ProcessIdentity, ProcessRecord>,
 ) -> Result<Option<(TraceId, ProcessIdentity)>, String> {
     let Ok(pid) = u32::try_from(pid) else {
         return Ok(None);
     };
-    let resolved = match TraceIdentityResolver::new(trace_runtime, process_registry)
-        .read_and_match_pid(identity_reader, pid, "fanotify_identity")
-    {
+    let resolved = match TraceIdentityResolver::new(trace_runtime, processes).read_and_match_pid(
+        processes,
+        pid,
+        "fanotify_identity",
+    ) {
         Ok(resolved) => resolved,
         Err(_) => None,
     };
@@ -197,17 +196,17 @@ fn traced_process(
             trace_id.get()
         ));
     }
-    let observation = identity_reader
+    let observation = processes
         .read_identity(pid)
         .map_err(|error| format!("fanotify fork identity read failed: {error:?}"))?;
     let observation = binding
         .validate_and_enrich(observation)
         .map_err(|error| format!("{}: {}", error.stage, error.message))?;
-    let resolution = process_registry
-        .resolve_or_create(observation)
+    let resolution = processes
+        .register_observation(observation)
         .map_err(|error| format!("fanotify fork identity registration failed: {error:?}"))?;
     if (resolution.created || resolution.enriched)
-        && let Some(record) = process_registry.record(resolution.identity).cloned()
+        && let Some(record) = processes.record(resolution.identity).cloned()
     {
         fork_identity_records.insert(record.identity, record);
     }
@@ -242,7 +241,7 @@ fn handle_rule_permission_event(
     rule: &EnforcementRule,
     trace_id: TraceId,
     process: ProcessIdentity,
-    process_registry: &ProcessIdentityManager,
+    processes: &dyn ProcessIdentityLookup,
     control_plugins: &ControlPluginRuntime,
     reusable_decisions: &mut BTreeMap<ReusableDecisionKey, CachedDecision>,
     in_flight_by_rule: &mut BTreeMap<String, u32>,
@@ -279,7 +278,7 @@ fn handle_rule_permission_event(
             rule,
             trace_id,
             process,
-            process_registry,
+            processes,
             control_plugins,
             reusable_decisions,
             in_flight_by_rule,
@@ -304,7 +303,7 @@ fn handle_sync_plugin_rule(
     rule: &EnforcementRule,
     trace_id: TraceId,
     process: ProcessIdentity,
-    process_registry: &ProcessIdentityManager,
+    processes: &dyn ProcessIdentityLookup,
     control_plugins: &ControlPluginRuntime,
     reusable_decisions: &mut BTreeMap<ReusableDecisionKey, CachedDecision>,
     in_flight_by_rule: &mut BTreeMap<String, u32>,
@@ -420,7 +419,7 @@ fn handle_sync_plugin_rule(
     let request = control_decision_request(
         trace_id,
         &process,
-        process_registry,
+        processes,
         rule,
         FilePolicyOperation::Open,
         observed_path.as_deref(),
@@ -518,7 +517,7 @@ pub(super) fn release_in_flight(in_flight_by_rule: &mut BTreeMap<String, u32>, r
 pub(super) fn control_decision_request(
     trace_id: TraceId,
     process: &ProcessIdentity,
-    process_registry: &ProcessIdentityManager,
+    processes: &dyn ProcessIdentityLookup,
     rule: &EnforcementRule,
     operation: FilePolicyOperation,
     observed_path: Option<&str>,
@@ -529,7 +528,7 @@ pub(super) fn control_decision_request(
         decision_id: format!("{}:{trace_id}", rule.rule_id),
         trace_id: trace_id.to_string(),
         subject: ControlSubject::FileAccess,
-        actor_process_identity: ControlActorIdentityResolver::new(process_registry)
+        actor_process_identity: ControlActorIdentityResolver::new(processes)
             .resolve(*process)
             .map_err(|error| error.message)?,
         operation: operation.as_str().to_string(),

@@ -29,7 +29,6 @@ pub(crate) struct CheckpointService {
     completions: Arc<CompletionQueue>,
     pending_launches: BTreeMap<TraceId, PendingLaunch>,
     finished: Vec<(ReplyTicket, Result<ControlReply, ControlError>)>,
-    next_ticket: u64,
     /// Checkpoint Traces this daemon runs, watched until they end.
     pub(super) running: BTreeSet<TraceId>,
     shutdown_drain_timeout: Duration,
@@ -102,7 +101,6 @@ impl CheckpointService {
                 completions,
                 pending_launches: BTreeMap::new(),
                 finished: Vec::new(),
-                next_ticket: 0,
                 running: BTreeSet::new(),
                 shutdown_drain_timeout: Duration::from_millis(config.shutdown_drain_timeout_ms),
                 idle_poll_interval: Duration::from_millis(config.idle_poll_interval_ms),
@@ -171,13 +169,12 @@ impl CheckpointService {
         &mut self,
         request: LaunchRequest,
         reply: TrackAddReply,
+        ticket: ReplyTicket,
     ) -> Result<ReplyTicket, ControlError> {
         let trace_id = request.context.trace_id;
         self.coordinator
             .launch(request)
             .map_err(coordinator_error)?;
-        self.next_ticket += 1;
-        let ticket = ReplyTicket::new(self.next_ticket);
         self.pending_launches
             .insert(trace_id, PendingLaunch { ticket, reply });
         Ok(ticket)

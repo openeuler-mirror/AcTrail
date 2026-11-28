@@ -61,7 +61,7 @@ class ResourceMetricsCgroupV1Scenario:
                     self._directories, self._config, {trace: self._resource_samples(trace) for trace in (1, 4)},
                 )),
             ):
-                test_context.report_progress({
+                with test_context.step({
                     'exact': 'Check resource sample accuracy',
                     'isolation': 'Check resource isolation between traces',
                     'restart': 'Check resource sampling after daemon restart',
@@ -69,8 +69,9 @@ class ResourceMetricsCgroupV1Scenario:
                     'lost': 'Check handling of a lost cgroup',
                     'column_storage': 'Check stored resource columns',
                     'resource_api': 'Check resource API results',
-                }[current], f"checking managed cgroup-v1 {current}")
-                results[current] = TestResult(TestStatus.PASSED, check())
+                }[current]) as progress_step:
+                    results[current] = TestResult(TestStatus.PASSED, check())
+                    progress_step.details[str(current)] = results[current]
             return TestResult(
                 TestStatus.COMPOSITE, "cgroup-v1 resource metrics", results,
             )

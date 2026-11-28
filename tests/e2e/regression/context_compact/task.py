@@ -16,10 +16,12 @@ class CompactionTask:
         with AgentFactory.claude(binary=binary).launchWithAcTrailCtl(stream_mode=True) as agent:
             trace_id = agent.launch_result.trace_id
             with case.step("Build context for compaction"):
-                agent.run(DEFAULTS.seed_prompt)
-                self._require_result(agent)
-                agent.run(DEFAULTS.followup_prompt)
-                self._require_result(agent)
+                with case.step("Run the initial context request"):
+                    agent.run(DEFAULTS.seed_prompt)
+                    self._require_result(agent)
+                with case.step("Run the follow-up context request"):
+                    agent.run(DEFAULTS.followup_prompt)
+                    self._require_result(agent)
             with case.step("Compact the context"):
                 agent.compact()
                 self._require_result(agent)

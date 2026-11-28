@@ -9,7 +9,7 @@ use control_contract::reply::ControlError;
 use linux_platform::process_seccomp::KernelProcessSyscall;
 use model_core::ids::{CollectorName, TraceId};
 use model_core::process::{ProcessIdentity, ProcessObservation};
-use process_identity::ProcessIdentityManager;
+use process_identity::ProcessIdentityLookup;
 use process_identity::ProcessIdentityReader;
 use trace_runtime::registry::TraceRuntime;
 
@@ -171,12 +171,12 @@ impl ProcessSeccompService {
     pub(crate) fn ensure_listener_target(
         &self,
         trace_runtime: &mut trace_runtime::TraceRuntime,
-        process_registry: &ProcessIdentityManager,
-        identity_reader: &impl ProcessIdentityReader,
+        processes: &dyn ProcessIdentityLookup,
+        identity_reader: &dyn ProcessIdentityReader,
         trace_id: TraceId,
         target_pid: u32,
     ) -> Result<Option<ProcessIdentity>, ControlError> {
-        if process_registry
+        if processes
             .active_host_pid(target_pid)
             .and_then(|process| trace_runtime.find_membership(&process))
             .is_some_and(|(found_trace_id, _)| found_trace_id == trace_id)
@@ -184,14 +184,14 @@ impl ProcessSeccompService {
             return Ok(None);
         }
         let Some(target_identity) =
-            identity(trace_runtime, process_registry, identity_reader, target_pid)?
+            identity(trace_runtime, processes, identity_reader, target_pid)?
         else {
             return Ok(None);
         };
         let Some(ppid) = parent_pid(target_pid)? else {
             return Ok(None);
         };
-        let Some(parent_identity) = process_registry.active_host_pid(ppid) else {
+        let Some(parent_identity) = processes.active_host_pid(ppid) else {
             return Err(ControlError::new(
                 "seccomp_listener",
                 "seccomp listener target parent identity is unknown",
@@ -224,7 +224,7 @@ impl ProcessSeccompService {
     pub(crate) fn prepare_exec_notification(
         &self,
         trace_runtime: &TraceRuntime,
-        process_registry: &ProcessIdentityManager,
+        processes: &dyn ProcessIdentityLookup,
         notification: &libc::seccomp_notif,
         before_exec_continue: &mut impl FnMut(&ProcessSeccompExecCandidate) -> Result<(), ControlError>,
     ) -> Result<(), ControlError> {
@@ -263,9 +263,9 @@ impl ProcessSeccompService {
             return Ok(());
         }
         let parent_pid = parent_pid(notification.pid)?;
-        let trace_id = trace_for_host_pid(trace_runtime, process_registry, notification.pid)
-            .or_else(|| {
-                parent_pid.and_then(|pid| trace_for_host_pid(trace_runtime, process_registry, pid))
+        let trace_id =
+            trace_for_host_pid(trace_runtime, processes, notification.pid).or_else(|| {
+                parent_pid.and_then(|pid| trace_for_host_pid(trace_runtime, processes, pid))
             });
         before_exec_continue(&ProcessSeccompExecCandidate {
             pid: notification.pid,
@@ -279,8 +279,8 @@ impl ProcessSeccompService {
     pub(crate) fn handle_notification(
         &self,
         trace_runtime: &TraceRuntime,
-        process_registry: &ProcessIdentityManager,
-        identity_reader: &impl ProcessIdentityReader,
+        processes: &dyn ProcessIdentityLookup,
+        identity_reader: &dyn ProcessIdentityReader,
         notification: &libc::seccomp_notif,
         continuation: &mut NotificationContinuation,
     ) -> Result<Vec<ProcessSeccompObservation>, ControlError> {
@@ -320,12 +320,8 @@ impl ProcessSeccompService {
                     self.max_arg_bytes,
                     self.max_total_arg_bytes,
                 )?;
-                let process = identity(
-                    trace_runtime,
-                    process_registry,
-                    identity_reader,
-                    notification.pid,
-                )?;
+                let process =
+                    identity(trace_runtime, processes, identity_reader, notification.pid)?;
                 let parent_pid = parent_pid(notification.pid)?;
                 continuation.continue_now()?;
                 let Some(process) = process else {
@@ -366,12 +362,8 @@ impl ProcessSeccompService {
                     self.max_arg_bytes,
                     self.max_total_arg_bytes,
                 )?;
-                let process = identity(
-                    trace_runtime,
-                    process_registry,
-                    identity_reader,
-                    notification.pid,
-                )?;
+                let process =
+                    identity(trace_runtime, processes, identity_reader, notification.pid)?;
                 let parent_pid = parent_pid(notification.pid)?;
                 continuation.continue_now()?;
                 let Some(process) = process else {
@@ -403,12 +395,8 @@ impl ProcessSeccompService {
                     continuation.continue_now()?;
                     return Ok(Vec::new());
                 }
-                let Some(process) = identity(
-                    trace_runtime,
-                    process_registry,
-                    identity_reader,
-                    notification.pid,
-                )?
+                let Some(process) =
+                    identity(trace_runtime, processes, identity_reader, notification.pid)?
                 else {
                     continuation.continue_now()?;
                     return Ok(Vec::new());
@@ -434,10 +422,10 @@ impl ProcessSeccompService {
     pub(crate) fn materialize_observation(
         &self,
         _trace_runtime: &TraceRuntime,
-        process_registry: &ProcessIdentityManager,
+        processes: &dyn ProcessIdentityLookup,
         observation: &ProcessSeccompObservation,
     ) -> RawCollectorEvent {
-        let process = process_registry
+        let process = processes
             .record(observation.process)
             .expect("seccomp observation process record must exist")
             .observation();
@@ -449,8 +437,8 @@ impl ProcessSeccompService {
             } => {
                 let parent = observation
                     .parent_pid
-                    .and_then(|pid| process_registry.active_host_pid(pid))
-                    .and_then(|identity| process_registry.record(identity))
+                    .and_then(|pid| processes.active_host_pid(pid))
+                    .and_then(|identity| processes.record(identity))
                     .map(|record| record.observation());
                 self.exec_event(
                     observation.observed_at,
@@ -577,11 +565,11 @@ enum ProcessSeccompObservationDetails {
 
 fn identity(
     trace_runtime: &TraceRuntime,
-    process_registry: &ProcessIdentityManager,
-    identity_reader: &impl ProcessIdentityReader,
+    processes: &dyn ProcessIdentityLookup,
+    identity_reader: &dyn ProcessIdentityReader,
     pid: u32,
 ) -> Result<Option<ProcessIdentity>, ControlError> {
-    TraceIdentityResolver::new(trace_runtime, process_registry).runtime_or_read_pid_identity(
+    TraceIdentityResolver::new(trace_runtime, processes).runtime_or_read_pid_identity(
         identity_reader,
         pid,
         "process_seccomp_identity",
@@ -632,10 +620,10 @@ fn process_event(
 
 fn trace_for_host_pid(
     trace_runtime: &TraceRuntime,
-    process_registry: &ProcessIdentityManager,
+    processes: &dyn ProcessIdentityLookup,
     pid: u32,
 ) -> Option<TraceId> {
-    process_registry
+    processes
         .active_host_pid(pid)
         .and_then(|identity| trace_runtime.find_membership(&identity))
         .map(|(trace_id, _)| trace_id)

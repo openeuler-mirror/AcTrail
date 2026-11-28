@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+from contextlib import nullcontext
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -278,8 +279,8 @@ class _SelectionContext:
         self.available = available
         self.checked: list[str] = []
 
-    def report_progress(self, stage: str, message: str) -> None:
-        pass
+    def step(self, name: str):
+        return nullcontext(SimpleNamespace(status=None, report_progress=lambda message: None))
 
     def check_agent_availability(
         self,

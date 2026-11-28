@@ -4,6 +4,9 @@
 [x] crates/core/resource_profiling/ # 资源观测组件；统一拥有采集、资源模型、存储、告警、配置和运行编排。
 ├── [x] Cargo.toml # 构建资源观测组件；依赖通用身份模型、Linux 能力及所选存储驱动。
 └── [x] src/ # 资源组件的配置、采集、样本模型、持久化和服务编排。
+    ├── [x] contracts/ # 资源准入的公开操作和事务数据。
+    │   ├── [x] mod.rs # 导出资源准入契约。
+    │   └── [x] admission.rs # ResourceAdmission封装准入、完成和中止；ResourceBindingRecords提供一次提交的绑定快照。
     ├── [x] alerts/ # 资源告警子模块；拥有阈值解析、默认值与资源样本评估。
     │   ├── [x] mod.rs # 声明并导出资源告警配置和评估器。
     │   ├── [x] resource_alert_config.rs # 解析后的可选资源告警阈值。
@@ -51,7 +54,7 @@
     │   │   └── [x] struct ResourceCompletionPoll # 向应用返回控制完成请求；包含 trace 身份、超时和恢复标记。
     │   ├── [x] resource_profiling_factory.rs # 组合各子模块 Factory 并注入应用提供的接口。
     │   │   └── [x] struct ResourceProfilingFactory # 消费 ResourceProfilingConfig，组装采集、存储与告警，返回 ResourceProfilingService。
-    │   ├── [x] resource_profiling_service.rs # 提供统一资源观测入口，协调 Host/Workload 调度和生命周期。
+    │   ├── [x] resource_profiling_service.rs # 提供资源接入完成与中止操作，持久化并激活scope，协调Host/Workload调度和生命周期。
     │   │   └── [x] struct ResourceProfilingService # 持有采样器和样本接收器；通过目标与持久化端口获取应用事实，委托各子模块执行。
     │   └── [x] resource_sample_sink.rs # 评估资源告警并向存储后端 best-effort 提交样本批次。
     │       └── [x] struct ResourceSampleSink # 依赖 ResourceStorageBackend，处理 Host/Workload 周期与最终样本；局部记录写入结果后推进采集流程。

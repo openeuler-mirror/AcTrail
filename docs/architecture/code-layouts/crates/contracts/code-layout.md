@@ -5,13 +5,18 @@
 ├── [x] collector/ # 活跃采集器的能力声明、trace 绑定、事件批次与统计
 │   ├── [x] instance/ # 采集器实例生命周期接口
 │   │   └── [x] src/ # 实例契约定义
+│   │       ├── [x] preparation.rs # 定义TLS准备输入、非阻塞开始/继续、等待通知及固定文件生命周期承诺
+│   │       │   ├── [x] trait TlsPreparation # 由采集实现负责发现、去重和固定探针文件，失败不改变已有绑定
+│   │       │   ├── [x] trait PendingPreparation # 暴露操作存活期间有效的完成描述符
+│   │       │   └── [x] trait PreparedTlsProbes # 提供可绑定计划，计划路径在准备结果释放前有效
 │   │       └── [x] lib.rs # 采集器绑定、轮询和刷新传输接口
-│   │           ├── [x] trait CollectorInstance # bind_trace、unbind_trace、poll_batch、flush_transport、stats 约束采集器行为
+│   │           ├── [x] trait CollectorInstance # 绑定、轮询、停止并交付指定Trace的已采集尾批次；清理失败保留队列，pending查询覆盖无绑定时的待交付事件
+│   │           ├── [x] trait PreparedTraceCollector # 完整准备后绑定及内部失败清理，复用实例的解绑与末尾事件接口
 │   │           └── [x] struct CollectorPollBatch # 携带原始观测、明文段和明文流关闭记录
-│   ├── [x] binding/ # 采集覆盖保护与 trace 绑定数据
+│   ├── [x] binding/ # trace 采集绑定数据
 │   │   └── [x] src/ # 绑定请求和返回句柄
-│   │       └── [x] lib.rs # 定义请求的进程范围及生效绑定
-│   │           ├── [x] struct CoverageGuardRequest # 请求目标进程的采集覆盖保护
+│   │       ├── [x] prepared.rs # 定义完整绑定输入、运行中或launch目标、TLS计划和初始成员
+│   │       └── [x] lib.rs # 定义请求的进程范围及生效绑定，导出完整绑定契约
 │   │           ├── [x] struct TraceBindingRequest # 携带 trace、根进程坐标及能力请求
 │   │           └── [x] struct TraceBindingHandle # 表达已建立的 trace 绑定
 │   ├── [x] capability/ # 描述采集器支持范围与能力绑定失败
@@ -119,9 +124,11 @@
 │           ├── [x] struct UserInteractionEvent # 表达用户交互状态变化
 │           └── [x] struct WorkLifecycleEvent # 表达工作单元类型及运行状态
 ├── [x] process/ # 共享进程身份值、进程树读取与遍历契约
-│   ├── [x] identity/ # 进程身份共享数据，供 model 和身份管理器使用
+│   ├── [x] identity/ # 进程身份共享数据与号段分配契约
 │   │   └── [x] src/ # 身份、坐标和解析状态
-│   │       ├── [x] lib.rs # 导出共享身份值
+│   │       ├── [x] lib.rs # 导出共享身份值与分配端口
+│   │       ├── [x] allocation.rs # 定义长期持有的号段分配能力
+│   │       │   └── [x] trait ProcessIdAllocator # 从权威序列预留连续身份号段
 │   │       └── [x] model.rs # 保存进程身份值及其纯值操作
 │   │           ├── [x] struct NamespaceIdentity # 标识 PID namespace
 │   │           ├── [x] struct ProcessIdentity # 表达稳定的进程数值 ID
@@ -132,8 +139,9 @@
 │   │           └── [x] struct ProcessRecord # 保存身份、坐标、alias 和解析状态
 │   └── [x] tree_snapshot/ # 捕获进程快照并按指定顺序遍历
 │       └── [x] src/ # 进程快照模型和查询接口
-│           ├── [x] snapshot.rs # 定义树、进程和快照获取入口
-│           │   ├── [x] struct TreeSnapshot # 保存同次采样的进程树
+│           ├── [x] registered.rs # 定义已登记身份的父子观察与本次完整进程记录，供进程和Trace组件交换数据
+│           ├── [x] snapshot.rs # 使用共享身份值定义进程树观察和获取入口
+│           │   ├── [x] struct TreeSnapshot # 保存扫描期间观察到的进程树
 │           │   └── [x] trait ProcessTreeSnapshotter # 提供进程树快照
 │           └── [x] traversal.rs # 定义快照遍历顺序
 │               └── [x] trait SnapshotTraversal # 按指定顺序访问树中的进程

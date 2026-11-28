@@ -1,3 +1,5 @@
+//! Public resource observation targets and the provider used during sampling.
+
 use crate::{ProfilingError, VerifiedProcessTarget};
 use model_core::{
     ids::TraceId,
@@ -11,6 +13,22 @@ pub struct WorkloadTarget {
     pub requests_resources: bool,
     pub draining: bool,
     pub terminal: bool,
+}
+impl WorkloadTarget {
+    /// Projects public trace metadata with the caller's negotiated resource decision.
+    pub fn from_trace_record(
+        trace: &model_core::trace::TraceRecord,
+        requests_resources: bool,
+    ) -> Self {
+        Self {
+            trace_id: trace.trace_id,
+            root: trace.root_process_identity,
+            is_container: trace.root_container_id.is_some(),
+            requests_resources,
+            draining: trace.lifecycle_state == model_core::trace::TraceLifecycleState::Draining,
+            terminal: trace.lifecycle_state.is_terminal(),
+        }
+    }
 }
 pub trait WorkloadTargets {
     fn traces(&self) -> Vec<WorkloadTarget>;

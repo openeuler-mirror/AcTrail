@@ -96,40 +96,33 @@ class DualKataXiaooScenario:
         cleanup_errors: list[str] = []
         try:
             if self._config.opencode_free_model is not None:
-                self._context.report_progress(
-                    "Start the CONNECT proxy and VSOCK bridge",
-                    "starting allow-listed Host CONNECT proxy and VSOCK bridge",
-                )
-                host_services.extend(self._start_opencode_egress())
-                results["opencode_egress"] = TestResult(
-                    TestStatus.PASSED,
-                    "allow-listed OpenCode HTTPS egress is ready",
-                )
-            self._context.report_progress(
-                "Prepare the Agent and provider fixtures",
-                "preparing deterministic local xiaoO/provider fixtures",
-            )
-            self._prepare_assets()
-            capabilities = CtrCapabilities.detect(self._runner)
+                with self._context.step("Start the CONNECT proxy and VSOCK bridge") as progress_step:
+                    host_services.extend(self._start_opencode_egress())
+                    results["opencode_egress"] = TestResult(
+                        TestStatus.PASSED,
+                        "allow-listed OpenCode HTTPS egress is ready",
+                    )
+                    progress_step.details['opencode_egress'] = results['opencode_egress']
+            with self._context.step("Prepare the Agent and provider fixtures"):
+                self._prepare_assets()
+                capabilities = CtrCapabilities.detect(self._runner)
 
-            self._context.report_progress(
-                "Start two independent Kata VMs",
-                "starting two independent Kata VMs",
-            )
-            for instance in DUAL_VM_INSTANCES:
-                container = KataTestContainer(
-                    self._requirements(instance),
-                    self._runner,
-                    capabilities,
+            with self._context.step("Start two independent Kata VMs") as progress_step:
+                for instance in DUAL_VM_INSTANCES:
+                    container = KataTestContainer(
+                        self._requirements(instance),
+                        self._runner,
+                        capabilities,
+                    )
+                    container.start()
+                    containers[instance] = container
+                if not all(container.is_running() for container in containers.values()):
+                    raise RuntimeError("both Kata VMs did not remain Running")
+                results["dual_vm_ready"] = TestResult(
+                    TestStatus.PASSED,
+                    "two independent Kata VMs are Running",
                 )
-                container.start()
-                containers[instance] = container
-            if not all(container.is_running() for container in containers.values()):
-                raise RuntimeError("both Kata VMs did not remain Running")
-            results["dual_vm_ready"] = TestResult(
-                TestStatus.PASSED,
-                "two independent Kata VMs are Running",
-            )
+                progress_step.details['dual_vm_ready'] = results['dual_vm_ready']
 
             for instance in DUAL_VM_INSTANCES:
                 processes[instance] = containers[instance].start_exec(
@@ -146,47 +139,43 @@ class DualKataXiaooScenario:
                     environment=self._workload_environment(instance),
                 )
 
-            self._context.report_progress(
-                "Wait for both guest providers",
-                "waiting for both in-VM providers",
-            )
-            self._wait_for_paths(
-                tuple(
-                    self._coord_root / instance / "provider.ready"
-                    for instance in DUAL_VM_INSTANCES
-                ),
-                processes,
-                self._config.ready_timeout_seconds,
-                "both providers to become ready",
-            )
-            results["provider_ready"] = TestResult(
-                TestStatus.COMPOSITE,
-                "both local providers became ready",
-                {
-                    instance: TestResult(TestStatus.PASSED, "provider.ready")
-                    for instance in DUAL_VM_INSTANCES
-                },
-            )
+            with self._context.step("Wait for both guest providers") as progress_step:
+                self._wait_for_paths(
+                    tuple(
+                        self._coord_root / instance / "provider.ready"
+                        for instance in DUAL_VM_INSTANCES
+                    ),
+                    processes,
+                    self._config.ready_timeout_seconds,
+                    "both providers to become ready",
+                )
+                results["provider_ready"] = TestResult(
+                    TestStatus.COMPOSITE,
+                    "both local providers became ready",
+                    {
+                        instance: TestResult(TestStatus.PASSED, "provider.ready")
+                        for instance in DUAL_VM_INSTANCES
+                    },
+                )
+                progress_step.details['provider_ready'] = results['provider_ready']
 
             for instance in DUAL_VM_INSTANCES:
                 (self._coord_root / instance / "release").touch()
-            self._context.report_progress(
-                "Check that both Agents run concurrently",
-                "proving both xiaoO processes are simultaneously active",
-            )
-            self._wait_for_paths(
-                tuple(
-                    self._coord_root / instance / "xiaoo.active"
-                    for instance in DUAL_VM_INSTANCES
-                ),
-                processes,
-                self._config.overlap_timeout_seconds,
-                "both xiaoO active markers in the same polling window",
-            )
-            results["agent_overlap"] = TestResult(
-                TestStatus.PASSED,
-                "both xiaoO processes overlapped",
-            )
+            with self._context.step("Check that both Agents run concurrently") as progress_step:
+                self._wait_for_paths(
+                    tuple(
+                        self._coord_root / instance / "xiaoo.active"
+                        for instance in DUAL_VM_INSTANCES
+                    ),
+                    processes,
+                    self._config.overlap_timeout_seconds,
+                    "both xiaoO active markers in the same polling window",
+                )
+                results["agent_overlap"] = TestResult(
+                    TestStatus.PASSED,
+                    "both xiaoO processes overlapped",
+                )
+                progress_step.details['agent_overlap'] = results['agent_overlap']
 
             for instance in DUAL_VM_INSTANCES:
                 process_result = processes[instance].wait(
@@ -216,16 +205,14 @@ class DualKataXiaooScenario:
                 "instance markers remained isolated",
             )
 
-            self._context.report_progress(
-                "Read the trace from each guest",
-                "reading each trace from its own guest-root viewer",
-            )
-            for instance in DUAL_VM_INSTANCES:
-                self._validate_trace(containers[instance], instance)
-                results[f"trace.{instance}"] = TestResult(
-                    TestStatus.PASSED,
-                    "Completed/Clean with eBPF and network evidence",
-                )
+            with self._context.step("Read the trace from each guest") as progress_step:
+                for instance in DUAL_VM_INSTANCES:
+                    self._validate_trace(containers[instance], instance)
+                    results[f"trace.{instance}"] = TestResult(
+                        TestStatus.PASSED,
+                        "Completed/Clean with eBPF and network evidence",
+                    )
+                    progress_step.details[str(f'trace.{instance}')] = results[f'trace.{instance}']
 
             containers["a"].close()
             if not containers["b"].is_running():

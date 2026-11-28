@@ -151,14 +151,11 @@ trap 'rm -r -- "$build_log_dir"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 ci_log INFO 'Starting release build'
-if cargo build --release >"$build_log_dir/workspace.log" 2>&1; then
-  rm -- "$build_log_dir/workspace.log"
+if cargo build --release; then
   ci_log PASS 'Release build completed'
 else
   code=$?
   ci_log FAIL "Release build failed (exit $code)"
-  cat "$build_log_dir/workspace.log" >&2
-  rm -- "$build_log_dir/workspace.log"
   exit "$code"
 fi
 

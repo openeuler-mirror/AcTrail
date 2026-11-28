@@ -166,6 +166,14 @@ class TestingContextSingleton:
             raise RuntimeError("No active testing context")
         return cls._instance
 
+    @classmethod
+    def active_progress(cls) -> CaseProgressReporter | None:
+        """Return the active reporter, if running inside a regression case."""
+        instance = cls._instance
+        if instance is None or not instance._progress_stack:
+            return None
+        return instance._progress_stack[-1]
+
     def case(self, name: str) -> CaseScope:
         """创建负责步骤结果与失败收束的用例作用域。"""
         return CaseScope(name)
@@ -321,14 +329,11 @@ class TestingContextSingleton:
                     "regression progress scope stack is corrupted"
                 )
 
-    def report_progress(
-        self,
-        step: str,
-        message: str | None = None,
-    ) -> None:
+    def step(self, name: str):
+        """Open a timed step in the active case's shared progress stack."""
         if not self._progress_stack:
             raise RuntimeError("regression progress scope is inactive")
-        self._progress_stack[-1].report(step, message)
+        return self._progress_stack[-1].step(name)
 
     @classmethod
     def _lease_owner_description(cls) -> str:

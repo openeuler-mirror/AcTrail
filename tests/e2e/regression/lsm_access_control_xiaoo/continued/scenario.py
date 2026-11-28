@@ -70,27 +70,29 @@ class ContinuedAccessScenario:
             try:
                 for phase in ("initial", "deny", "restore"):
                     self.wait(self.root / f"ready-{phase}", agent)
-                    context.report_progress({
+                    with context.step({
                         'initial': 'Check access through existing file descriptors',
                         'deny': 'Check existing file descriptors after denying access',
                         'restore': 'Check existing file descriptors after restoring access',
-                    }[phase], "real Xiaoo uses the same FDs across policy publication")
-                    if phase != "initial":
-                        self.publish("deny" if phase == "deny" else "allow")
-                    for role in ("protected", "control"):
-                        for mode in ("absolute", "relative"):
-                            (self.root / f"remove-{role}" / mode).write_text("remove me")
-                    before = (self.root / "protected").read_bytes()
-                    (self.root / f"go-{phase}").touch()
-                    path = self.root / f"result-{phase}.json"
-                    self.wait(path, agent)
-                    document = json.loads(path.read_text())
-                    self.verify(phase, document, before)
-                    phases[phase] = TestResult(TestStatus.PASSED, "file access, unlink, chmod/chown and TCP/UDP effects verified")
-                    if self.fastopen:
-                        phases[f"fastopen_{phase}"] = TestResult(
-                            TestStatus.PASSED, "IPv4/IPv6 MSG_FASTOPEN decisions, SYN-data acknowledgement and peer payloads verified",
-                        )
+                    }[phase]) as progress_step:
+                        if phase != "initial":
+                            self.publish("deny" if phase == "deny" else "allow")
+                        for role in ("protected", "control"):
+                            for mode in ("absolute", "relative"):
+                                (self.root / f"remove-{role}" / mode).write_text("remove me")
+                        before = (self.root / "protected").read_bytes()
+                        (self.root / f"go-{phase}").touch()
+                        path = self.root / f"result-{phase}.json"
+                        self.wait(path, agent)
+                        document = json.loads(path.read_text())
+                        self.verify(phase, document, before)
+                        phases[phase] = TestResult(TestStatus.PASSED, "file access, unlink, chmod/chown and TCP/UDP effects verified")
+                        progress_step.details[str(phase)] = phases[phase]
+                        if self.fastopen:
+                            phases[f"fastopen_{phase}"] = TestResult(
+                                TestStatus.PASSED, "IPv4/IPv6 MSG_FASTOPEN decisions, SYN-data acknowledgement and peer payloads verified",
+                            )
+                            progress_step.details[str(f'fastopen_{phase}')] = phases[f'fastopen_{phase}']
                 trace = agent.result(timeout=case._config.launch_timeout_seconds)
                 required = {"continued-file": "deny", "continued-unlink": "deny", "continued-network4": "deny",
                             "continued-network6": "deny", "continued-protected-udp4": "deny",

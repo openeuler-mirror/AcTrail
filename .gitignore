@@ -59,3 +59,5 @@ skills-lock.json
 
 temp/**
 recordings/**
+.codeartsdoer/
+.security/

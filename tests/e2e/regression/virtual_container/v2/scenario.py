@@ -66,31 +66,31 @@ class VirtualContainerScenario:
         environment = self._base_environment()
         results: dict[str, TestResult] = {}
         contract_bundle = self._tmp_dir / "contract-guest-bundle"
-        self._context.report_progress(
-            "Prepare the shared guest bundle",
-            "preparing the shared guest bundle fixture",
-        )
-        results["guest_bundle_fixture"] = self._run_command(
-            [
-                str(
-                    self._config.repo
-                    / "deploy/virtual-container/guest/prepare-guest-bundle.sh"
-                )
-            ],
-            environment=environment
-            | {
-                "ACTRAIL_BUILD": "0",
-                "BUNDLE_DIR": str(contract_bundle),
-            },
-            timeout=self._config.command_timeout_seconds,
-        )
-        if results["guest_bundle_fixture"].has_failure():
-            return TestResult(
-                TestStatus.COMPOSITE,
-                "virtual-container static and fake-runtime contracts",
-                results,
+        with self._context.step("Prepare the shared guest bundle") as progress_step:
+            results["guest_bundle_fixture"] = self._run_command(
+                [
+                    str(
+                        self._config.repo
+                        / "deploy/virtual-container/guest/prepare-guest-bundle.sh"
+                    )
+                ],
+                environment=environment
+                | {
+                    "ACTRAIL_BUILD": "0",
+                    "BUNDLE_DIR": str(contract_bundle),
+                },
+                timeout=self._config.command_timeout_seconds,
             )
-        environment |= {"BUNDLE_DIR": str(contract_bundle)}
+            progress_step.details['guest_bundle_fixture'] = results['guest_bundle_fixture']
+            if results["guest_bundle_fixture"].has_failure():
+                phase_result = TestResult(
+                    TestStatus.COMPOSITE,
+                    "virtual-container static and fake-runtime contracts",
+                    results,
+                )
+                progress_step.status = phase_result.effective_status()
+                return phase_result
+            environment |= {"BUNDLE_DIR": str(contract_bundle)}
         static_contracts = (
             ("guest_systemd", "test-guest-systemd-contract.sh"),
             ("guest_otel_endpoint", "test-guest-otel-endpoint-contract.sh"),
@@ -128,12 +128,13 @@ class VirtualContainerScenario:
             "guest_bundle_rebuild": "Check guest bundle rebuilding",
         }
         for name, script in static_contracts:
-            self._context.report_progress(contract_titles[name], name)
-            results[name] = self._run_command(
-                [str(self._case_dir / script)],
-                environment=environment,
-                timeout=self._config.command_timeout_seconds,
-            )
+            with self._context.step(contract_titles[name]) as progress_step:
+                results[name] = self._run_command(
+                    [str(self._case_dir / script)],
+                    environment=environment,
+                    timeout=self._config.command_timeout_seconds,
+                )
+                progress_step.details[str(name)] = results[name]
 
         results["kata_runtime_manager"] = self._run_command(
             [
@@ -192,77 +193,80 @@ class VirtualContainerScenario:
         assert backend.data_config is not None
         results: dict[str, TestResult] = {}
         progress_backend = _progress_backend(backend.name)
-        self._context.report_progress(
-            f"Check {progress_backend} runtime prerequisites",
-            "validating host runtime and deployment paths",
-        )
-        results["preflight"] = self._run_command(
-            [str(self._case_dir / "preflight.sh")],
-            environment=self._base_environment()
-            | {
-                "BACKEND": backend.name,
-                "CTR_RUNTIME": self._config.ctr_runtime,
-                "RUNTIME_CONFIG_PATH": str(backend.runtime_config),
-            },
-            timeout=self._config.command_timeout_seconds,
-        )
-        if results["preflight"].has_failure():
-            return TestResult(
+        with self._context.step(f"Check {progress_backend} runtime prerequisites") as progress_step:
+            results["preflight"] = self._run_command(
+                [str(self._case_dir / "preflight.sh")],
+                environment=self._base_environment()
+                | {
+                    "BACKEND": backend.name,
+                    "CTR_RUNTIME": self._config.ctr_runtime,
+                    "RUNTIME_CONFIG_PATH": str(backend.runtime_config),
+                },
+                timeout=self._config.command_timeout_seconds,
+            )
+            progress_step.details['preflight'] = results['preflight']
+            if results["preflight"].has_failure():
+                phase_result = TestResult(
+                    TestStatus.COMPOSITE,
+                    f"{backend.name} virtual-container acceptance",
+                    results,
+                )
+                progress_step.status = phase_result.effective_status()
+                return phase_result
+
+            if self._capabilities is None:
+                self._capabilities = CtrCapabilities.detect(self._runner)
+        with self._context.step(f"Run the {progress_backend} interface VM checks") as progress_step:
+            try:
+                with self._network_namespace() as network_namespace:
+                    results["interface"] = self._run_interface_matrix(
+                        backend,
+                        network_namespace,
+                    )
+                    progress_step.details["matrix"] = results["interface"]
+            except Exception as error:
+                results["interface"] = TestResult(TestStatus.FAILED, str(error))
+                progress_step.details['interface'] = results['interface']
+
+            results["data_config"] = self._run_command(
+                [
+                    str(self._case_dir / "validate-runtime-config.py"),
+                    "--backend",
+                    backend.name,
+                    "--require-kernel-config",
+                    "--require-ebpf",
+                    str(backend.data_config),
+                ],
+                environment=self._base_environment(),
+                timeout=self._config.command_timeout_seconds,
+            )
+            progress_step.details['data_config'] = results['data_config']
+            if results["data_config"].has_failure():
+                phase_result = TestResult(
+                    TestStatus.COMPOSITE,
+                    f"{backend.name} virtual-container acceptance",
+                    results,
+                )
+                progress_step.status = phase_result.effective_status()
+                return phase_result
+        with self._context.step(f"Run the {progress_backend} data VM checks") as progress_step:
+            try:
+                with self._network_namespace() as network_namespace:
+                    results["data"] = self._run_data_matrix(
+                        backend,
+                        network_namespace,
+                    )
+                    progress_step.details["matrix"] = results["data"]
+            except Exception as error:
+                results["data"] = TestResult(TestStatus.FAILED, str(error))
+                progress_step.details['data'] = results['data']
+            phase_result = TestResult(
                 TestStatus.COMPOSITE,
                 f"{backend.name} virtual-container acceptance",
                 results,
             )
-
-        if self._capabilities is None:
-            self._capabilities = CtrCapabilities.detect(self._runner)
-        self._context.report_progress(
-            f"Start the {progress_backend} interface VM",
-            "starting one reusable interface VM",
-        )
-        try:
-            with self._network_namespace() as network_namespace:
-                results["interface"] = self._run_interface_matrix(
-                    backend,
-                    network_namespace,
-                )
-        except Exception as error:
-            results["interface"] = TestResult(TestStatus.FAILED, str(error))
-
-        results["data_config"] = self._run_command(
-            [
-                str(self._case_dir / "validate-runtime-config.py"),
-                "--backend",
-                backend.name,
-                "--require-kernel-config",
-                "--require-ebpf",
-                str(backend.data_config),
-            ],
-            environment=self._base_environment(),
-            timeout=self._config.command_timeout_seconds,
-        )
-        if results["data_config"].has_failure():
-            return TestResult(
-                TestStatus.COMPOSITE,
-                f"{backend.name} virtual-container acceptance",
-                results,
-            )
-        self._context.report_progress(
-            f"Start the {progress_backend} data VM",
-            "starting one reusable guest-root data VM",
-        )
-        try:
-            with self._network_namespace() as network_namespace:
-                results["data"] = self._run_data_matrix(
-                    backend,
-                    network_namespace,
-                )
-        except Exception as error:
-            results["data"] = TestResult(TestStatus.FAILED, str(error))
-        return TestResult(
-            TestStatus.COMPOSITE,
-            f"{backend.name} virtual-container acceptance",
-            results,
-        )
+            progress_step.status = phase_result.effective_status()
+            return phase_result
 
     def _run_interface_matrix(
         self,
@@ -291,51 +295,50 @@ class VirtualContainerScenario:
                 "namespace": "Check workload PID isolation",
             }
             for case in INTERFACE_CASES:
-                self._context.report_progress(
-                    f"{interface_titles[case.name]} with {_progress_backend(backend.name)}",
-                    "running in reusable base VM",
-                )
-                title = self._trace_title(backend.name, f"interface-{case.name}")
-                command = tuple(
-                    title if value == TRACE_TITLE_TOKEN else value
-                    for value in case.command
-                )
-                run_gid = self._config.workload_gid + case.gid_delta
-                if run_gid > 2147483647:
-                    run_gid = self._config.workload_gid - 1
-                environment = (
-                    {"ACTRAIL_NAMESPACE_TRACE_NAME": title}
-                    if case.name == "namespace"
-                    else None
-                )
-                result = vm.exec(
-                    command,
-                    uid=self._config.workload_uid,
-                    gid=run_gid,
-                    environment=environment,
-                    timeout=self._config.runtime_timeout_seconds,
-                )
-                output = result.stdout + result.stderr
-                (self._tmp_dir / f"{backend.name}-interface-{case.name}.txt").write_text(output, encoding="utf-8")
-                try:
-                    if case.expect_failure:
-                        if result.returncode == 0:
-                            raise RuntimeError(
-                                "wrong-GID workload unexpectedly reached AcTrail"
-                            )
-                    elif result.returncode != 0:
-                        raise RuntimeError(
-                            f"workload exited with {result.returncode}: "
-                            f"{result.diagnostic}"
-                        )
-                    require_markers(output, case.expected_markers, context=case.name)
-                except RuntimeError as error:
-                    results[case.name] = TestResult(
-                        TestStatus.FAILED,
-                        self._failure_diagnostics(vm, error),
+                with self._context.step(f"{interface_titles[case.name]} with {_progress_backend(backend.name)}") as progress_step:
+                    title = self._trace_title(backend.name, f"interface-{case.name}")
+                    command = tuple(
+                        title if value == TRACE_TITLE_TOKEN else value
+                        for value in case.command
                     )
-                else:
-                    results[case.name] = TestResult(TestStatus.PASSED, "completed")
+                    run_gid = self._config.workload_gid + case.gid_delta
+                    if run_gid > 2147483647:
+                        run_gid = self._config.workload_gid - 1
+                    environment = (
+                        {"ACTRAIL_NAMESPACE_TRACE_NAME": title}
+                        if case.name == "namespace"
+                        else None
+                    )
+                    result = vm.exec(
+                        command,
+                        uid=self._config.workload_uid,
+                        gid=run_gid,
+                        environment=environment,
+                        timeout=self._config.runtime_timeout_seconds,
+                    )
+                    output = result.stdout + result.stderr
+                    (self._tmp_dir / f"{backend.name}-interface-{case.name}.txt").write_text(output, encoding="utf-8")
+                    try:
+                        if case.expect_failure:
+                            if result.returncode == 0:
+                                raise RuntimeError(
+                                    "wrong-GID workload unexpectedly reached AcTrail"
+                                )
+                        elif result.returncode != 0:
+                            raise RuntimeError(
+                                f"workload exited with {result.returncode}: "
+                                f"{result.diagnostic}"
+                            )
+                        require_markers(output, case.expected_markers, context=case.name)
+                    except RuntimeError as error:
+                        results[case.name] = TestResult(
+                            TestStatus.FAILED,
+                            self._failure_diagnostics(vm, error),
+                        )
+                        progress_step.details[str(case.name)] = results[case.name]
+                    else:
+                        results[case.name] = TestResult(TestStatus.PASSED, "completed")
+                        progress_step.details[str(case.name)] = results[case.name]
         return TestResult(
             TestStatus.COMPOSITE,
             "four interface cells in one Kata VM",
@@ -370,31 +373,28 @@ class VirtualContainerScenario:
             # drop this exchange once the daemon honours LD_LIBRARY_PATH there.
             tls_case = next((case for case in DATA_CASES if case.needs_tls), None)
             if tls_case is not None:
-                self._context.report_progress(
-                    f"Discover TLS probes in {_progress_backend(backend.name)}",
-                    "running the unchecked first TLS discovery exchange",
-                )
-                try:
-                    self._run_data_case(vm, backend.name, tls_case, discovery_only=True)
-                except Exception as error:
-                    results["tls_discovery"] = TestResult(
-                        TestStatus.FAILED,
-                        self._failure_diagnostics(vm, error),
-                    )
+                with self._context.step(f"Discover TLS probes in {_progress_backend(backend.name)}") as progress_step:
+                    try:
+                        self._run_data_case(vm, backend.name, tls_case, discovery_only=True)
+                    except Exception as error:
+                        results["tls_discovery"] = TestResult(
+                            TestStatus.FAILED,
+                            self._failure_diagnostics(vm, error),
+                        )
+                        progress_step.details['tls_discovery'] = results['tls_discovery']
             for case in DATA_CASES:
-                self._context.report_progress(
-                    f"{_progress_data_case(case.name)} with {_progress_backend(backend.name)}",
-                    "running in reusable data VM",
-                )
-                try:
-                    self._run_data_case(vm, backend.name, case)
-                except Exception as error:
-                    results[case.name] = TestResult(
-                        TestStatus.FAILED,
-                        self._failure_diagnostics(vm, error),
-                    )
-                else:
-                    results[case.name] = TestResult(TestStatus.PASSED, "completed")
+                with self._context.step(f"{_progress_data_case(case.name)} with {_progress_backend(backend.name)}") as progress_step:
+                    try:
+                        self._run_data_case(vm, backend.name, case)
+                    except Exception as error:
+                        results[case.name] = TestResult(
+                            TestStatus.FAILED,
+                            self._failure_diagnostics(vm, error),
+                        )
+                        progress_step.details[str(case.name)] = results[case.name]
+                    else:
+                        results[case.name] = TestResult(TestStatus.PASSED, "completed")
+                        progress_step.details[str(case.name)] = results[case.name]
             # Checked while the VM is alive: the exporter still owns its queue.
             collector = self._collector_evidence(backend.name, started_unix_nano)
             if collector is not None:
@@ -420,32 +420,33 @@ class VirtualContainerScenario:
                 "VIRTUAL_CONTAINER_E2E_COLLECTOR_TRACES_FILE is set, but the "
                 "Guest artifact was prepared without --otel-endpoint",
             )
-        self._context.report_progress(
-            f"Wait for exported spans from {_progress_backend(backend)}",
-            f"waiting for spans in {traces_file}",
-        )
-        try:
-            evidence = wait_for_spans(
-                traces_file,
-                since_unix_nano,
-                self._config.collector_timeout_seconds,
-            )
-        except RuntimeError as error:
-            hint = ""
-            if (
-                deployment.egress_mode == "network"
-                and self._config.network_namespace_helper is None
-            ):
-                hint = (
-                    "; network egress needs a Guest interface, set "
-                    "VIRTUAL_CONTAINER_E2E_NETWORK_NAMESPACE_HELPER"
+        with self._context.step(f"Wait for exported spans from {_progress_backend(backend)}") as progress_step:
+            try:
+                evidence = wait_for_spans(
+                    traces_file,
+                    since_unix_nano,
+                    self._config.collector_timeout_seconds,
                 )
-            return TestResult(TestStatus.FAILED, f"{error}{hint}")
-        return TestResult(
-            TestStatus.PASSED,
-            f"{evidence.spans} span(s) in {evidence.traces} trace(s) reached the "
-            f"Host Collector over {deployment.egress_mode}",
-        )
+            except RuntimeError as error:
+                hint = ""
+                if (
+                    deployment.egress_mode == "network"
+                    and self._config.network_namespace_helper is None
+                ):
+                    hint = (
+                        "; network egress needs a Guest interface, set "
+                        "VIRTUAL_CONTAINER_E2E_NETWORK_NAMESPACE_HELPER"
+                    )
+                phase_result = TestResult(TestStatus.FAILED, f"{error}{hint}")
+                progress_step.status = phase_result.effective_status()
+                return phase_result
+            phase_result = TestResult(
+                TestStatus.PASSED,
+                f"{evidence.spans} span(s) in {evidence.traces} trace(s) reached the "
+                f"Host Collector over {deployment.egress_mode}",
+            )
+            progress_step.status = phase_result.effective_status()
+            return phase_result
 
     @contextmanager
     def _network_namespace(self) -> Iterator[Path | None]:

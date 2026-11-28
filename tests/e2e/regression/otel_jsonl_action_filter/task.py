@@ -97,68 +97,59 @@ class OtelJsonlActionFilterTask:
             self._require_runtime_healthy()
 
     def _run_round(self, round_definition: FilterRound) -> set[str]:
-        TestingContextSingleton.current().report_progress(
-            "Configure the action filter and exporter",
-            f"applying {round_definition.name} filter and exporter",
-        )
-        self._environment.update_selection(
-            round_definition.exporter,
-            set(round_definition.enabled_kinds),
-        )
-        failures_before = self._environment.json_rpc_injected_failures
-        response_delays_before = (
-            self._environment.json_rpc_injected_response_delays
-        )
-        request_ids_before = len(
-            self._environment.json_rpc_request_ids()
-        )
-        if round_definition.inject_retryable_failure:
-            self._environment.fail_next_json_rpc_requests(1)
-            self._environment.delay_next_json_rpc_responses(CASE_CONSTANTS.injected_response_delay_seconds)
-        marker = (
-            f"OTEL_JSONL_FILTER_{round_definition.name}_"
-            f"{secrets.token_hex(CASE_CONSTANTS.marker_random_bytes)}"
-        )
-        TestingContextSingleton.current().report_progress(
-            "Run the Agent with the selected action filter",
-            f"launching {self._agent.kind} for {round_definition.name}",
-        )
-        trace_id = self._launch(marker)
-        TestingContextSingleton.current().report_progress(
-            "Wait for the trace and exported actions",
-            f"waiting for {round_definition.name} trace and exported actions",
-        )
-        self._wait_for_terminal_trace(trace_id)
-        self._wait_for_source_actions(trace_id)
-        actual = self._wait_for_exported_kinds(
-            marker,
-            set(round_definition.enabled_kinds),
-            round_definition.exporter,
-        )
-        if "command.invocation" in round_definition.enabled_kinds:
-            self._commands.verify(
-                trace_id,
-                marker,
-                lambda: self._exported_documents(round_definition.exporter),
+        with TestingContextSingleton.current().step("Configure the action filter and exporter"):
+            self._environment.update_selection(
+                round_definition.exporter,
+                set(round_definition.enabled_kinds),
             )
-        if (
-            round_definition.inject_retryable_failure
-            and self._environment.json_rpc_injected_failures
-            != failures_before + 1
-        ):
-            raise AssertionError(
-                "JSON-RPC exporter did not retry the injected HTTP failure"
-            )
-        if round_definition.inject_retryable_failure:
-            if (
+            failures_before = self._environment.json_rpc_injected_failures
+            response_delays_before = (
                 self._environment.json_rpc_injected_response_delays
-                != response_delays_before + 1
+            )
+            request_ids_before = len(
+                self._environment.json_rpc_request_ids()
+            )
+            if round_definition.inject_retryable_failure:
+                self._environment.fail_next_json_rpc_requests(1)
+                self._environment.delay_next_json_rpc_responses(CASE_CONSTANTS.injected_response_delay_seconds)
+            marker = (
+                f"OTEL_JSONL_FILTER_{round_definition.name}_"
+                f"{secrets.token_hex(CASE_CONSTANTS.marker_random_bytes)}"
+            )
+        with TestingContextSingleton.current().step("Run the Agent with the selected action filter"):
+            trace_id = self._launch(marker)
+        with TestingContextSingleton.current().step("Wait for the trace and exported actions"):
+            self._wait_for_terminal_trace(trace_id)
+            self._wait_for_source_actions(trace_id)
+            actual = self._wait_for_exported_kinds(
+                marker,
+                set(round_definition.enabled_kinds),
+                round_definition.exporter,
+            )
+            if "command.invocation" in round_definition.enabled_kinds:
+                self._commands.verify(
+                    trace_id,
+                    marker,
+                    lambda: self._exported_documents(round_definition.exporter),
+                )
+            if (
+                round_definition.inject_retryable_failure
+                and self._environment.json_rpc_injected_failures
+                != failures_before + 1
             ):
                 raise AssertionError(
-                    "JSON-RPC exporter did not reach the delayed response"
+                    "JSON-RPC exporter did not retry the injected HTTP failure"
                 )
-            self._require_same_id_retries(request_ids_before)
-        return actual
+            if round_definition.inject_retryable_failure:
+                if (
+                    self._environment.json_rpc_injected_response_delays
+                    != response_delays_before + 1
+                ):
+                    raise AssertionError(
+                        "JSON-RPC exporter did not reach the delayed response"
+                    )
+                self._require_same_id_retries(request_ids_before)
+            return actual
 
     def _require_same_id_retries(self, start_index: int) -> None:
         observed: list[int] = []

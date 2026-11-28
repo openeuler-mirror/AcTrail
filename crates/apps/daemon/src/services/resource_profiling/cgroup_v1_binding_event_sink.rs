@@ -7,7 +7,7 @@ impl StorageAttachService {
     pub(in crate::services) fn drain_v1_binding_finalizations(&mut self, traces: &TraceRuntime) {
         let drafts = self.resource_metrics.poll_v1_binding_finalizations(
             traces,
-            &self.process_registry,
+            &self.processes,
             self.storage.as_mut(),
         );
         for draft in drafts {

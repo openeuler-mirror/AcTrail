@@ -15,7 +15,7 @@
 │   │       │   ├── [x] struct BindingStateMap # 保存当前绑定的用户态状态
 │   │       │   └── [x] struct TrackedProcess # 记录跟踪进程和所需采集范围
 │   │       ├── [x] procfs.rs # 从 procfs 读取身份和进程树
-│   │       │   ├── [x] struct ProcfsIdentityReader # 读取并核验进程身份坐标
+│   │       │   ├── [x] struct ProcfsIdentityReader # 读取身份坐标，按 namespace 定位目标并校验 pidfd 目标匹配
 │   │       │   └── [x] struct ProcfsTreeSnapshotter # 实现进程树快照查询
 │   │       ├── [x] capability_probe.rs # 探测内核、tracefs 和 BPF 能力
 │   │       │   └── [x] struct EbpfProbeResult # 返回环境探测结果与能力可用性

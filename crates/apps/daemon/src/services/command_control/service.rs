@@ -16,7 +16,7 @@ use plugin_system::{
     CommandPolicyMatchDryRunRequest, CommandPolicyMatchDryRunResult, CommandPolicyRulesApplyGrant,
     PluginRuntimeError,
 };
-use process_identity::ProcessIdentityManager;
+use process_identity::ProcessIdentityLookup;
 use trace_runtime::registry::TraceRuntime;
 
 use super::audit::{
@@ -137,7 +137,7 @@ impl CommandControlService {
         &self,
         listener_trace_id: TraceId,
         trace_runtime: &TraceRuntime,
-        process_registry: &ProcessIdentityManager,
+        processes: &dyn ProcessIdentityLookup,
         prepared_process: Result<ResolvedTraceProcess, String>,
         plugins: &ControlPluginRuntime,
         notification: &libc::seccomp_notif,
@@ -174,7 +174,7 @@ impl CommandControlService {
                     ExecNotificationContext::capture(
                         listener_trace_id,
                         resolved,
-                        process_registry,
+                        processes,
                         notification,
                         path_max_bytes,
                     )

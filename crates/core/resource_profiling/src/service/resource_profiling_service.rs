@@ -1,3 +1,5 @@
+//! Own resource admission, sampling and completion across configured backends.
+
 use super::resource_sample_sink::ResourceSampleSink;
 use super::{ResourceCompletion, ResourceCompletionPoll};
 use crate::model::{
@@ -5,8 +7,8 @@ use crate::model::{
     resource_scope::TraceResourceScope,
 };
 use crate::{
-    CgroupPersistence, HostProfiler, ProfilingError, ResourceMetricsDrain, ResourceSampleDraft,
-    WorkloadBackend, WorkloadProfiler, WorkloadTarget, WorkloadTargets,
+    CgroupPersistence, HostProfiler, ManagedScopePersistence, ProfilingError, ResourceMetricsDrain,
+    ResourceSampleDraft, WorkloadBackend, WorkloadProfiler, WorkloadTarget, WorkloadTargets,
 };
 use model_core::{ids::TraceId, process::HostProcessCoordinates};
 use std::time::Duration;
@@ -15,8 +17,8 @@ pub struct ResourceProfilingService {
     pub(super) host: Option<HostProfiler>,
     pub(super) sink: ResourceSampleSink,
 }
-impl ResourceProfilingService {
-    pub fn admit_stopped_launch(
+impl crate::contracts::ResourceAdmission for ResourceProfilingService {
+    fn admit_stopped_launch(
         &mut self,
         target: &WorkloadTarget,
         coordinates: &HostProcessCoordinates,
@@ -27,7 +29,7 @@ impl ResourceProfilingService {
         };
         backend.admit_stopped_launch(target, coordinates, launch)
     }
-    pub fn admit_binding(
+    fn admit_binding(
         &mut self,
         target: &WorkloadTarget,
         coordinates: &HostProcessCoordinates,
@@ -37,19 +39,49 @@ impl ResourceProfilingService {
         };
         backend.admit_binding(target, coordinates)
     }
-    pub fn activate_scope(&mut self, scope: &TraceResourceScope) -> Result<(), ProfilingError> {
-        self.profiler
-            .backend_mut()
-            .cgroup_mut()
-            .ok_or_else(|| {
+    /// Completes resource admission after the trace and external binding records
+    /// have committed. A supplied managed scope must belong to `trace_id`.
+    /// Managed scope persistence precedes activation and is a separate commit.
+    /// On failure the caller aborts admission; pending groups remain owned until empty.
+    fn complete_admission(
+        &mut self,
+        trace_id: TraceId,
+        scope: Option<&TraceResourceScope>,
+        persistence: &mut dyn ManagedScopePersistence,
+    ) -> Result<(), ProfilingError> {
+        if let Some(scope) = scope {
+            let backend = self.profiler.backend_mut().cgroup_mut().ok_or_else(|| {
                 ProfilingError::new(
                     "resource_scope_activation",
                     "selected backend has no cgroup scope",
                 )
-            })?
-            .activate_scope(scope)
+            })?;
+            persistence.persist_scope(scope)?;
+            backend.activate_scope(scope)?;
+        } else if let Some(backend) = self.profiler.backend_mut().cgroup_mut() {
+            backend.activate_v1_binding(trace_id);
+        }
+        Ok(())
     }
 
+    /// Drops prepared external binding state without emitting final samples.
+    /// Managed groups are released by maintenance after their processes exit;
+    /// this never moves or terminates a process and must precede successful completion.
+    fn abort_admission(&mut self, trace_id: TraceId) {
+        if let Some(backend) = self.profiler.backend_mut().cgroup_mut() {
+            backend.abort_admission(trace_id);
+        }
+    }
+
+    fn binding_records(&self, trace_id: TraceId) -> crate::contracts::ResourceBindingRecords {
+        crate::contracts::ResourceBindingRecords {
+            v1: self.v1_binding(trace_id),
+            v2: self.v2_binding(trace_id),
+        }
+    }
+}
+
+impl ResourceProfilingService {
     pub fn drain_due(
         &mut self,
         targets: &dyn WorkloadTargets,
@@ -190,11 +222,6 @@ impl ResourceProfilingService {
     }
     pub fn v1_binding(&self, id: TraceId) -> Option<CgroupV1Binding> {
         self.profiler.backend().cgroup()?.v1_binding(id)
-    }
-    pub fn activate_v1_binding(&mut self, id: TraceId) {
-        if let Some(backend) = self.profiler.backend_mut().cgroup_mut() {
-            backend.activate_v1_binding(id);
-        }
     }
     pub fn finish_v1_binding_finalization(&mut self, id: TraceId) {
         if let Some(backend) = self.profiler.backend_mut().cgroup_mut() {

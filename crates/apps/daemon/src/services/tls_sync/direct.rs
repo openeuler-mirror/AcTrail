@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, mpsc};
 
+use collector_binding::DynamicTlsProbePlan;
 use collector_event::ExecFileIdentity;
 use control_contract::reply::{ControlError, LaunchTlsPlanUnavailableReason};
-use ebpf_collector::loader::DynamicTlsProbePlan;
 use tls_probe_point_finder::fast::{
     ArchFilter, FastProbeRequest, ProbeConsumer, ProviderFilter, SourceFilter,
 };

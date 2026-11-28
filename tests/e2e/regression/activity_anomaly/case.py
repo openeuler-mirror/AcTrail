@@ -21,19 +21,17 @@ class ActivityAnomalyCase(TestCase):
     def run(self, test_context: TestingContextSingleton) -> TestResult:
         results: dict[str, TestResult] = {}
         try:
-            test_context.report_progress(
-                "Start the observation services",
-                "starting isolated services and loading installed activity plugin",
-            )
-            self._environment = ActivityAnomalyEnvironment(
-                self._config,
-                test_context.output,
-            )
-            self._environment.prepare()
-            results["environment"] = TestResult(
-                TestStatus.PASSED,
-                "isolated daemon active and installed activity plugin loaded",
-            )
+            with test_context.step("Start the observation services") as progress_step:
+                self._environment = ActivityAnomalyEnvironment(
+                    self._config,
+                    test_context.output,
+                )
+                self._environment.prepare()
+                results["environment"] = TestResult(
+                    TestStatus.PASSED,
+                    "isolated daemon active and installed activity plugin loaded",
+                )
+                progress_step.details['environment'] = results['environment']
             results.update(ActivityAnomalyTask(self._environment, test_context).run())
         except Exception as error:
             results["failure"] = TestResult(TestStatus.FAILED, str(error))

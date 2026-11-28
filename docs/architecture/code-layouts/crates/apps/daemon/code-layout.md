@@ -34,13 +34,17 @@
     │   └── [x] host_id.rs # 获取宿主身份，供 trace 和存储记录关联。
     ├── [x] runtime_wiring.rs # 定义控制宿主接收的运行依赖集合。
     │   └── [x] struct DaemonRuntimeWiring # 转移 TraceRuntime、AttachService 和告警转发插件所有权，并携带容量与就绪信息。
-    ├── [x] service_host.rs # 将控制操作绑定到 trace 生命周期和具体接入服务。
-    │   ├── [x] trait AttachService # 约束进程接入、事件驱动、策略插件操作与关闭行为。
-    │   ├── [x] trait AttachDebugService # 为控制诊断提供采集器状态快照。
+    ├── [x] service_host.rs # 将控制操作绑定到 trace 生命周期和具体接入服务，统一票据调度接入、checkpoint与退出握手回复。
     │   └── [x] struct DaemonServiceHost # 持有 TraceRuntime 与接入服务，实施控制请求授权并协调生命周期。
-    ├── [x] service_host/ # 服务宿主的 checkpoint 胶水。
+    ├── [x] service_host/ # 控制请求授权、准备操作调度和延迟回复。
+    │   ├── [x] contracts.rs # 定义宿主调用的接入、事件处理、诊断与插件能力；等待操作暴露完成通知描述符。
+    │   │   ├── [x] enum LaunchAttachmentStep # 返回等待操作或已完成的接入回复。
+    │   │   ├── [x] trait AttachService # 约束进程接入、事件驱动、退出握手、策略插件操作与关闭行为。
+    │   │   └── [x] trait AttachDebugService # 为控制诊断提供采集器状态快照。
+    │   ├── [x] authorization.rs # 校验控制权限并消费一次性 launch 准入授权。
+    │   ├── [x] launch.rs # 保存已授权主体、待准备操作和回复 ticket；计入容量、逐轮推进并接续 checkpoint。
     │   └── [x] checkpoint.rs # 带 checkpoint 配置的 TrackAdd 完成 attach 后交给 CheckpointService，回复延迟到初始保存完成；不能开始或初始保存失败时移除已登记的 Trace 并回复错误；checkpoint 命令按记录库中的所有者鉴权。
-    ├── [x] peer_identity.rs # 从连接对端提取身份并检查进程和 trace 操作权限。
+    ├── [x] peer_identity.rs # 从连接对端提取身份，通过进程目标接口定位目标并检查进程和 trace 操作权限。
     │   ├── [x] struct PeerPrincipal # 表达授权主体并与 trace owner 比对。
     │   └── [x] struct PeerIdentity # 解析对端凭证，验证 root、进程引用与 trace 所有权。
     ├── [x] control_loop.rs # 推进控制连接的读取、请求处理和响应写出。

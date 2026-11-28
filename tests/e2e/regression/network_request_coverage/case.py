@@ -47,45 +47,50 @@ class NetworkRequestCoverageCase(TestCase):
             test_context.output, self._root,
             launch_options=LaunchOptions(tool_access=ToolAccess.NONE, max_turns=self._config.max_turns),
         )
-        test_context.report_progress("Prepare request capture", f"Evidence directory: {self._root}")
-        try:
-            with runtime:
-                runtime.prepare()
-                for name, workload in (
-                    ("failed_llm", lambda: self._run_failed_llm(test_context)),
-                    ("ordinary_http", lambda: self._run_ordinary_http(runtime)),
-                ):
-                    test_context.report_progress(progress_labels[name])
+        with test_context.step("Capture and verify network requests") as progress_step:
+            try:
+                with runtime:
+                    runtime.prepare()
+                    for name, workload in (
+                        ("failed_llm", lambda: self._run_failed_llm(test_context)),
+                        ("ordinary_http", lambda: self._run_ordinary_http(runtime)),
+                    ):
+                        with test_context.step(progress_labels[name]) as nested_progress_step:
+                            try:
+                                outcome = workload()
+                                if isinstance(outcome, TestResult):
+                                    results[name] = outcome
+                                    nested_progress_step.status = outcome.effective_status()
+                                else:
+                                    launches[name] = outcome
+                            except Exception as error:
+                                results[name] = TestResult(TestStatus.FAILED, str(error))
+                                nested_progress_step.details[str(name)] = results[name]
+                for name, evidence in launches.items():
                     try:
-                        outcome = workload()
-                        if isinstance(outcome, TestResult):
-                            results[name] = outcome
+                        trace_id = evidence["trace_id"]
+                        assertion = NetworkRequestCoverageAssertion(self._read_actions(runtime, trace_id), trace_id)
+                        if name == "failed_llm":
+                            observed = assertion.require_failed_llm()
                         else:
-                            launches[name] = outcome
+                            observed = assertion.require_ordinary_http(evidence["path"], evidence["http_status"])
+                        self._report[name] = {**evidence, **observed}
+                        results[name] = TestResult(TestStatus.PASSED, json.dumps(observed))
+                        progress_step.details[str(name)] = results[name]
                     except Exception as error:
                         results[name] = TestResult(TestStatus.FAILED, str(error))
-            for name, evidence in launches.items():
-                try:
-                    trace_id = evidence["trace_id"]
-                    assertion = NetworkRequestCoverageAssertion(self._read_actions(runtime, trace_id), trace_id)
-                    if name == "failed_llm":
-                        observed = assertion.require_failed_llm()
-                    else:
-                        observed = assertion.require_ordinary_http(evidence["path"], evidence["http_status"])
-                    self._report[name] = {**evidence, **observed}
-                    results[name] = TestResult(TestStatus.PASSED, json.dumps(observed))
-                except Exception as error:
-                    results[name] = TestResult(TestStatus.FAILED, str(error))
-        except Exception as error:
-            results["capture"] = TestResult(TestStatus.FAILED, str(error))
-        finally:
-            for name, result in results.items():
-                self._report.setdefault(name, {}).update(status=result.status.value, message=result.message)
-                test_context.report_progress(
-                    f"{progress_labels[name]}: {result.status.value}", result.message,
-                )
-            self._write_json(self._root / "report.json", self._report)
-        return TestResult(TestStatus.COMPOSITE, self.description, results)
+                        progress_step.details[str(name)] = results[name]
+            except Exception as error:
+                results["capture"] = TestResult(TestStatus.FAILED, str(error))
+                progress_step.details['capture'] = results['capture']
+            finally:
+                for name, result in results.items():
+                    self._report.setdefault(name, {}).update(status=result.status.value, message=result.message)
+                    test_context.output.result(progress_labels[name], result)
+                self._write_json(self._root / "report.json", self._report)
+            phase_result = TestResult(TestStatus.COMPOSITE, self.description, results)
+            progress_step.status = phase_result.effective_status()
+            return phase_result
 
     def _run_failed_llm(self, test_context):
         discovery = AgentBinaryDiscovery(self._config.repo)

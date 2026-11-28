@@ -7,6 +7,16 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 source "$script_dir/lib/common.sh"
 cd -- "$script_dir/../.."
 
+# Show the original environment before dependency installation changes repositories.
+printf '\nCI: System and repository configuration before dependency installation\n'
+cat /etc/os-release
+uname -m
+for repo_file in /etc/yum.repos.d/*.repo; do
+    [[ -f "$repo_file" ]] || continue
+    printf '\nRepository file: %s\n' "$repo_file"
+    sed -n -E '/^[[:space:]]*\[/p; /^[[:space:]]*(name|baseurl|metalink|mirrorlist|enabled)[[:space:]]*=/p' "$repo_file"
+done
+
 bash "$script_dir/../install-build-deps.sh" --install
 check_dependency bash git python3 cargo rustfmt dirname mktemp rm sed
 

@@ -23,27 +23,32 @@ class SandboxResourceAlertHostCase(TestCase):
         self._config = config
 
     def run(self, test_context: TestingContextSingleton) -> TestResult:
-        problem = self._repository_problem()
-        if problem is not None:
-            return problem
-        problem = self._host_problem()
-        if problem is not None:
-            return problem
-        agent = AgentFactory.auto(
-            self._config.repo,
-            test_context,
-            kinds=("xiaoo",),
-        )
-        if agent is None:
-            return TestResult(
-                TestStatus.SKIPPED,
-                "real xiaoO executable is unavailable",
-            )
-        return SandboxResourceAlertHostScenario(
-            self._config,
-            test_context,
-            agent,
-        ).run()
+        with test_context.case("Host sandbox resource alerts") as case:
+            with case.step("Check the required release files") as step:
+                problem = self._repository_problem()
+                if problem is not None:
+                    step.status, step.message = problem.status, problem.message
+                    return case.result
+            with case.step("Check host sandbox support") as step:
+                problem = self._host_problem()
+                if problem is not None:
+                    step.status, step.message = problem.status, problem.message
+                    case.result.status = problem.status
+                    return case.result
+            with case.step("Select a sandbox Agent"):
+                agent = AgentFactory.auto(
+                    self._config.repo,
+                    test_context,
+                    kinds=("xiaoo",),
+                )
+                if agent is None:
+                    case.skip("real xiaoO executable is unavailable")
+            case.result.details["sandbox"] = SandboxResourceAlertHostScenario(
+                self._config,
+                test_context,
+                agent,
+            ).run()
+        return case.result
 
     def _repository_problem(self) -> TestResult | None:
         required = (

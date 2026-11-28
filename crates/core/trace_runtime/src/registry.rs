@@ -1,12 +1,18 @@
 //! Active-trace registry ownership and indexing boundaries.
 
+#[path = "admission.rs"]
+mod admission;
+#[path = "entry.rs"]
+mod entry;
+
 use std::collections::BTreeMap;
 use std::time::SystemTime;
 
 use collector_capability::CollectorDescriptor;
-use model_core::ids::{OtelTraceId, TraceId, TraceName};
+use model_core::capability::Capability;
+use model_core::ids::{TraceId, TraceName};
 use model_core::process::{ExitStatus, MembershipState, ProcessIdentity, ProcessMembership};
-use model_core::trace::{TlsEventToken, TraceAlertToken, TraceLifecycleState, TraceRecord};
+use model_core::trace::{TlsEventToken, TraceLifecycleState, TraceRecord};
 
 use crate::commands::{RootRemovalRequest, TrackTraceRequest};
 use crate::membership::MembershipIndex;
@@ -83,54 +89,8 @@ impl TraceRuntime {
         request: TrackTraceRequest,
         sensor_plan: SensorPlan,
     ) -> Result<(), RegistryError> {
-        let mut alert_token = [0_u8; TraceAlertToken::BYTE_COUNT];
-        getrandom::fill(&mut alert_token)
-            .map_err(|error| RegistryError::TraceIdentityGenerationFailed(error.to_string()))?;
-        let mut tls_event_token = [0_u8; TlsEventToken::BYTE_COUNT];
-        getrandom::fill(&mut tls_event_token)
-            .map_err(|error| RegistryError::TraceIdentityGenerationFailed(error.to_string()))?;
-        let mut otel_trace_id = [0_u8; OtelTraceId::BYTE_COUNT];
-        getrandom::fill(&mut otel_trace_id)
-            .map_err(|error| RegistryError::TraceIdentityGenerationFailed(error.to_string()))?;
-        otel_trace_id[6] = (otel_trace_id[6] & 0x0f) | 0x40;
-        otel_trace_id[8] = (otel_trace_id[8] & 0x3f) | 0x80;
-        let otel_trace_id = OtelTraceId::from_bytes(otel_trace_id).ok_or_else(|| {
-            RegistryError::TraceIdentityGenerationFailed(
-                "generated OTLP trace identity is all zero".to_string(),
-            )
-        })?;
-        let mut trace = TraceRecord::new(
-            trace_id,
-            otel_trace_id,
-            TraceAlertToken::new(alert_token),
-            request.root_identity.clone(),
-            request.display_name,
-            request.profile_snapshot.profile_name.clone(),
-            request.created_at,
-        );
-        trace.root_pid_namespace = request.root_pid_namespace;
-        trace.root_container_id = request.root_container_id;
-        trace.root_pod_uid = request.root_pod_uid;
-        trace.root_host_id = request.root_host_id;
-        trace.root_working_directory = request.root_working_directory;
-        for tag in request.tags {
-            trace.add_tag(tag);
-        }
-
-        let root_membership =
-            ProcessMembership::root(trace_id, request.root_identity, request.created_at);
-        let memberships = MembershipIndex::new(root_membership);
-        self.traces.insert(
-            trace_id,
-            TraceEntry {
-                trace,
-                profile_snapshot: request.profile_snapshot,
-                sensor_plan,
-                memberships,
-                owner: None,
-                tls_event_token: TlsEventToken::new(tls_event_token),
-            },
-        );
+        let entry = TraceEntry::create(trace_id, request, sensor_plan)?;
+        self.traces.insert(trace_id, entry);
         Ok(())
     }
 
@@ -177,6 +137,9 @@ impl TraceRuntime {
         Ok(())
     }
 
+    /// Registers a child under an existing parent that permits capture and
+    /// propagation. Missing or ineligible parents return an error without
+    /// changing membership state. The caller delivers the resulting record to storage.
     pub fn inherit_process(
         &mut self,
         trace_id: TraceId,
@@ -303,13 +266,7 @@ impl TraceRuntime {
             .traces
             .get_mut(&trace_id)
             .ok_or(RegistryError::TraceNotFound(trace_id))?;
-        let has_open_memberships = entry.memberships.memberships().any(|membership| {
-            membership.capture_enabled
-                && matches!(
-                    membership.state,
-                    MembershipState::Starting | MembershipState::Active
-                )
-        });
+        let has_open_memberships = entry.memberships.has_capturable_members();
         if has_open_memberships {
             state_machine::degrade_trace(&mut entry.trace);
         }
@@ -329,6 +286,36 @@ impl TraceRuntime {
 
     pub fn get_trace(&self, trace_id: TraceId) -> Option<&TraceEntry> {
         self.traces.get(&trace_id)
+    }
+
+    /// Returns the public trace metadata and lifecycle, or None after forgetting it.
+    pub fn trace_record(&self, trace_id: TraceId) -> Option<&TraceRecord> {
+        self.traces.get(&trace_id).map(|entry| &entry.trace)
+    }
+
+    /// Whether the negotiated collector plan includes this capability.
+    /// This describes the plan, not collector health; unknown traces return false.
+    pub fn has_capability(&self, trace_id: TraceId, capability: &Capability) -> bool {
+        self.traces.get(&trace_id).is_some_and(|entry| {
+            entry
+                .sensor_plan
+                .collectors
+                .iter()
+                .any(|collector| collector.capabilities.contains(capability))
+        })
+    }
+
+    /// Returns capture-enabled Starting or Active members, including the root
+    /// when eligible. Exited/disabled members and unknown traces yield no items.
+    /// These are trace identities; callers resolve current host coordinates separately.
+    pub fn capturable_processes(
+        &self,
+        trace_id: TraceId,
+    ) -> impl Iterator<Item = ProcessIdentity> + '_ {
+        self.traces
+            .get(&trace_id)
+            .into_iter()
+            .flat_map(|entry| entry.memberships.capturable_processes())
     }
 
     pub fn forget_trace(&mut self, trace_id: TraceId) -> Option<TraceEntry> {

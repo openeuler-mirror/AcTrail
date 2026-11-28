@@ -7,3 +7,4 @@ mod scope_persistence_adapter;
 mod workload_event_sink;
 mod workload_target_adapter;
 pub(super) use resource_profiling_adapter::{COLLECTOR_NAME, ResourceProfilingAdapter};
+pub(super) use scope_persistence_adapter::ScopePersistenceAdapter;

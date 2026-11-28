@@ -48,100 +48,94 @@ class ProjectSubagentTrajectoryCase(TrajectoryCaseSupport):
                     ),
                 )
 
-            test_context.report_progress(
-                "Start the observation services",
-                "starting refreshed daemon, Web API, and OTel HTTP receiver",
-            )
-            self._environment = TrajectoryTestEnvironment(
-                self._config,
-                test_context.output,
-            )
-            self._environment.prepare()
-            self._environment.configure_buffered_export(
-                {"llm.request", "llm.response"}
-            )
-            results["infrastructure"] = TestResult(
-                TestStatus.PASSED,
-                "daemon and complete request/response export are ready",
-            )
+            with test_context.step("Start the observation services") as progress_step:
+                self._environment = TrajectoryTestEnvironment(
+                    self._config,
+                    test_context.output,
+                )
+                self._environment.prepare()
+                self._environment.configure_buffered_export(
+                    {"llm.request", "llm.response"}
+                )
+                results["infrastructure"] = TestResult(
+                    TestStatus.PASSED,
+                    "daemon and complete request/response export are ready",
+                )
+                progress_step.details['infrastructure'] = results['infrastructure']
 
-            scenario = ProjectSubagentTrajectoryScenario(
-                self._environment.runtime,
-                agent,
-                self._config.work_dir / "sorting-workspace",
-                self._config.launch_timeout_seconds,
-                self._config.trace_random_bytes,
-            )
-            test_context.report_progress(
-                "Run the sorting and benchmark task with subagents",
-                f"running {agent.name} with two sorting subagents and a benchmark",
-            )
-            scenario.run()
-            trace_id = self._wait_for_trace_id(scenario.trace_name)
-            self._wait_for_terminal_trace(trace_id)
-            results["agent-run"] = TestResult(
-                TestStatus.PASSED,
-                f"trace-{trace_id} completed the delegated run",
-            )
+                scenario = ProjectSubagentTrajectoryScenario(
+                    self._environment.runtime,
+                    agent,
+                    self._config.work_dir / "sorting-workspace",
+                    self._config.launch_timeout_seconds,
+                    self._config.trace_random_bytes,
+                )
+            with test_context.step("Run the sorting and benchmark task with subagents") as progress_step:
+                scenario.run()
+                trace_id = self._wait_for_trace_id(scenario.trace_name)
+                self._wait_for_terminal_trace(trace_id)
+                results["agent-run"] = TestResult(
+                    TestStatus.PASSED,
+                    f"trace-{trace_id} completed the delegated run",
+                )
+                progress_step.details['agent-run'] = results['agent-run']
 
-            assertion = ProjectSubagentTrajectoryAssertion(
-                self._environment,
-                trace_id,
-            )
-            test_context.report_progress(
-                "Check delegation and model call relationships",
-                "proving delegation, global call pairing, and trajectory topology",
-            )
-            evidence = self._wait_for_scenario(assertion, trace_id)
-            trajectory_ids = assertion.require_trajectories(evidence)
-            results["semantic-projection"] = TestResult(
-                TestStatus.PASSED,
-                f"{len(evidence.pairs)} complete exchanges have consistent "
-                f"trajectory lineage for {agent.name}",
-            )
-            graph = assertion.require_graph(evidence)
-            results["trajectory-graph-api"] = TestResult(
-                TestStatus.PASSED,
-                f"graph returned {graph.node_count} nodes, {graph.edge_count} "
-                f"edges, and {graph.trajectory_count} trajectories with "
-                "lineage-derived fields and statistics",
-            )
-            test_context.report_progress(
-                "Compare the Web trajectory with stored calls",
-                "checking the Web layout against persisted request lineage",
-            )
-            nodes = PersistedTrajectoryWebAssertion(self._environment, trace_id).require()
-            results["web-persisted-trajectory"] = TestResult(
-                TestStatus.PASSED,
-                f"Web layout preserves {nodes} recorded requests and persisted lineage edges",
-            )
-            analysis = assertion.require_real_analysis_scenario()
-            results["web-analysis-scenario"] = TestResult(
-                TestStatus.PASSED,
-                f"observed {analysis.independent_context_count} independent "
-                f"contexts, {analysis.continuous_context_count} continuous "
-                "contexts, increasing tool results, and interleaved trajectories",
-            )
+                assertion = ProjectSubagentTrajectoryAssertion(
+                    self._environment,
+                    trace_id,
+                )
+            with test_context.step("Check delegation and model call relationships") as progress_step:
+                evidence = self._wait_for_scenario(assertion, trace_id)
+                trajectory_ids = assertion.require_trajectories(evidence)
+                results["semantic-projection"] = TestResult(
+                    TestStatus.PASSED,
+                    f"{len(evidence.pairs)} complete exchanges have consistent "
+                    f"trajectory lineage for {agent.name}",
+                )
+                progress_step.details['semantic-projection'] = results['semantic-projection']
+                graph = assertion.require_graph(evidence)
+                results["trajectory-graph-api"] = TestResult(
+                    TestStatus.PASSED,
+                    f"graph returned {graph.node_count} nodes, {graph.edge_count} "
+                    f"edges, and {graph.trajectory_count} trajectories with "
+                    "lineage-derived fields and statistics",
+                )
+                progress_step.details['trajectory-graph-api'] = results['trajectory-graph-api']
+            with test_context.step("Compare the Web trajectory with stored calls") as progress_step:
+                nodes = PersistedTrajectoryWebAssertion(self._environment, trace_id).require()
+                results["web-persisted-trajectory"] = TestResult(
+                    TestStatus.PASSED,
+                    f"Web layout preserves {nodes} recorded requests and persisted lineage edges",
+                )
+                progress_step.details['web-persisted-trajectory'] = results['web-persisted-trajectory']
+                analysis = assertion.require_real_analysis_scenario()
+                results["web-analysis-scenario"] = TestResult(
+                    TestStatus.PASSED,
+                    f"observed {analysis.independent_context_count} independent "
+                    f"contexts, {analysis.continuous_context_count} continuous "
+                    "contexts, increasing tool results, and interleaved trajectories",
+                )
+                progress_step.details['web-analysis-scenario'] = results['web-analysis-scenario']
 
-            test_context.report_progress(
-                "Flush and verify exported requests and responses",
-                "flushing and verifying every request and response export",
-            )
-            self._environment.finish_buffered_export()
-            spans = self._wait_for_all_llm_spans(
-                scenario.trace_name,
-                evidence,
-            )
-            self._require_all_llm_spans(evidence, trajectory_ids, spans)
-            results["otel-export"] = TestResult(
-                TestStatus.PASSED,
-                "every paired request and response was exported exactly once",
-            )
-            return TestResult(
-                TestStatus.COMPOSITE,
-                f"{agent.name} project subagent LLM projection regression",
-                results,
-            )
+            with test_context.step("Flush and verify exported requests and responses") as progress_step:
+                self._environment.finish_buffered_export()
+                spans = self._wait_for_all_llm_spans(
+                    scenario.trace_name,
+                    evidence,
+                )
+                self._require_all_llm_spans(evidence, trajectory_ids, spans)
+                results["otel-export"] = TestResult(
+                    TestStatus.PASSED,
+                    "every paired request and response was exported exactly once",
+                )
+                progress_step.details['otel-export'] = results['otel-export']
+                phase_result = TestResult(
+                    TestStatus.COMPOSITE,
+                    f"{agent.name} project subagent LLM projection regression",
+                    results,
+                )
+                progress_step.status = phase_result.effective_status()
+                return phase_result
         except (ScenarioPreconditionFailure, ProductAssertionFailure) as error:
             results["product-assertion-failure"] = TestResult(
                 TestStatus.FAILED,
@@ -165,27 +159,18 @@ class ProjectSubagentTrajectoryCase(TrajectoryCaseSupport):
         discovery: AgentBinaryDiscovery,
     ) -> ProjectSubagentAgent | None:
         for name in ProjectSubagentAgent.candidates(self._config.agent_binary):
-            agent = ProjectSubagentAgent.resolve(name, discovery)
-            if agent is None:
-                test_context.report_progress(
-                    "Find an available Agent",
-                    f"{name} executable not found; trying next candidate",
-                )
-                continue
-            test_context.report_progress(
-                "Check Agent availability",
-                f"checking {name} availability before starting capture",
-            )
-            if test_context.check_agent_availability(
-                name,
-                agent.binary,
-                agent.environment,
-            ):
-                return agent
-            test_context.report_progress(
-                "Find an available Agent",
-                f"{name} is unavailable; trying next candidate",
-            )
+            with test_context.step(f"Check {name} availability") as step:
+                agent = ProjectSubagentAgent.resolve(name, discovery)
+                if agent is None:
+                    step.status = TestStatus.SKIPPED
+                    step.report_progress("Executable not found; trying the next candidate")
+                    continue
+                if test_context.check_agent_availability(
+                    name, agent.binary, agent.environment,
+                ):
+                    return agent
+                step.status = TestStatus.SKIPPED
+                step.report_progress("Agent unavailable; trying the next candidate")
         return None
 
     def _wait_for_trace_id(self, trace_name: str) -> int:

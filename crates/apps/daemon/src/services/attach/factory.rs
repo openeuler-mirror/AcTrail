@@ -1,5 +1,6 @@
 //! Construction for the storage-backed attach service.
 
+use crate::services::identity::ProcessErrorMapper;
 use config_core::daemon::{
     AccessControlConfig, AgentInvocationConfig, ApplicationProtocolConfig, CommandControlConfig,
     DiagnosticLogLevel, EbpfCollectorConfig, EnforcementConfig, FileObservationConfig,
@@ -10,7 +11,7 @@ use config_core::daemon::{
 use ebpf_collector::EbpfCollector;
 use ebpf_collector::procfs::{ProcfsIdentityReader, ProcfsTreeSnapshotter};
 use export_core::ExportRuntime;
-use process_identity::ProcessIdentityManager;
+use process_identity::ProcessService;
 use provider_label::ProviderClassifier;
 use semantic_action_runtime::LiveSemanticActionRuntime;
 use std::collections::BTreeMap;
@@ -133,30 +134,24 @@ impl StorageAttachService {
         provider_classification_enabled: bool,
     ) -> Result<Self, control_contract::reply::ControlError> {
         payload_config.resolve_stdio_capture(&semantic_retention);
-        let mut file_collection = file_observation.collection;
-        if !file_observation.enabled || !semantic_retention.projection_enabled {
-            file_collection.writable_open = false;
-            file_collection.path_mutations = false;
-            file_collection.fd_mutations = false;
-            file_collection.read = Default::default();
-            file_collection.write = Default::default();
-        }
         if !payload_config.stdio.enabled {
             profiles.disable_stdio_capture();
         }
         let process_records = storage.list_process_records().map_err(storage_error)?;
         let block_size = process_id_block_size()?;
-        let (block_start, block_end) = storage
-            .reserve_process_id_block(block_size)
-            .map_err(storage_error)?;
-        let process_registry =
-            ProcessIdentityManager::with_reserved_block(block_start, block_end, process_records)
-                .map_err(|error| {
-                    control_contract::reply::ControlError::new(
-                        "process_registry_init",
-                        format!("{error:?}"),
-                    )
-                })?;
+        let processes = ProcessService::restore(
+            ProcfsIdentityReader,
+            ProcfsTreeSnapshotter,
+            storage.process_id_allocator(block_size),
+            process_records,
+        )
+        .map_err(|error| {
+            ProcessErrorMapper::registration_error(
+                error,
+                "process_registry_init",
+                "process_registry_init",
+            )
+        })?;
         let payload_tls_enabled = payload_config.tls.enabled;
         let payload_tls_redaction_policy = payload_config.tls.redaction_policy;
         let payload_stdio_enabled = payload_config.stdio.enabled;
@@ -222,7 +217,7 @@ impl StorageAttachService {
                     },
                     std::sync::Arc::new(crate::services::access_control::LsmPluginDecider(
                         control_plugins.downgrade(),
-                        process_registry.host_lookup(),
+                        processes.host_lookup(),
                     )),
                 )
                 .map_err(|message| {
@@ -276,15 +271,8 @@ impl StorageAttachService {
             ebpf_config,
             payload_config,
             process_seccomp_config.clone(),
-            file_observation.summary.clone(),
+            &file_observation,
             semantic_retention.projection_enabled,
-            file_collection,
-            file_observation.enabled
-                && semantic_retention.projection_enabled
-                && file_observation.enumerate.enabled,
-            file_observation.enabled
-                && semantic_retention.projection_enabled
-                && file_observation.tty.enabled,
         );
         if let Some(controller) = &lsm_access_control {
             collector.set_lsm_controller(controller.clone());
@@ -295,16 +283,13 @@ impl StorageAttachService {
             launch_seccomp_requirements,
             storage,
             storage_config,
-            process_registry,
-            process_id_block_size: block_size,
+            processes,
             collector,
             lsm_access_control,
             lsm_boundary_alerts: crate::services::access_control::LsmBoundaryAlerts::new(
                 &access_control_config.backends.lsm,
             ),
             host_ebpf_preflight: Default::default(),
-            identity_reader: ProcfsIdentityReader,
-            snapshotter: ProcfsTreeSnapshotter,
             next_event_id: 0,
             next_diagnostic_id: 0,
             next_payload_segment_id: 0,
