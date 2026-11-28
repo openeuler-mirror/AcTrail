@@ -8,7 +8,7 @@ Usage:
 
 Creates an AcTrail source tarball with prebuilt actrailweb frontend assets
 and the embedded Java payload agent jar.
-The version defaults to the workspace package version in Cargo.toml.
+The version defaults to the workspace package version in the selected tree's Cargo.toml.
 The tree-ish defaults to HEAD.
 Requires npm and JDK 17+ on PATH.
 ACTRAIL_JAVA_AGENT_RELEASE overrides the javac --release target and defaults to 17.
@@ -86,8 +86,10 @@ esac
 
 repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
+source_object="$(git rev-parse --verify "$treeish")"
 
 if [ -z "$version" ]; then
+  manifest="$(git show "${source_object}:Cargo.toml")"
   version="$(
     awk '
       $0 == "[workspace.package]" { in_workspace_package = 1; next }
@@ -97,7 +99,7 @@ if [ -z "$version" ]; then
         print $3
         exit
       }
-    ' Cargo.toml
+    ' <<<"$manifest"
   )"
 fi
 
@@ -129,7 +131,7 @@ printf 'package: %s\n' "$package_dir"
 
 archive_path="$staging_dir/source.tar"
 printf 'archive: %s\n' "$archive_path"
-git archive --format=tar --prefix="${package_dir}/" -o "$archive_path" "$treeish"
+git archive --format=tar --prefix="${package_dir}/" -o "$archive_path" "$source_object"
 tar -xf "$archive_path" -C "$staging_dir"
 
 package_root="$staging_dir/$package_dir"
