@@ -50,7 +50,7 @@ cargo build --release \
 
 ## 裁决与历史
 
-外部服务实现者请阅读 [Grey 外部安全裁决服务协议](../../../docs/reference/protocols/grey-decision-service.md)，其中包含完整字段定义、请求响应示例和故障处理约定。
+外部服务实现者请阅读 [Grey 外部安全裁决服务协议](../../../docs/zh/reference/protocols/grey-decision-service.md)，其中包含完整字段定义、请求响应示例和故障处理约定。
 
 外部服务收到 `decision_id`、`operation`、`target` 和 `history`。当前待决动作为命令执行时，还提供完整 `argv`。进程和 trace 标识用于 proxy 本地查询。
 

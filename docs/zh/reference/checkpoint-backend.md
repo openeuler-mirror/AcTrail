@@ -63,7 +63,7 @@ daemon 完成 scope 嵌套划分后，backend 按收到的 `root` 和 `excludes`
 
 调用是同步的，在 daemon 的 worker 线程上执行，没有统一的超时。
 
-Xiaoo 的成功响应表示请求已受理，排队的保存和恢复在 Agent 完整循环边界处理。daemon 收到上下文恢复成功后放行 LLM 响应。详情见 [Xiaoo 集成](../../integrations/checkpoint/context/xiaoo/README.md)。
+Xiaoo 的成功响应表示请求已受理，排队的保存和恢复在 Agent 完整循环边界处理。daemon 收到上下文恢复成功后放行 LLM 响应。详情见 [Xiaoo 集成](../../../integrations/checkpoint/context/xiaoo/README.md)。
 
 ## 失败语义
 

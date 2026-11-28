@@ -9,7 +9,7 @@
 - `plugin.toml`：插件 manifest。
 - `payload-read.wat`：WebAssembly Text artifact。
 
-相关 ABI 说明见 [WASM Core Module ABI](../../../../docs/reference/plugin-api/wasm-core-module.md) 和 [观测消费者 ABI](../../../../docs/reference/plugin-api/observation-consumer.md)。
+相关 ABI 说明见 [WASM Core Module ABI](../../../../docs/zh/reference/plugin-api/wasm-core-module.md) 和 [观测消费者 ABI](../../../../docs/zh/reference/plugin-api/observation-consumer.md)。
 
 常用授权方式：
 

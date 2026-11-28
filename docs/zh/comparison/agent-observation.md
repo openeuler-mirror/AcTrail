@@ -5,7 +5,7 @@
       <th>对象 / 特征</th>
       <th><a href="../concepts/collection-observation-checklist.md">AcTrail</a></th>
       <th><a href="https://code.claude.com/docs/en/hooks">日志/hooks</a></th>
-      <th><a href="https://opentelemetry.io/docs/concepts/instrumentation/">SDK 手工埋点</a></th>
+      <th><a href="https://opentelemetry.io/docs/zh/concepts/instrumentation/">SDK 手工埋点</a></th>
       <th><a href="https://agentgateway.dev/docs/standalone/latest/documentation/observability/">LLM/MCP 网关</a></th>
       <th><a href="https://tetragon.io/docs/overview/">Tetragon(系统观测)</a></th>
       <th><a href="https://langfuse.com/docs/observability/overview">Langfuse</a></th>

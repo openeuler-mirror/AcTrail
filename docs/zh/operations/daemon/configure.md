@@ -25,7 +25,7 @@ actrailctl init --output local/operator.conf
 actrailctl init --filter --output local/delivery.conf
 ```
 
-启用筛选后，生成文件的默认配置项由 [`crates/core/config_export_filter/allowlist.toml`](../../../crates/core/config_export_filter/allowlist.toml) 选择。Web 配置编辑器使用同一份策略决定展示字段。配置字段的类型、默认值和校验由各配置模块提供。初始模式为白名单，包含：
+启用筛选后，生成文件的默认配置项由 [`crates/core/config_export_filter/allowlist.toml`](../../../../crates/core/config_export_filter/allowlist.toml) 选择。Web 配置编辑器使用同一份策略决定展示字段。配置字段的类型、默认值和校验由各配置模块提供。初始模式为白名单，包含：
 
 | 配置项 | 配置路径 |
 | --- | --- |

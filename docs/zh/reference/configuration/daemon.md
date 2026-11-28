@@ -8,7 +8,7 @@
 actrailctl init --output /tmp/actraild.reference.conf
 ```
 
-使用 `actrailctl init --filter --output /tmp/actraild.delivery.conf` 显式启用导出筛选，默认项按 [配置选择策略](../../../crates/core/config_export_filter/allowlist.toml) 选择。`default = "whitelist"` 选择 `whitelist` 中的字段；`default = "blacklist"` 从所属模块完整默认文档中排除 `blacklist` 中的字段。初始模式为 `whitelist`，黑名单为空。两个列表独立生效，字段可同时存在于两个列表中；未选中的列表仍会校验。`default` 仅选择名单模式，普通 `init` 继续导出完整配置。
+使用 `actrailctl init --filter --output /tmp/actraild.delivery.conf` 显式启用导出筛选，默认项按 [配置选择策略](../../../../crates/core/config_export_filter/allowlist.toml) 选择。`default = "whitelist"` 选择 `whitelist` 中的字段；`default = "blacklist"` 从所属模块完整默认文档中排除 `blacklist` 中的字段。初始模式为 `whitelist`，黑名单为空。两个列表独立生效，字段可同时存在于两个列表中；未选中的列表仍会校验。`default` 仅选择名单模式，普通 `init` 继续导出完整配置。
 
 省略项由所属模块补齐默认值；完整导出和筛选导出均保留 `--mode` 和 `--patch` 的显式设置，包括名单隐藏的字段和值。黑名单控制默认项选择，显式模式与补丁仍可写入其中的字段。Web 可编辑项使用同一份选择策略。
 
@@ -94,7 +94,7 @@ systemd `LimitNOFILE` 或启动环境的 `ulimit -n` 设置。资源不足期间
 
 插件的 `candidate_max_count`、`trace_state_max_count` 分别限制每 trace 候选路径和
 每插件实例保存的 trace 状态，随附配置值为 `4096`、`256`，见
-[file-leakage 插件配置](../../../examples/plugins/wit-component/file-leakage/README.zh.md)。
+[file-leakage 插件配置](../../../../examples/plugins/wit-component/file-leakage/README.zh.md)。
 
 `[control.workload_diagnostics]` 默认关闭，`interval_ms = 1000`。`[control.finalization]` 控制 trace settle 与 shutdown drain；当前 `shutdown_drain_timeout_ms = 30000`。`[control.finalization.post_trace]` 为 post-trace broker、执行与 drain 提供彼此显式的容量和时间预算。
 

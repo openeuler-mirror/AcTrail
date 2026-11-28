@@ -1,6 +1,6 @@
 # Kata Guest 无网络 OTLP 出境（VSOCK bridge）
 
-> 完整部署步骤以 [虚机容器部署](../../../docs/operations/deployment/virtual-container.md) 为准；本页说明该组件的原理、参数和边界。
+> 完整部署步骤以 [虚机容器部署](../../../docs/zh/operations/deployment/virtual-container.md) 为准；本页说明该组件的原理、参数和边界。
 
 Kata Guest 只有在 CNI/Kubernetes 为 sandbox 配好网络时才有 `eth0` 和路由。没有
 CNI 时（例如 `ctr run` 直接起 sandbox），Guest 内只有 `lo`，`actraild` 的
@@ -135,7 +135,7 @@ guest/inject-image.sh \
 ## Host 侧安装
 
 安装与启用步骤（含 Collector 端口覆盖配置）见
-[虚机容器部署 5.1](../../../docs/operations/deployment/virtual-container.md#51-安装宿主机转发服务)。本节只说明两种后端的转发机制。
+[虚机容器部署 5.1](../../../docs/zh/operations/deployment/virtual-container.md#51-安装宿主机转发服务)。本节只说明两种后端的转发机制。
 
 ### StratoVirt
 
@@ -232,4 +232,4 @@ case workspace，由 runner 的 `--cleanup/--no-cleanup` 统一决定是否保�
 
 合同测试通过不等于完成真机验证：真机需确认 Guest 无路由时生成的 trace 出现在 Host
 Collector 中。设计取舍与原生 VSOCK 的升级条件见
-[`../../../docs/decisions/0003-use-vsock-bridge-for-networkless-guest-egress.md`](../../../docs/decisions/0003-use-vsock-bridge-for-networkless-guest-egress.md)。
+[`../../../docs/zh/decisions/0003-use-vsock-bridge-for-networkless-guest-egress.md`](../../../docs/zh/decisions/0003-use-vsock-bridge-for-networkless-guest-egress.md)。

@@ -47,7 +47,7 @@ actrailctl --config /path/to/operator.conf launch \
   --name opencode-session -- opencode
 ```
 
-部署与原生事件接入见 [Agent Host 接入](../../deploy/agent-host/README.md)。接入插件的启用与检测功能的启用分别配置。
+部署与原生事件接入见 [Agent Host 接入](../../../deploy/agent-host/README.md)。接入插件的启用与检测功能的启用分别配置。
 
 ## 告警与 Web
 

@@ -27,7 +27,7 @@ Trace 列表独立按页加载。切换列表页后保持已选中的 Trace。Id
 
 ## 窗口缓存
 
-默认值集中在 [`workspaces/timeline/constants.js`](../../../../crates/apps/web/frontend/src/workspaces/timeline/constants.js)，可通过 `TimelineWindow` 的 options 覆盖。
+默认值集中在 [`workspaces/timeline/constants.js`](../../../../../crates/apps/web/frontend/src/workspaces/timeline/constants.js)，可通过 `TimelineWindow` 的 options 覆盖。
 
 | 参数 | 默认值 |
 |---|---:|

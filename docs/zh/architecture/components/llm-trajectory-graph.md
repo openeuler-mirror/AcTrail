@@ -57,8 +57,8 @@ provider 解析历史、载体和协议事实，compact 判定历史替换与摘
 
 | 实现 | 路径 |
 | --- | --- |
-| 运行时分类 | [trajectory classifier](../../../crates/core/semantic_action_runtime/src/llm_pipeline/projection/trajectory/classifier/implementation.rs) |
-| 图聚合、统计与 marker | [llm_trajectory.rs](../../../crates/apps/web/src/view/llm_trajectory.rs) |
-| 集群视图 | [cluster.rs](../../../crates/apps/web/src/view/cluster.rs) |
-| 页面状态 | [TraceWorkspace.vue](../../../crates/apps/web/frontend/src/workspaces/TraceWorkspace.vue) |
-| 图组件与派生布局 | [LlmTrajectoryTab.vue](../../../crates/apps/web/frontend/src/tabs/core/llm-trajectory/LlmTrajectoryTab.vue)、[model.js](../../../crates/apps/web/frontend/src/tabs/core/llm-trajectory/model.js) |
+| 运行时分类 | [trajectory classifier](../../../../crates/core/semantic_action_runtime/src/llm_pipeline/projection/trajectory/classifier/implementation.rs) |
+| 图聚合、统计与 marker | [llm_trajectory.rs](../../../../crates/apps/web/src/view/llm_trajectory.rs) |
+| 集群视图 | [cluster.rs](../../../../crates/apps/web/src/view/cluster.rs) |
+| 页面状态 | [TraceWorkspace.vue](../../../../crates/apps/web/frontend/src/workspaces/TraceWorkspace.vue) |
+| 图组件与派生布局 | [LlmTrajectoryTab.vue](../../../../crates/apps/web/frontend/src/tabs/core/llm-trajectory/LlmTrajectoryTab.vue)、[model.js](../../../../crates/apps/web/frontend/src/tabs/core/llm-trajectory/model.js) |

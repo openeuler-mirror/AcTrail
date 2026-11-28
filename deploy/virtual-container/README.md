@@ -1,6 +1,6 @@
 # AcTrail 虚机容器（Kata）开发与回归参考
 
-> 部署或测试人员请直接按 [虚机容器部署](../../docs/operations/deployment/virtual-container.md) 操作（StratoVirt 或 Cloud Hypervisor）。本页面向开发者，说明支持范围、V2 回归环境准备、架构层级和已知限制。
+> 部署或测试人员请直接按 [虚机容器部署](../../docs/zh/operations/deployment/virtual-container.md) 操作（StratoVirt 或 Cloud Hypervisor）。本页面向开发者，说明支持范围、V2 回归环境准备、架构层级和已知限制。
 
 虚机容器(Kata Containers)的 sandbox 是一台带独立内核的轻量 VM:宿主 eBPF
 探不进 guest,观测必须发生在 guest 内部。目标部署形态是 **guest 内以系统服务
@@ -38,7 +38,7 @@ HTTPS/mTLS、认证、证书轮换和持久化后端。
 ### 部署与部署包缓存
 
 宿主依赖、Kata、openEuler Guest 镜像、workload 镜像、部署包和 Collector 按
-[虚机容器部署](../../docs/operations/deployment/virtual-container.md) 准备；回归环境在此基础上按下文执行。
+[虚机容器部署](../../docs/zh/operations/deployment/virtual-container.md) 准备；回归环境在此基础上按下文执行。
 
 缓存键包含当前 AcTrail release/bundle、源 Guest 镜像、kernel、Kata 配置、backend、
 OTEL/VSOCK 选择、属性模式及相关注入工具的摘要；其中任一项改变都会生成新的 artifact，而不会

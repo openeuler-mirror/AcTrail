@@ -90,9 +90,9 @@
 
 | 目录或文件 | 职责 |
 |---|---|
-| [`src/http.rs`](../../../crates/apps/web/src/http.rs)、[`src/http/`](../../../crates/apps/web/src/http/) | 监听、路由及 HTTP 参数处理 |
-| [`src/view.rs`](../../../crates/apps/web/src/view.rs)、[`src/view/`](../../../crates/apps/web/src/view/) | Trace、动作、统计与告警投影 |
-| [`src/configuration.rs`](../../../crates/apps/web/src/configuration.rs)、[`src/configuration/`](../../../crates/apps/web/src/configuration/) | 字段选择、配置校验与文件保存 |
-| [`src/plugins/`](../../../crates/apps/web/src/plugins/) | 包发现、catalog 与插件管理 |
-| [`build.rs`](../../../crates/apps/web/build.rs)、[`src/render.rs`](../../../crates/apps/web/src/render.rs) | 前端构建、嵌入与静态资源响应 |
-| [`frontend/`](../../../crates/apps/web/frontend/) | 页面、交互与浏览器状态 |
+| [`src/http.rs`](../../../../crates/apps/web/src/http.rs)、[`src/http/`](../../../../crates/apps/web/src/http/) | 监听、路由及 HTTP 参数处理 |
+| [`src/view.rs`](../../../../crates/apps/web/src/view.rs)、[`src/view/`](../../../../crates/apps/web/src/view/) | Trace、动作、统计与告警投影 |
+| [`src/configuration.rs`](../../../../crates/apps/web/src/configuration.rs)、[`src/configuration/`](../../../../crates/apps/web/src/configuration/) | 字段选择、配置校验与文件保存 |
+| [`src/plugins/`](../../../../crates/apps/web/src/plugins/) | 包发现、catalog 与插件管理 |
+| [`build.rs`](../../../../crates/apps/web/build.rs)、[`src/render.rs`](../../../../crates/apps/web/src/render.rs) | 前端构建、嵌入与静态资源响应 |
+| [`frontend/`](../../../../crates/apps/web/frontend/) | 页面、交互与浏览器状态 |

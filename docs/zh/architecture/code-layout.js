@@ -151,7 +151,7 @@ class LayoutViewer {
     this.error.hidden = true;
     this.message.textContent = "正在读取布局文件…";
     try {
-      if (!files.length) throw new Error("所选目录中没有 code-layout.md，请选择 docs/architecture 目录。");
+      if (!files.length) throw new Error("所选目录中没有 code-layout.md，请选择 docs/zh/architecture 目录。");
       const documents = await Promise.all(files.map(async file => ({ text: await file.text() })));
       if (version !== this.loadVersion) return;
       const layout = new LayoutTree(documents);

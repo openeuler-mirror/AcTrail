@@ -8,7 +8,7 @@
 | `llm.response.growth` | LLM 响应达到固定阈值，或相对历史基线异常增长 |
 | `command.duration.exceeded` | Agent 顶层命令耗时超过阈值 |
 
-配置、加载、更新和验证步骤见[插件使用手册](../../../../docs/operations/plugins/activity-anomaly.md)。
+配置、加载、更新和验证步骤见[插件使用手册](../../../../docs/zh/operations/plugins/activity-anomaly.md)。
 
 ## 检测规则
 

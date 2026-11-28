@@ -1,6 +1,6 @@
 # Kata workload 接入契约
 
-> 完整部署步骤以 [虚机容器部署](../../../docs/operations/deployment/virtual-container.md) 为准；本页说明该组件的原理、参数和边界。
+> 完整部署步骤以 [虚机容器部署](../../../docs/zh/operations/deployment/virtual-container.md) 为准；本页说明该组件的原理、参数和边界。
 
 本目录说明 **guest 根中的 `actraild` 如何被非 root workload 使用**。workload
 通过只读挂载获得客户端、TLS probe 和 control socket。启用 TLS sync 时还提供 TLS event socket。
@@ -69,7 +69,7 @@ workload 镜像基于 openEuler 24.03 构建，并安装提供 `setpriv` 的 `ut
 这既保证容器内部 `/etc/os-release` 是 openEuler，也兼容没有 `ctr run --user`
 的 openEuler containerd 1.6：
 
-构建和导入命令见[虚机容器部署](../../../docs/operations/deployment/virtual-container.md) 3.7：
+构建和导入命令见[虚机容器部署](../../../docs/zh/operations/deployment/virtual-container.md) 3.7：
 
 ```bash
 podman build --network=host --format oci --build-arg BASE_IMAGE=docker.io/openeuler/openeuler:24.03-lts \
@@ -109,7 +109,7 @@ Agent 保留调用前的动态库环境，不会优先加载 AcTrail bundle 中�
 
 ## Kata 验证
 
-先按[虚机容器部署](../../../docs/operations/deployment/virtual-container.md)第 4、5 节生成内容寻址
+先按[虚机容器部署](../../../docs/zh/operations/deployment/virtual-container.md)第 4、5 节生成内容寻址
 artifact 和本机 profile，再通过唯一的公共 V2 入口运行接口矩阵：
 
 ```bash

@@ -1,6 +1,6 @@
 # openEuler Guest 镜像
 
-> 完整部署步骤以 [虚机容器部署](../../../docs/operations/deployment/virtual-container.md) 3.5 为准；本页说明该组件的原理、参数和边界。
+> 完整部署步骤以 [虚机容器部署](../../../docs/zh/operations/deployment/virtual-container.md) 3.5 为准；本页说明该组件的原理、参数和边界。
 
 宿主机、Guest 系统和 workload 容器均为 openEuler 24.03。Guest 镜像由
 `build-openeuler-image.sh` 在 openEuler 24.03 宿主机（或容器）上构建，只含

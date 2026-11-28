@@ -81,7 +81,7 @@ Xiaoo 需要支持 `init.config.save_mode`。每次连接时，请求中的 `cur
 
 组合恢复先在进程暂停期间恢复文件，再继续进程并调用本集成的 `restore`。此时 daemon 保持 LLM 响应等待，让 Xiaoo 的 socket 服务处理请求。上下文请求成功后放行响应，失败时 daemon 再次暂停进程。
 
-接入配置见[Xiaoo 快照配置](../../../../docs/operations/checkpoint.md#xiaoo)。
+接入配置见[Xiaoo 快照配置](../../../../docs/zh/operations/checkpoint.md#xiaoo)。
 
 ### 请求结果
 

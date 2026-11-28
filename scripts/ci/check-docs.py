@@ -171,7 +171,7 @@ class DocumentationCheck:
                 self.check_link(path, number, reference[1])
         if fence is not None:
             self.report(number, 'Markdown code fence is not closed')
-        if layout and path != self.repo.root / 'docs/architecture/code-layout.md':
+        if layout and path != self.repo.root / 'docs/zh/architecture/code-layout.md':
             if len(self.layout_files) < self.min_layout_files:
                 self.report(1, f'Layout lists {len(self.layout_files)} files; minimum is '
                             f'{self.min_layout_files}. Merge it into the parent layout')
