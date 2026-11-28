@@ -139,8 +139,9 @@ class ToolConsecutiveFailureAlertTask:
             step.status, step.message, step.details = result.status, result.message, result.details
         with case.step("Check alerts from commands run by an Agent") as step:
             step.message = 'running the unified failing-command prompt through a real agent'
-            result = self._run_real_agent_round()
-            step.status, step.message, step.details = result.status, result.message, result.details
+            result = self._run_real_agent_round(case)
+            step.status, step.message = result.status, result.message
+            step.details.update(result.details)
 
     def _check_installed_package(self) -> TestResult:
         package = self._environment.installed_package_dir
@@ -273,11 +274,13 @@ class ToolConsecutiveFailureAlertTask:
             1 for action in actions if action.get("kind") == "command.invocation"
         )
 
-    def _run_real_agent_round(self) -> TestResult:
-        agent = AgentFactory.auto(
-            self._environment.config.repo,
-            TestingContextSingleton.current()
-        )
+    def _run_real_agent_round(self, case) -> TestResult:
+        context = TestingContextSingleton.current()
+        with case.step("Select an Agent"):
+            agent = AgentFactory.auto(
+                self._environment.config.repo,
+                context,
+            )
         if agent is None:
             return TestResult(
                 TestStatus.SKIPPED,
@@ -285,17 +288,20 @@ class ToolConsecutiveFailureAlertTask:
             )
         executed_failing_ls = False
         for attempt in (1, 2):
-            marker = f"TOOL_ALERT_AGENT_{attempt}_" + secrets.token_hex(CASE_CONSTANTS.marker_random_bytes)
-            with self._environment.runtime.launch_scope(LaunchOptions(name=marker, host_ebpf="auto")):
-                with AgentFactory.create(
-                    agent.kind, binary=agent.binary, environment=agent.environment,
-                ).launchWithAcTrailCtl(stream_mode=False) as running:
-                    running.run(self._AGENT_PROMPT)
-                    running.join_all(timeout=self._environment.config.launch_timeout_seconds)
+            with case.step(f"Run {agent.kind} task, attempt {attempt}"):
+                marker = f"TOOL_ALERT_AGENT_{attempt}_" + secrets.token_hex(CASE_CONSTANTS.marker_random_bytes)
+                with self._environment.runtime.launch_scope(LaunchOptions(name=marker, host_ebpf="auto")):
+                    with AgentFactory.create(
+                        agent.kind, binary=agent.binary, environment=agent.environment,
+                    ).launchWithAcTrailCtl(stream_mode=False) as running:
+                        running.run(self._AGENT_PROMPT)
+                        running.join_all(timeout=self._environment.config.launch_timeout_seconds)
 
-                    trace_id = running.launch_result.trace_id
-            self._wait_terminal(trace_id)
-            alerts = self._poll_alerts(trace_id)
+                        trace_id = running.launch_result.trace_id
+            with case.step(f"Wait for trace-{trace_id} to finish"):
+                self._wait_terminal(trace_id)
+            with case.step(f"Wait for trace-{trace_id} alert"):
+                alerts = self._poll_alerts(trace_id)
             if len(alerts) == 1:
                 payload = json.loads(alerts[0])
                 self._assert_payload(payload)

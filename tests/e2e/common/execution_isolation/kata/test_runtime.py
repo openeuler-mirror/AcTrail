@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 import base64
 import io
 import os
@@ -123,6 +125,7 @@ class SharedAlertRuntimeTest(unittest.TestCase):
         root_pid = verifier.read_root_pid(
             vm,  # type: ignore[arg-type]
             Coordination(),  # type: ignore[arg-type]
+            case,
         )
 
         self.assertEqual(root_pid, 991)
@@ -216,10 +219,8 @@ class SharedAlertRuntimeTest(unittest.TestCase):
         scenario = KataExecutionIsolationScenario.__new__(
             KataExecutionIsolationScenario
         )
-        scenario._context = SimpleNamespace(
-            report_progress=lambda step, message: events.append(
-                f"progress:{step}"
-            )
+        case = SimpleNamespace(
+            step=lambda name: nullcontext(events.append(f"step:{name}"))
         )
         scenario._verifier = Verifier()  # type: ignore[assignment]
 
@@ -228,16 +229,17 @@ class SharedAlertRuntimeTest(unittest.TestCase):
             object(),  # type: ignore[arg-type]
             object(),  # type: ignore[arg-type]
             Coordination(),  # type: ignore[arg-type]
+            case,
         )
 
         self.assertEqual(
             events,
             [
-                "progress:provider",
+                "step:Wait for the XiaoO provider",
                 "wait:provider.ready",
-                "progress:resource-baseline",
+                "step:Wait for baseline resource observations",
                 "wait:resource-baseline",
-                "progress:guest-oom",
+                "step:Trigger an out-of-memory event in the guest",
                 "trigger:guest-oom",
                 "touch:release",
             ],

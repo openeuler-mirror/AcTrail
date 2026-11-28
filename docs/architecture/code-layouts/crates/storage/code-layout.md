@@ -7,6 +7,7 @@
 │       ├── [x] lib.rs # 导出主存储能力、查询类型和共享保留限额
 │       ├── [x] backend.rs # 聚合 trace、事件、语义、payload 和控制状态的存取能力
 │       │   ├── [x] trait StorageBackend # 提供记录保存、历史读取、保留策略和事务入口；继承两个外部 cgroup 绑定存取接口
+│       │   │   ├── [x] process_id_allocator # 创建共享后端权威序列的长期分配入口
 │       │   │   └── [x] semantic_action_display_path_to_action # 不加载整张图，返回到指定动作的展示路径，供 checkpoint 跳到 LLM 调用
 │       │   └── [x] enum StorageOpenMode # 选择只读或读写打开方式
 │       ├── [x] error.rs # 定义存储失败与属性补充拒绝信息。
@@ -39,6 +40,7 @@
     │       ├── [x] storage.rs # 实现不保留观测的 StorageBackend
     │       │   └── [x] struct NoOpStorage # 提供空观测存储和必要的内存控制记录
     │       ├── [x] backend.rs # 实现空观测存储接口。
+    │       ├── [x] process_allocation.rs # 通过共享的单一内存计数分配进程号段
     │       ├── [x] resource_state.rs # 保存资源准入、关闭和外部绑定控制记录
     │       │   └── [x] struct ResourceState # 持有可参与事务的控制状态
     │       ├── [x] transaction.rs # 管理内存控制记录的事务边界
@@ -50,6 +52,8 @@
             ├── [x] lib.rs # 创建数据库连接并组合字典、批次与租约状态
             │   └── [x] struct SqliteStorage # open/open_read_only 打开数据库；持有连接、明文保留状态、字典与事件块写入器
             ├── [x] backend.rs # 将 StorageBackend 方法适配到 SQLite 记录和查询实现
+            ├── [x] process/ # 进程持久化能力的独立访问入口
+            │   └── [x] allocation.rs # 复用既有 SQLite 连接和序列分配进程号段
             ├── [x] transaction.rs # 创建数据库写事务并处理提交与回滚
             │   └── [x] struct SqliteWriteTransaction # 管理 SQLite 事务结束边界
             ├── [x] records/ # 原始事件与明文记录的编码和压缩

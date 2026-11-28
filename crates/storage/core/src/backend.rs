@@ -108,7 +108,12 @@ pub trait StorageBackend: crate::CgroupV1BindingStore + crate::CgroupV2BindingSt
     fn next_event_id_seed(&self) -> Result<u64, StorageError>;
     fn next_diagnostic_id_seed(&self) -> Result<u64, StorageError>;
     fn next_payload_segment_id_seed(&self) -> Result<u64, StorageError>;
-    fn reserve_process_id_block(&mut self, count: u64) -> Result<(u64, u64), StorageError>;
+    /// Creates an owned allocation port sharing this backend's authoritative sequence.
+    /// The caller keeps the port for its lifetime. No additional connection is opened.
+    fn process_id_allocator(
+        &self,
+        block_size: u64,
+    ) -> Box<dyn process_identity_contracts::ProcessIdAllocator<Error = StorageError>>;
     fn upsert_process_record(&mut self, record: ProcessRecord) -> Result<(), StorageError>;
     fn get_process_record(
         &self,

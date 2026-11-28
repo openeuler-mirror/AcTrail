@@ -31,17 +31,18 @@ class ContainerAgentXiaooCase(TestCase):
         self._inner_script = case_dir / "xiaoo_scenario.py"
 
     def run(self, test_context: TestingContextSingleton) -> TestResult:
-        test_context.report_progress(
-            "Check Docker, release binaries and XiaoO",
-            "checking Docker, release binaries, and xiaoO",
-        )
-        artifact_error = self._artifact_error()
-        if artifact_error is not None:
-            return TestResult(TestStatus.FAILED, artifact_error)
+        with test_context.step("Check Docker, release binaries and XiaoO") as progress_step:
+            artifact_error = self._artifact_error()
+            if artifact_error is not None:
+                phase_result = TestResult(TestStatus.FAILED, artifact_error)
+                progress_step.status = phase_result.effective_status()
+                return phase_result
 
-        prerequisite_error = self._external_prerequisite_error()
-        if prerequisite_error is not None:
-            return TestResult(TestStatus.SKIPPED, prerequisite_error)
+            prerequisite_error = self._external_prerequisite_error()
+            if prerequisite_error is not None:
+                phase_result = TestResult(TestStatus.SKIPPED, prerequisite_error)
+                progress_step.status = phase_result.effective_status()
+                return phase_result
 
         assert self._config.xiaoo_bin is not None
         self._runtime = Path(
@@ -62,49 +63,49 @@ class ContainerAgentXiaooCase(TestCase):
         ]
         if self._config.rebuild_image:
             command.append("--rebuild-image")
-        test_context.report_progress(
-            "Run XiaoO in two containers",
-            "running two long-lived containers and real xiaoO agents",
-        )
-        process = subprocess.Popen(
-            command,
-            cwd=self._config.repo,
-            env=os.environ.copy(),
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-        )
-        try:
-            stdout, stderr = process.communicate(
-                timeout=self._config.timeout_seconds
+        with test_context.step("Run XiaoO in two containers") as progress_step:
+            process = subprocess.Popen(
+                command,
+                cwd=self._config.repo,
+                env=os.environ.copy(),
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
             )
-        except subprocess.TimeoutExpired:
-            stdout, stderr = self._terminate_process_group(process)
-            test_context.output.command_output(stdout, stderr)
-            return TestResult(
-                TestStatus.FAILED,
-                f"timed out after {self._config.timeout_seconds}s",
-            )
+            try:
+                stdout, stderr = process.communicate(
+                    timeout=self._config.timeout_seconds
+                )
+            except subprocess.TimeoutExpired:
+                stdout, stderr = self._terminate_process_group(process)
+                test_context.output.command_output(stdout, stderr)
+                phase_result = TestResult(
+                    TestStatus.FAILED,
+                    f"timed out after {self._config.timeout_seconds}s",
+                )
+                progress_step.status = phase_result.effective_status()
+                return phase_result
 
-        test_context.output.command_output(stdout, stderr)
-        if process.returncode != 0:
-            return TestResult(
-                TestStatus.FAILED,
-                "real xiaoO container E2E exited with status "
-                f"{process.returncode}:\n{self._failure_report(stderr)}",
+            test_context.output.command_output(stdout, stderr)
+            if process.returncode != 0:
+                phase_result = TestResult(
+                    TestStatus.FAILED,
+                    "real xiaoO container E2E exited with status "
+                    f"{process.returncode}:\n{self._failure_report(stderr)}",
+                )
+                progress_step.status = phase_result.effective_status()
+                return phase_result
+        with test_context.step("Check captured task bodies and request pairs") as progress_step:
+            ContainerLlmEvidence(
+                self._runtime / "scenario", self._config.bin_dir / "actrailviewer"
+            ).require()
+            phase_result = TestResult(
+                TestStatus.PASSED,
+                "real xiaoO multi-container acceptance completed",
             )
-        test_context.report_progress(
-            "Check captured task bodies and request pairs",
-            "checking complete outbound task bodies and valid request/reply pairs",
-        )
-        ContainerLlmEvidence(
-            self._runtime / "scenario", self._config.bin_dir / "actrailviewer"
-        ).require()
-        return TestResult(
-            TestStatus.PASSED,
-            "real xiaoO multi-container acceptance completed",
-        )
+            progress_step.status = phase_result.effective_status()
+            return phase_result
 
     def cleanup(self, test_context: TestingContextSingleton) -> None:
         if self._runtime is not None:

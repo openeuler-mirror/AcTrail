@@ -1,10 +1,12 @@
 // Tests for the corresponding production module.
+use super::admission::StorageTraceAdmission;
 use super::*;
 use model_core::container::{ContainerRuntime, NormalizedContainerId};
 use model_core::ids::{OtelTraceId, ProfileName, TraceId, TraceName};
 use model_core::process::{HostProcessCoordinates, ProcessMembership};
 use model_core::trace::{TraceAlertToken, TraceRecord};
 use resource_profiling::model::cgroup_v2_binding::{CgroupV2Binding, HostBootId};
+use trace_runtime::contracts::{TraceAdmissionRecords, TraceAdmissionRepository};
 
 #[test]
 fn binding_failure_rolls_back_trace_processes_and_memberships_then_retry_commits() {
@@ -41,30 +43,26 @@ fn binding_failure_rolls_back_trace_processes_and_memberships_then_retry_commits
         SystemTime::now(),
     );
     assert!(
-        persist_admitted_trace(
-            storage.as_mut(),
-            trace.clone(),
-            vec![member.clone()],
-            vec![record.clone()],
-            Some(binding.clone()),
-            None
-        )
-        .is_err()
+        StorageTraceAdmission::new(storage.as_mut(), Some(binding.clone()), None)
+            .persist(TraceAdmissionRecords {
+                trace: trace.clone(),
+                memberships: vec![member.clone()],
+                processes: vec![record.clone()],
+            })
+            .is_err()
     );
     assert!(storage.get_trace(id).unwrap().is_none());
     assert!(storage.get_process_record(process).unwrap().is_none());
     assert!(storage.trace_memberships(id).unwrap().is_empty());
     assert!(storage.get_cgroup_v2_binding(id).unwrap().is_none());
     binding.runtime = ContainerRuntime::Docker;
-    persist_admitted_trace(
-        storage.as_mut(),
-        trace,
-        vec![member],
-        vec![record],
-        Some(binding),
-        None,
-    )
-    .unwrap();
+    StorageTraceAdmission::new(storage.as_mut(), Some(binding), None)
+        .persist(TraceAdmissionRecords {
+            trace,
+            memberships: vec![member],
+            processes: vec![record],
+        })
+        .unwrap();
     assert!(storage.get_trace(id).unwrap().is_some());
     assert!(storage.get_cgroup_v2_binding(id).unwrap().is_some());
     storage.discard_orphan_cgroup_v2_binding(id).unwrap();

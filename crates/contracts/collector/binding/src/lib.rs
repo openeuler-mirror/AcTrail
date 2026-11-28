@@ -1,24 +1,14 @@
 //! Trace-to-collector binding contracts.
 
+mod prepared;
+pub use prepared::{DynamicTlsProbePlan, PreparedTraceBinding, TraceBindingTarget};
+
 use std::time::SystemTime;
 
 use collector_capability::CollectorDescriptor;
 use model_core::capability::CapabilityRequest;
-use model_core::ids::{CollectorName, TraceId};
+use model_core::ids::TraceId;
 use model_core::process::{ProcessIdentity, ProcessObservation};
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CoverageGuardRequest {
-    pub trace_id: TraceId,
-    pub root_identity: ProcessIdentity,
-    pub root_observation: ProcessObservation,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CoverageGuardHandle {
-    pub collector_name: CollectorName,
-    pub activated_at: SystemTime,
-}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TraceBindingRequest {

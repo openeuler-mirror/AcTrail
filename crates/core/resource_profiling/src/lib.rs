@@ -1,6 +1,7 @@
 //! Resource profiling backends with locally owned configuration and sampling state.
 
 mod config;
+pub mod contracts;
 pub use collection::contracts::ProfilingError;
 pub use collection::workload::{
     CgroupCounterSource, CgroupResourceProfilingBackend, CgroupWorkloadSample,

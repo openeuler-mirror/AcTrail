@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
+from time import monotonic
 import traceback
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -190,6 +191,7 @@ def run_selected(
         failed = False
         completed_results: dict[str, TestResult] = {}
         for definition in definitions:
+            case_started_at = monotonic()
             case_work_dir = work_root / definition.case_id
             if show_details:
                 console.heading(f"▶ {definition.case_id}")
@@ -236,11 +238,10 @@ def run_selected(
                     finally:
                         if cleanup_cases and case is not None:
                             try:
-                                context.report_progress(
-                                    "Clean up test resources",
-                                    "running cleanup hooks",
-                                )
-                                cleanup_result = case.cleanup(context)
+                                with context.step("Clean up test resources") as cleanup_step:
+                                    cleanup_result = case.cleanup(context)
+                                    if cleanup_result is not None:
+                                        cleanup_step.status = cleanup_result.effective_status()
                             except Exception as error:
                                 traceback.print_exc(file=runtime_stream)
                                 cleanup_result = TestResult(
@@ -280,6 +281,9 @@ def run_selected(
                         raise RuntimeError(
                             f"test case returned no result: {definition.case_id}"
                         )
+                # Include case construction, execution and resource cleanup;
+                # every case is timed here, including those without CaseScope.
+                result.duration_seconds = monotonic() - case_started_at
                 TestOutput(color_mode="never", stream=log).result(
                     definition.case_id,
                     result,
@@ -299,6 +303,7 @@ def run_selected(
                                 str(error),
                             ),
                         },
+                        duration_seconds=result.duration_seconds,
                     )
             if show_details:
                 console.result(definition.case_id, result)

@@ -3,11 +3,14 @@
 ```text
 [x] crates/apps/daemon/src/services/ # 将采集、身份、语义投影、存储与安全治理接入宿主运行循环。
 ├── [x] wiring.rs # 构造依赖后一次准备配置要求的观测与治理能力并集，完成后报告启动就绪。
-├── [x] attach.rs # 定义接入服务持有的采集器、存储、身份和治理组件。
+├── [x] attach.rs # 持有长期组件，提供身份查询及组件状态访问入口，接入操作由AttachRuntime负责。
 │   └── [x] struct StorageAttachService # 统一拥有采集与持久化服务，协调已有进程接入、launch 接入和事件处理。
 ├── [x] attach/ # 接入服务的构建、权限预检、插件管理和 launch 准备。
 │   ├── [x] factory.rs # 按整体配置构造采集器及加载模块，保留空需求下的无内核资源状态。
-│   ├── [x] service.rs # launch 和 attach 根据准备结果选择后端，同配置复用长期 runtime。
+│   ├── [x] control/ # 实现宿主调用的控制服务能力。
+│   │   └── [x] service.rs # 转发接入和事件操作，记录成功诊断并生成控制回复。
+│   ├── [x] trace/ # 将trace组件的持久化请求连接到应用存储。
+│   │   └── [x] admission.rs # 在同一事务写入进程、trace、成员和已准备的cgroup绑定记录。
 │   ├── [x] preflight.rs # 从实际配置汇总需求并准备一次 runtime，再只读检查各候选 Required 与实际 LSM 结果。
 │   │   └── [x] struct EbpfPreflightReport # 提供 profile 可用性快照，准备状态由 collector 的 RuntimePreparation 持有。
 │   ├── [x] plugin_config.rs # 校验插件配置与 profile 范围。
@@ -20,10 +23,12 @@
 │   ├── [x] watched.rs # 为其他 daemon 服务关注 Trace：复制其文件事件，保存等待放行的 LLM 请求，排空后一并取走。
 │   │   ├── [x] struct HeldLlmRequest # 被关注 Trace 的一个 LLM 请求：hold、Trace 和 llm.request 动作 ID，不含请求内容。
 │   │   └── [x] struct WatchedTraces # 被关注和已结束关注的 Trace、文件事件副本和被扣住的 LLM 请求。
-│   └── [x] launch/ # 在目标继续运行前准备 launch 身份与采集条件。
-│       └── [x] preparation.rs # 复用已准备能力并登记 launch 目标，必需能力缺失时拒绝当前请求。
-├── [x] identity/ # 连接 procfs 身份、trace 注册表与控制请求身份。
-│   └── [x] service.rs # 解析进程身份并应用运行时进程事件。
+│   └── [x] admission/ # 将控制协议和已有组件接入完整的核心接入操作。
+│       └── [x] operation.rs # 转换请求、装配借用接口及映射结果和错误，开始和继续均由core决定阶段。
+├── [x] identity/ # 连接进程服务、trace 注册表与控制请求身份。
+│   ├── [x] errors.rs # 将进程组件失败转换为当前请求的控制错误。
+│   │   └── [x] struct ProcessErrorMapper # 保留身份、存储分配和号段安装错误的分类。
+│   └── [x] service.rs # 调用进程服务解析身份，关联 trace 成员并应用运行时进程事件。
 │       ├── [x] struct TraceIdentityResolver # 从进程事实解析 trace 关联身份。
 │       ├── [x] struct RuntimeProcessEventApplier # 将进程生命周期事件应用到运行时身份状态。
 │       └── [x] struct ControlActorIdentityResolver # 解析控制操作主体对应的进程身份。
@@ -83,16 +88,21 @@
 ├── [x] tls_sync/ # 在目标运行前解析 TLS 库路径并同步采集准备。
 │   ├── [x] service.rs # 协调每进程连接、Trace 配额、epoll 就绪读取和计划查询。
 │   │   └── [x] struct TlsSyncService # 协调计划解析、目标对象固定和同步请求排空。
+│   ├── [x] launch.rs # 持有一次launch准备的候选和计划，逐步解析、去重并固定最终文件句柄。
+│   │   ├── [x] struct LaunchTlsPreparation # 仅持有本次候选与计划，复用服务的解析worker和缓存。
+│   │   ├── [x] struct PendingTlsPreparation # 持有一次解析查询及其完成后继续推进的候选与计划。
+│   │   └── [x] struct PreparedLaunchTls # 通过采集契约提供计划并持有对应文件句柄，绑定完成后释放。
 │   ├── [x] clients.rs # 接入时保留 socket 凭据，以登记帧中的 TLS 事件凭据授权事件，发送进程退出后仍接收缓冲事件；绑定 Trace 并执行配额和单轮读取预算，断开时交出已上报 stream 的 close；计划查询仍解析活进程身份。
 │   ├── [x] limits.rs # 计算连接与 fd 预算，并在启动时提高 RLIMIT_NOFILE。
 │   ├── [x] release.rs # 放行 checkpoint launch 的 runtime：按 TLS 连接放行到已处理的出站序号，LLM 请求的 hold 只在同一 Trace 中匹配连接，并停在它的末尾序号之前；放行消息入队后回收没有 hold 的进度条目；Trace 结束后让仍在上报的进程不再等待；未写出的放行超过 1 MiB 时关闭该连接。
 │   │   └── [x] struct ClientReleases # 一条上报连接上各 TLS 连接已处理、已放行的序号和 hold，以及待写出的放行帧。
 │   ├── [x] resolver.rs # 为 exec 解析所需 TLS 采集计划。
 │   │   └── [x] struct TlsSyncPlanResolver # 结合目标进程信息与运行配置生成同步计划。
-│   ├── [x] resolver_worker.rs # 从有界队列解析计划并回复，直接持有查询 socket；跳过已断开的请求。
+│   ├── [x] resolver/ # 执行有界队列中的解析工作并通知调用者。
+│   │   ├── [x] worker.rs # 复用解析缓存，处理查询并交付结果。
+│   │   └── [x] launch_lookup.rs # 每次 launch 查询独占结果通道和完成描述符；结果发送后或工作丢失时唤醒宿主。
 │   ├── [x] root_path.rs # 固定目标进程根目录及可访问对象路径。
 │   ├── [x] direct.rs # 发现目标对象并执行直接同步任务。
-│   ├── [x] launch.rs # 固定 launch 使用的同步计划和对象。
 │   └── [x] frame_buffer.rs # 缓冲未完整读取的帧，大帧消费完后释放超过 1 MiB 的容量。
 ├── [x] checkpoint/ # 将 checkpoint 协调接入 launch、控制命令和 LLM 边界。
 │   ├── [x] service.rs # 装配协调器及其记录库写连接、只读连接和完成队列。
@@ -102,7 +112,7 @@
 │   ├── [x] commands.rs # 把 checkpoint 控制命令转给协调器的命令和查询，经协调器找出命令所属的 Trace 及其所有者，把记录转为视图，直接回答当前 daemon 的暂停与工作线程状态。
 │   ├── [x] procfs.rs # 读取 /proc 中的父进程、状态、线程数和启动时间，区分僵尸主线程与已退出的整个线程组。
 │   └── [x] process_control.rs # 从根和已知成员发现并暂停存活后代；仅有 namespace 坐标的成员在暂停时匹配 PID 与启动代，退出代不阻止恢复；根退出仍覆盖被重新收养的成员，只继续由 checkpoint 暂停的进程。
-├── [x] live.rs # 组织运行期事件排空和各服务推进顺序；TLS-sync 的已读明文处理完后再处理上报连接断开产生的 stream close。
+├── [x] live.rs # 组织运行期事件排空和各服务推进顺序；无绑定时仍读取采集组件的待交付队列；TLS-sync明文先于断开产生的stream close处理。
 ├── [x] live/ # 处理直接采集、seccomp、身份收敛与关闭阶段。
 │   ├── [x] batch.rs # 按批推进采集事件与持久化。
 │   ├── [x] reconcile.rs # 对齐采集到的进程事实与 trace 注册状态。
@@ -110,8 +120,9 @@
 │   ├── [x] direct.rs # 排空直接采集来源的事件。
 │   ├── [x] seccomp.rs # 排空 seccomp 相关事件与治理完成结果。
 │   ├── [x] launch_binding.rs # 将 launch 观测与预先建立的 trace 身份关联。
-│   ├── [x] shutdown.rs # 协调关闭阶段的停止接纳与数据排空。
 │   └── [x] shutdown/ # 约束关闭阶段推进与剩余等待时间。
+│       ├── [x] exit_settle.rs # 等待Trace终态与内置导出冲刷后回复退出握手，超时返回实际进度。
+│       ├── [x] service.rs # 在语义结束和Trace遗忘前停止采集并处理完整尾批次；daemon停止时先读取当前事件，再停止仍存活Trace的采集，沿用总期限和局部失败处理。
 │       └── [x] progress.rs # 记录关闭阶段、截止时间和阶段探测信息。
 ├── [x] semantic_actions.rs # 持久化语义批次、处理交付结果并查询 trace 记录。
 │   └── [x] struct LiveTraceRecordLookup # 借用运行时与存储事实，解析语义记录依赖。
@@ -121,7 +132,7 @@
 │   │   └── [x] struct CgroupV1BindingStorage # 实现 CgroupV1BindingPersistence。
 │   ├── [x] cgroup_v2_binding_storage.rs # v2 容器绑定恢复事务、连续失败计数与失效状态。
 │   │   └── [x] struct CgroupV2BindingStorage # 实现 CgroupV2BindingPersistence。
-│   ├── [x] managed_scope_storage.rs # 保存 managed 范围恢复、关闭与清理状态。
+│   ├── [x] managed_scope_storage.rs # 实现managed scope准入持久化及恢复、关闭与清理状态存储。
 │   │   └── [x] struct ManagedScopeStorage # 管理自建范围控制记录和 trace 生命周期持久化。
 │   ├── [x] mod.rs # 声明模块并 re-export。
 │   ├── [x] resource_profiling_adapter.rs # 在文件权限拦截启动前构造资源组件，注入应用接口并转交调度与生命周期通知。
@@ -129,7 +140,7 @@
 │   ├── [x] scope_persistence_adapter.rs # 实现 CgroupPersistence：三类记录委托给对应 storage，并跨版本校验恢复版本。
 │   │   └── [x] struct ScopePersistenceAdapter # 将组合业务端口委托给所属存储适配器。
 │   ├── [x] workload_event_sink.rs # 适配 trace 健康状态、控制完成请求与生命周期持久化。
-│   └── [x] workload_target_adapter.rs # 读取权威 trace/进程注册表，保留 observer 时间命名空间换算。
+│   └── [x] workload_target_adapter.rs # 将 Trace 公开元数据、能力与可采集身份投影为资源目标，保留 observer 时间命名空间换算。
 │       └── [x] struct WorkloadTargetAdapter # 读取权威 trace/进程注册表，保留 observer 时间命名空间换算。
 ├── [x] retention.rs # 扫描并清理超过保留策略的存储数据。
 │   └── [x] struct StorageRetentionService # 持有保留策略和扫描调度状态。

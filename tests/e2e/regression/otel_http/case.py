@@ -70,28 +70,25 @@ class OtelHttpCase(TestCase):
                     "xiaoO executable not found; set XIAOO_E2E_BINARY to its path",
                 )
             xiaoo_environment = discovery.environment(xiaoo)
-            test_context.report_progress(
-                "Check Agent availability",
-                "checking xiaoO availability",
-            )
-            if not test_context.check_agent_availability(
-                "xiaoo", xiaoo, xiaoo_environment
-            ):
-                return TestResult(
-                    TestStatus.SKIPPED,
-                    "xiaoO external availability check failed",
-                )
+            with test_context.step("Check XiaoO availability") as progress_step:
+                if not test_context.check_agent_availability(
+                    "xiaoo", xiaoo, xiaoo_environment
+                ):
+                    phase_result = TestResult(
+                        TestStatus.SKIPPED,
+                        "xiaoO external availability check failed",
+                    )
+                    progress_step.status = phase_result.effective_status()
+                    return phase_result
 
-            test_context.report_progress(
-                "Start the observation services",
-                "starting actraild, actrailweb, otel-http, and local OTLP receiver",
-            )
-            self._environment = OtelHttpEnvironment(self._config, test_context.output)
-            self._environment.prepare()
-            results["plugin-load"] = TestResult(
-                TestStatus.PASSED,
-                "builtin otel-http loaded with editable safe-default schema",
-            )
+            with test_context.step("Start the observation services") as progress_step:
+                self._environment = OtelHttpEnvironment(self._config, test_context.output)
+                self._environment.prepare()
+                results["plugin-load"] = TestResult(
+                    TestStatus.PASSED,
+                    "builtin otel-http loaded with editable safe-default schema",
+                )
+                progress_step.details['plugin-load'] = results['plugin-load']
 
             self._environment.configure_buffered_export(
                 self._ACTION_KINDS
@@ -254,41 +251,39 @@ class OtelHttpCase(TestCase):
                     f"{kind} executable not found; set {variable} to its path",
                 )
                 continue
-            test_context.report_progress(
-                "Check Agent availability",
-                f"checking {kind} availability",
-            )
-            if not test_context.check_agent_availability(
-                kind, agent.binary, agent.environment
-            ):
-                results[name] = TestResult(
-                    TestStatus.SKIPPED,
-                    f"{kind} external availability check failed",
-                )
-                continue
-            if kind == "qodercli":
-                try:
-                    self._environment.runtime.run_checked([
-                        self._environment.runtime.actraild, "--config", self._config.operator_config,
-                        "plugin", "load", "--manifest",
-                        self._config.repo / "examples/plugins/wasm-legacy/llm-codec-qoder/plugin.toml",
-                        "--instance", "qoder.llm-codec",
-                    ])
-                except RuntimeError as error:
-                    results[name] = TestResult(TestStatus.FAILED, f"load Qoder codec: {error}")
+            with test_context.step(f"Check {kind} availability") as progress_step:
+                if not test_context.check_agent_availability(
+                    kind, agent.binary, agent.environment
+                ):
+                    results[name] = TestResult(
+                        TestStatus.SKIPPED,
+                        f"{kind} external availability check failed",
+                    )
+                    progress_step.details[str(name)] = results[name]
                     continue
-            available.append(agent)
-            test_context.report_progress(
-                "Check exported tool calls and results",
-                f"exporting tool calls and results of {kind}",
-            )
-            try:
-                results[name] = TestResult(
-                    TestStatus.PASSED,
-                    self._require_tool_results_with_calls(agent),
-                )
-            except AssertionError as error:
-                results[name] = TestResult(TestStatus.FAILED, f"{kind}: {error}")
+                if kind == "qodercli":
+                    try:
+                        self._environment.runtime.run_checked([
+                            self._environment.runtime.actraild, "--config", self._config.operator_config,
+                            "plugin", "load", "--manifest",
+                            self._config.repo / "examples/plugins/wasm-legacy/llm-codec-qoder/plugin.toml",
+                            "--instance", "qoder.llm-codec",
+                        ])
+                    except RuntimeError as error:
+                        results[name] = TestResult(TestStatus.FAILED, f"load Qoder codec: {error}")
+                        progress_step.details[str(name)] = results[name]
+                        continue
+                available.append(agent)
+            with test_context.step(f"Check {kind} exported tool calls and results") as progress_step:
+                try:
+                    results[name] = TestResult(
+                        TestStatus.PASSED,
+                        self._require_tool_results_with_calls(agent),
+                    )
+                    progress_step.details[str(name)] = results[name]
+                except AssertionError as error:
+                    results[name] = TestResult(TestStatus.FAILED, f"{kind}: {error}")
+                    progress_step.details[str(name)] = results[name]
         results["tool-results-metadata-only"] = self._metadata_only_tool_round(
             test_context, available
         )
@@ -304,21 +299,22 @@ class OtelHttpCase(TestCase):
         agent = agent or (available[0] if available else None)
         if agent is None:
             return TestResult(TestStatus.SKIPPED, "no tool agent is available")
-        test_context.report_progress(
-            "Check exported tool calls and results",
-            f"pairing tool calls and results of {agent.kind} in metadata-only mode",
-        )
-        try:
-            spans = self._run_tool_chain(agent, "metadata-only")
-            self._require_metadata_only(spans)
-            call_ids = self._paired_tool_ids(spans)
-        except AssertionError as error:
-            return TestResult(TestStatus.FAILED, f"{agent.kind}: {error}")
-        return TestResult(
-            TestStatus.PASSED,
-            f"{agent.kind}: {len(call_ids)} tool call(s) paired with their result "
-            "by llm.tool_call.id without content attributes",
-        )
+        with test_context.step(f"Check {agent.kind} metadata-only tool calls and results") as progress_step:
+            try:
+                spans = self._run_tool_chain(agent, "metadata-only")
+                self._require_metadata_only(spans)
+                call_ids = self._paired_tool_ids(spans)
+            except AssertionError as error:
+                phase_result = TestResult(TestStatus.FAILED, f"{agent.kind}: {error}")
+                progress_step.status = phase_result.effective_status()
+                return phase_result
+            phase_result = TestResult(
+                TestStatus.PASSED,
+                f"{agent.kind}: {len(call_ids)} tool call(s) paired with their result "
+                "by llm.tool_call.id without content attributes",
+            )
+            progress_step.status = phase_result.effective_status()
+            return phase_result
 
     def _require_tool_results_with_calls(self, agent: ToolAgent) -> str:
         spans = self._run_tool_chain(agent, "full")

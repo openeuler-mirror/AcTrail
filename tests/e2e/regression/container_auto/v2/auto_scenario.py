@@ -90,32 +90,25 @@ class ContainerAutoScenario:
     def run(self) -> None:
         try:
             self._prepare_runtime()
-            self._prepare_image()
+            with self._test_context.step("Prepare the container image"):
+                self._prepare_image()
             EbpfOnNotifyOnCase().run(self)
             EbpfOnNotifyOffCase().run(self)
             EbpfOffNotifyOnCase().run(self)
             EbpfOffNotifyOffCase().run(self)
 
-            self._test_context.report_progress(
-                "Check control and TLS peer isolation",
-                "checking cross-container control and TLS peer isolation",
-            )
-            self._ensure_host_ebpf(False)
-            self._verify_peer_isolation()
+            with self._test_context.step("Check control and TLS peer isolation"):
+                self._ensure_host_ebpf(False)
+                self._verify_peer_isolation()
 
-            self._test_context.report_progress(
-                "Check failures for missing permissions",
-                "checking required permission failures are explicit",
-            )
-            self._verify_required_permission_guards()
+            with self._test_context.step("Check failures for missing permissions"):
+                self._verify_required_permission_guards()
 
-            self._test_context.report_progress(
-                "Restore automatic host eBPF selection",
-                "restoring automatic host eBPF selection",
-            )
-            self._ensure_host_ebpf(True)
+            with self._test_context.step("Restore automatic host eBPF selection"):
+                self._ensure_host_ebpf(True)
         finally:
-            self._cleanup()
+            with self._test_context.step("Clean up container resources"):
+                self._cleanup()
 
     def _prepare_runtime(self) -> None:
         for relative in (
@@ -165,16 +158,10 @@ class ContainerAutoScenario:
         )
         removed_images = build.prune_other_versions()
         if removed_images:
-            self._test_context.report_progress(
-                "Remove stale container images",
-                f"removed stale image versions: {', '.join(removed_images)}",
-            )
+            self._test_context.output.line(f"removed stale image versions: {', '.join(removed_images)}")
         reference = build.ensure()
         self._image = ContainerImage(build.image_name, build.version)
-        self._test_context.report_progress(
-            "Select the container image",
-            f"using content-addressed image {reference}",
-        )
+        self._test_context.output.line(f'using content-addressed image {reference}')
 
     def _initialize_config(self, ebpf_enabled: str) -> None:
         runtime_patch = self._runtime / "runtime.patch.toml"
@@ -271,51 +258,48 @@ class ContainerAutoScenario:
 
     def run_matrix_case(self, case: MatrixCaseDefinition) -> None:
         self._ensure_host_ebpf(case.host_ebpf_enabled)
-        self._test_context.report_progress(
-            case.progress_step,
-            case.progress_message,
-        )
-        before = self._latest_trace_id()
-        container = self._new_container(
-            f"actrail-auto-{case.suffix}-{self._run_id}",
-            custom_seccomp=case.custom_seccomp,
-        )
-        try:
-            process = container.exec(
-                [
-                    "/usr/local/bin/actrailctl",
-                    "--config",
-                    str(self._operator_config),
-                    "launch",
-                    "--host-ebpf",
-                    "auto",
-                    "--seccomp-notify",
-                    "auto",
-                    "--",
-                    "/usr/bin/curl",
-                    "-sS",
-                    os.environ.get("TARGET_URL", CASE_CONSTANTS.target_url),
-                    "-o",
-                    "/dev/null",
-                    "-w",
-                    f"{case.suffix}-ok\n",
-                ]
+        with self._test_context.step(case.progress_step):
+            before = self._latest_trace_id()
+            container = self._new_container(
+                f"actrail-auto-{case.suffix}-{self._run_id}",
+                custom_seccomp=case.custom_seccomp,
             )
-            stdout, stderr = self._wait_exec(process)
-            selection = (
-                "deployment_permissions_selected="
-                f"host_ebpf:{case.expected_host},"
-                f"seccomp_notify:{case.expected_notify}"
-            )
-            if selection not in stdout:
-                raise RuntimeError(
-                    f"{case.suffix}: wrong permission selection\n{stdout}\n{stderr}"
+            try:
+                process = container.exec(
+                    [
+                        "/usr/local/bin/actrailctl",
+                        "--config",
+                        str(self._operator_config),
+                        "launch",
+                        "--host-ebpf",
+                        "auto",
+                        "--seccomp-notify",
+                        "auto",
+                        "--",
+                        "/usr/bin/curl",
+                        "-sS",
+                        os.environ.get("TARGET_URL", CASE_CONSTANTS.target_url),
+                        "-o",
+                        "/dev/null",
+                        "-w",
+                        f"{case.suffix}-ok\n",
+                    ]
                 )
-            trace_id = self._wait_for_trace_after(before)
-            self._require_matrix_evidence(trace_id, case)
-            self._require_unprivileged_container(container.request.name)
-        finally:
-            self._close_container(container)
+                stdout, stderr = self._wait_exec(process)
+                selection = (
+                    "deployment_permissions_selected="
+                    f"host_ebpf:{case.expected_host},"
+                    f"seccomp_notify:{case.expected_notify}"
+                )
+                if selection not in stdout:
+                    raise RuntimeError(
+                        f"{case.suffix}: wrong permission selection\n{stdout}\n{stderr}"
+                    )
+                trace_id = self._wait_for_trace_after(before)
+                self._require_matrix_evidence(trace_id, case)
+                self._require_unprivileged_container(container.request.name)
+            finally:
+                self._close_container(container)
 
     def _require_matrix_evidence(
         self,
@@ -493,10 +477,7 @@ sys.stdout.buffer.write(client.recv(65536))
         rejection_reason = ForeignTracePayload(trace_id).verify_rejected(
             self._daemon_log, self._database, offset
         )
-        self._test_context.report_progress(
-            "Check rejection of forged TLS peers",
-            f"audited: {rejection_reason}; forged payloads stored=0",
-        )
+        self._test_context.output.line(f'audited: {rejection_reason}; forged payloads stored=0')
 
     def _verify_required_permission_guards(self) -> None:
         container = self._new_container(

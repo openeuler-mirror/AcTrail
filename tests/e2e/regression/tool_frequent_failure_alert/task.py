@@ -137,8 +137,9 @@ class ToolFrequentFailureAlertTask:
             step.status, step.message, step.details = result.status, result.message, result.details
         with case.step("Check alerts from commands run by an Agent") as step:
             step.message = 'running the unified failing-command prompt through a real agent'
-            result = self._run_real_agent_round()
-            step.status, step.message, step.details = result.status, result.message, result.details
+            result = self._run_real_agent_round(case)
+            step.status, step.message = result.status, result.message
+            step.details.update(result.details)
 
     def _check_installed_package(self) -> TestResult:
         package = self._environment.installed_package_dir
@@ -269,11 +270,13 @@ class ToolFrequentFailureAlertTask:
             1 for action in actions if action.get("kind") == "command.invocation"
         )
 
-    def _run_real_agent_round(self) -> TestResult:
-        agent = AgentFactory.auto(
-            self._environment.config.repo,
-            TestingContextSingleton.current(),
-        )
+    def _run_real_agent_round(self, case) -> TestResult:
+        context = TestingContextSingleton.current()
+        with case.step("Select an Agent"):
+            agent = AgentFactory.auto(
+                self._environment.config.repo,
+                context,
+            )
         if agent is None:
             return TestResult(
                 TestStatus.SKIPPED,
@@ -282,33 +285,38 @@ class ToolFrequentFailureAlertTask:
 
         # 直接命令回归使用 parent_scope=any；真实 Agent 轮必须切换到
         # llm_and_mcp + agent_child，才能覆盖流式 LLM 工具调用的延迟归因。
-        self._environment.unload_repo_plugin()
         try:
-            self._environment.load_repo_plugin(
-                self._environment.config.agent_plugin_config
-            )
+            with case.step("Prepare the Agent alert policy"):
+                self._environment.unload_repo_plugin()
+                self._environment.load_repo_plugin(
+                    self._environment.config.agent_plugin_config
+                )
             executed_failing_ls = False
             observed_tool_calls = 0
             for attempt in (1, 2):
-                marker = (
-                    f"TOOL_FREQUENT_ALERT_AGENT_{attempt}_"
-                    + secrets.token_hex(CASE_CONSTANTS.marker_random_bytes)
-                )
-                with self._environment.runtime.launch_scope(LaunchOptions(name=marker, host_ebpf="auto")):
-                    with AgentFactory.create(
-                        agent.kind, binary=agent.binary, environment=agent.environment,
-                    ).launchWithAcTrailCtl(stream_mode=False) as running:
-                        running.run(self._AGENT_PROMPT)
-                        running.join_all(timeout=self._environment.config.launch_timeout_seconds)
+                with case.step(f"Run {agent.kind} task, attempt {attempt}"):
+                    marker = (
+                        f"TOOL_FREQUENT_ALERT_AGENT_{attempt}_"
+                        + secrets.token_hex(CASE_CONSTANTS.marker_random_bytes)
+                    )
+                    with self._environment.runtime.launch_scope(LaunchOptions(name=marker, host_ebpf="auto")):
+                        with AgentFactory.create(
+                            agent.kind, binary=agent.binary, environment=agent.environment,
+                        ).launchWithAcTrailCtl(stream_mode=False) as running:
+                            running.run(self._AGENT_PROMPT)
+                            running.join_all(timeout=self._environment.config.launch_timeout_seconds)
 
-                        trace_id = running.launch_result.trace_id
-                self._wait_terminal(trace_id)
-                actions = self._environment.viewer_actions(trace_id)
-                tool_call_count = self._agent_llm_tool_call_count(actions)
-                observed_tool_calls = max(observed_tool_calls, tool_call_count)
-                executed = self._agent_executed_failing_ls(actions)
-                executed_failing_ls = executed_failing_ls or executed
-                alerts = self._poll_alerts(trace_id)
+                            trace_id = running.launch_result.trace_id
+                with case.step(f"Wait for trace-{trace_id} to finish"):
+                    self._wait_terminal(trace_id)
+                with case.step(f"Check trace-{trace_id} command records"):
+                    actions = self._environment.viewer_actions(trace_id)
+                    tool_call_count = self._agent_llm_tool_call_count(actions)
+                    observed_tool_calls = max(observed_tool_calls, tool_call_count)
+                    executed = self._agent_executed_failing_ls(actions)
+                    executed_failing_ls = executed_failing_ls or executed
+                with case.step(f"Wait for trace-{trace_id} alert"):
+                    alerts = self._poll_alerts(trace_id)
                 if len(alerts) == 1:
                     payload = json.loads(alerts[0])
                     if tool_call_count < 3:
@@ -366,8 +374,9 @@ class ToolFrequentFailureAlertTask:
                 "commands; no alert expected",
             )
         finally:
-            self._environment.unload_repo_plugin()
-            self._environment.load_repo_plugin()
+            with case.step("Restore the alert policy"):
+                self._environment.unload_repo_plugin()
+                self._environment.load_repo_plugin()
 
     def _agent_executed_failing_ls(self, actions: list[dict[str, Any]]) -> bool:
         ls_invocations = [

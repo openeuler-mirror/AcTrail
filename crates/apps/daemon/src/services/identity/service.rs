@@ -1,5 +1,11 @@
 //! Shared trace process identity resolution for daemon services.
 
+use process_identity::ProcessIdentityAccess;
+
+#[path = "errors.rs"]
+mod errors;
+pub(crate) use errors::ProcessErrorMapper;
+
 use std::collections::BTreeMap;
 use std::time::SystemTime;
 
@@ -7,14 +13,10 @@ use collector_event::{RawCollectorEvent, RawObservationPayload};
 use control_contract::reply::ControlError;
 use ingest_runtime::IngestMatch;
 use model_core::ids::TraceId;
-use model_core::process::{
-    ExitObservationSource, ExitStatus, MembershipState, ProcessIdentity, ProcessMembership,
-};
+use model_core::process::{ExitObservationSource, ExitStatus, ProcessIdentity, ProcessMembership};
 use plugin_system::ControlActorProcessIdentity;
-use process_identity::ProcessIdentityManager;
-use process_identity::{
-    IdentityLookupError, ProcessIdentityError, ProcessIdentityReader, ProcessResolution,
-};
+use process_identity::ProcessIdentityLookup;
+use process_identity::{IdentityLookupError, ProcessIdentityReader, ProcessResolution};
 use storage_core::StorageBackend;
 use trace_runtime::registry::{RegistryError, TraceRuntime};
 
@@ -25,8 +27,7 @@ pub(crate) const PROCESS_METADATA_SECCOMP_OBSERVED: &str = "seccomp_observed";
 pub(crate) struct ResolvedTraceProcess {
     pub(crate) trace_id: TraceId,
     pub(crate) process: ProcessIdentity,
-    capture_enabled: bool,
-    state: MembershipState,
+    capturable: bool,
 }
 
 impl ResolvedTraceProcess {
@@ -39,11 +40,7 @@ impl ResolvedTraceProcess {
     }
 
     pub(crate) fn is_capturable(&self) -> bool {
-        self.capture_enabled
-            && matches!(
-                self.state,
-                MembershipState::Starting | MembershipState::Active
-            )
+        self.capturable
     }
 }
 
@@ -52,31 +49,22 @@ pub(crate) struct SeccompIdentityPreparation {
     pub(crate) resolved: ResolvedTraceProcess,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct SeccompTaskStatus {
-    process_pid: u32,
-    parent_pid: u32,
-}
-
 pub(crate) struct SeccompNotificationIdentityRegistrar<'a> {
-    process_manager: &'a mut ProcessIdentityManager,
-    identity_reader: &'a dyn ProcessIdentityReader,
+    process_manager:
+        &'a mut dyn ProcessIdentityAccess<AllocationError = storage_core::StorageError>,
     storage: &'a mut dyn StorageBackend,
-    process_id_block_size: u64,
 }
 
 impl<'a> SeccompNotificationIdentityRegistrar<'a> {
     pub(crate) fn new(
-        process_manager: &'a mut ProcessIdentityManager,
-        identity_reader: &'a dyn ProcessIdentityReader,
+        process_manager: &'a mut dyn ProcessIdentityAccess<
+            AllocationError = storage_core::StorageError,
+        >,
         storage: &'a mut dyn StorageBackend,
-        process_id_block_size: u64,
     ) -> Self {
         Self {
             process_manager,
-            identity_reader,
             storage,
-            process_id_block_size,
         }
     }
 
@@ -86,9 +74,27 @@ impl<'a> SeccompNotificationIdentityRegistrar<'a> {
         trace_id: TraceId,
         task_id: u32,
     ) -> Result<SeccompIdentityPreparation, ControlError> {
-        let task_status = self.read_task_status(task_id)?;
+        let task_status = self
+            .process_manager
+            .read_task_process(task_id)
+            .map_err(|error| match error {
+                process_identity::TaskLookupError::NotFound { task_id } => ControlError::new(
+                    "command_control_identity",
+                    format!("task {task_id} not found"),
+                ),
+                process_identity::TaskLookupError::Task(message) => {
+                    ControlError::new("command_control_identity", message)
+                }
+                process_identity::TaskLookupError::Parent(message) => {
+                    ControlError::new("command_control_parent_identity", message)
+                }
+            })?;
         let process_pid = task_status.process_pid;
-        let process = match self.verified_active_process(process_pid)? {
+        let process = match self
+            .process_manager
+            .verified_active_process(process_pid)
+            .map_err(|message| ControlError::new("command_control_identity", message))?
+        {
             Some(process) => process,
             None => {
                 let observation = self.read_identity(process_pid, "command_control_identity")?;
@@ -127,27 +133,20 @@ impl<'a> SeccompNotificationIdentityRegistrar<'a> {
                     format!("cannot confirm process generation for parent pid {parent_pid}"),
                 )
             })?;
-        let parent_membership = trace_runtime
-            .find_membership_in_trace(trace_id, &parent)
-            .ok_or_else(|| {
-                ControlError::new(
-                    "command_control_parent_identity",
-                    format!("parent pid {parent_pid} is not part of listener trace {trace_id}"),
-                )
-            })?;
-        if !parent_membership.capture_enabled
-            || !parent_membership.propagation_enabled
-            || matches!(parent_membership.state, MembershipState::IdentityStale)
-        {
-            return Err(ControlError::new(
-                "command_control_parent_identity",
-                format!("parent pid {parent_pid} cannot propagate trace membership"),
-            ));
-        }
         trace_runtime
             .inherit_process(trace_id, &parent, process, SystemTime::now())
-            .map_err(|error| {
-                ControlError::new("command_control_identity_inherit", format!("{error:?}"))
+            .map_err(|error| match error {
+                RegistryError::ParentMembershipMissing(_) => ControlError::new(
+                    "command_control_parent_identity",
+                    format!("parent pid {parent_pid} is not part of listener trace {trace_id}"),
+                ),
+                RegistryError::PropagationDisabled(_) => ControlError::new(
+                    "command_control_parent_identity",
+                    format!("parent pid {parent_pid} cannot propagate trace membership"),
+                ),
+                error => {
+                    ControlError::new("command_control_identity_inherit", format!("{error:?}"))
+                }
             })?;
         let membership = trace_runtime
             .find_membership_in_trace(trace_id, &process)
@@ -176,31 +175,15 @@ impl<'a> SeccompNotificationIdentityRegistrar<'a> {
         &mut self,
         observation: model_core::process::ProcessObservation,
     ) -> Result<ProcessResolution, ControlError> {
-        loop {
-            match self.process_manager.resolve_or_create(observation.clone()) {
-                Ok(resolution) => return Ok(resolution),
-                Err(ProcessIdentityError::IdBlockExhausted) => {
-                    let (block_start, block_end) = self
-                        .storage
-                        .reserve_process_id_block(self.process_id_block_size)
-                        .map_err(|error| ControlError::new(error.stage, error.message))?;
-                    self.process_manager
-                        .install_reserved_block(block_start, block_end)
-                        .map_err(|error| {
-                            ControlError::new(
-                                "command_control_identity_block",
-                                format!("{error:?}"),
-                            )
-                        })?;
-                }
-                Err(error) => {
-                    return Err(ControlError::new(
-                        "command_control_identity",
-                        format!("{error:?}"),
-                    ));
-                }
-            }
-        }
+        self.process_manager
+            .register_observation(observation)
+            .map_err(|error| {
+                ProcessErrorMapper::registration_error(
+                    error,
+                    "command_control_identity",
+                    "command_control_identity_block",
+                )
+            })
     }
 
     fn persist_process_record(&mut self, process: ProcessIdentity) -> Result<(), ControlError> {
@@ -226,104 +209,11 @@ impl<'a> SeccompNotificationIdentityRegistrar<'a> {
         pid: u32,
         stage: &'static str,
     ) -> Result<model_core::process::ProcessObservation, ControlError> {
-        self.identity_reader.read_identity(pid).map_err(|error| {
+        self.process_manager.read_identity(pid).map_err(|error| {
             ControlError::new(
                 stage,
                 format!("cannot read identity for pid {pid}: {error:?}"),
             )
-        })
-    }
-
-    fn verified_active_process(
-        &self,
-        process_pid: u32,
-    ) -> Result<Option<ProcessIdentity>, ControlError> {
-        let Some(process) = self.process_manager.active_host_pid(process_pid) else {
-            return Ok(None);
-        };
-        let Some(host) = self
-            .process_manager
-            .record(process)
-            .and_then(|record| record.host.as_ref())
-        else {
-            return Ok(None);
-        };
-        if host.pid != process_pid || host.start_time_ticks == 0 {
-            return Ok(None);
-        }
-        let raw =
-            std::fs::read_to_string(format!("/proc/{process_pid}/stat")).map_err(|error| {
-                ControlError::new(
-                    "command_control_identity",
-                    format!("cannot read stat for process {process_pid}: {error}"),
-                )
-            })?;
-        let start_time_ticks = raw
-            .rfind(')')
-            .and_then(|close_paren| raw.get(close_paren + 2..))
-            .and_then(|remainder| remainder.split_whitespace().nth(19))
-            .ok_or_else(|| {
-                ControlError::new(
-                    "command_control_identity",
-                    format!("missing start time for process {process_pid}"),
-                )
-            })?
-            .parse::<u64>()
-            .map_err(|error| {
-                ControlError::new(
-                    "command_control_identity",
-                    format!("parse start time for process {process_pid}: {error}"),
-                )
-            })?;
-        Ok((host.start_time_ticks == start_time_ticks).then_some(process))
-    }
-
-    fn read_task_status(&self, task_id: u32) -> Result<SeccompTaskStatus, ControlError> {
-        let raw = std::fs::read_to_string(format!("/proc/{task_id}/status")).map_err(|error| {
-            ControlError::new(
-                "command_control_identity",
-                format!("cannot read status for task {task_id}: {error}"),
-            )
-        })?;
-        let mut process_pid = None;
-        let mut parent_pid = None;
-        for line in raw.lines() {
-            if process_pid.is_none()
-                && let Some(value) = line.strip_prefix("Tgid:")
-            {
-                process_pid = Some(value.trim().parse::<u32>().map_err(|error| {
-                    ControlError::new(
-                        "command_control_identity",
-                        format!("parse Tgid for task {task_id}: {error}"),
-                    )
-                })?);
-            } else if parent_pid.is_none()
-                && let Some(value) = line.strip_prefix("PPid:")
-            {
-                parent_pid = Some(value.trim().parse::<u32>().map_err(|error| {
-                    ControlError::new(
-                        "command_control_parent_identity",
-                        format!("parse PPid for task {task_id}: {error}"),
-                    )
-                })?);
-            }
-            if process_pid.is_some() && parent_pid.is_some() {
-                break;
-            }
-        }
-        Ok(SeccompTaskStatus {
-            process_pid: process_pid.ok_or_else(|| {
-                ControlError::new(
-                    "command_control_identity",
-                    format!("missing Tgid for task {task_id}"),
-                )
-            })?,
-            parent_pid: parent_pid.ok_or_else(|| {
-                ControlError::new(
-                    "command_control_parent_identity",
-                    format!("missing PPid for task {task_id}"),
-                )
-            })?,
         })
     }
 
@@ -346,17 +236,17 @@ impl<'a> SeccompNotificationIdentityRegistrar<'a> {
 
 pub(crate) struct TraceIdentityResolver<'a> {
     trace_runtime: &'a TraceRuntime,
-    process_registry: &'a ProcessIdentityManager,
+    processes: &'a dyn ProcessIdentityLookup,
 }
 
 impl<'a> TraceIdentityResolver<'a> {
     pub(crate) fn new(
         trace_runtime: &'a TraceRuntime,
-        process_registry: &'a ProcessIdentityManager,
+        processes: &'a dyn ProcessIdentityLookup,
     ) -> Self {
         Self {
             trace_runtime,
-            process_registry,
+            processes,
         }
     }
 
@@ -378,7 +268,7 @@ impl<'a> TraceIdentityResolver<'a> {
 
     pub(crate) fn read_and_match_pid(
         &self,
-        identity_reader: &impl ProcessIdentityReader,
+        identity_reader: &dyn ProcessIdentityReader,
         pid: u32,
         error_stage: &'static str,
     ) -> Result<Option<ResolvedTraceProcess>, ControlError> {
@@ -390,11 +280,11 @@ impl<'a> TraceIdentityResolver<'a> {
 
     pub(crate) fn runtime_or_read_pid_identity(
         &self,
-        identity_reader: &impl ProcessIdentityReader,
+        identity_reader: &dyn ProcessIdentityReader,
         pid: u32,
         error_stage: &'static str,
     ) -> Result<Option<ProcessIdentity>, ControlError> {
-        if let Some(process) = self.process_registry.active_host_pid(pid) {
+        if let Some(process) = self.processes.active_host_pid(pid) {
             return Ok(Some(process));
         }
         self.read_pid_process(identity_reader, pid, error_stage)
@@ -402,7 +292,7 @@ impl<'a> TraceIdentityResolver<'a> {
 
     fn read_pid_process(
         &self,
-        identity_reader: &impl ProcessIdentityReader,
+        identity_reader: &dyn ProcessIdentityReader,
         pid: u32,
         error_stage: &'static str,
     ) -> Result<Option<ProcessIdentity>, ControlError> {
@@ -411,7 +301,7 @@ impl<'a> TraceIdentityResolver<'a> {
             Err(IdentityLookupError::NotFound { .. }) => return Ok(None),
             Err(error) => return Err(ControlError::new(error_stage, format!("{error:?}"))),
         };
-        self.process_registry
+        self.processes
             .lookup(&observation)
             .map_err(|error| ControlError::new(error_stage, format!("{error:?}")))
     }
@@ -422,15 +312,15 @@ impl<'a> TraceIdentityResolver<'a> {
         ResolvedTraceProcess {
             trace_id,
             process: membership.identity,
-            capture_enabled: membership.capture_enabled,
-            state: membership.state,
+            capturable: membership.is_capturable(),
         }
     }
 }
 
 pub(crate) struct RuntimeProcessEventApplier<'a> {
     trace_runtime: &'a mut TraceRuntime,
-    process_manager: &'a mut ProcessIdentityManager,
+    process_manager:
+        &'a mut dyn ProcessIdentityAccess<AllocationError = storage_core::StorageError>,
 }
 
 pub(crate) struct RuntimeProcessEventApplyResult {
@@ -465,7 +355,9 @@ impl RuntimeProcessEventApplyResult {
 impl<'a> RuntimeProcessEventApplier<'a> {
     pub(crate) fn new(
         trace_runtime: &'a mut TraceRuntime,
-        process_manager: &'a mut ProcessIdentityManager,
+        process_manager: &'a mut dyn ProcessIdentityAccess<
+            AllocationError = storage_core::StorageError,
+        >,
     ) -> Self {
         Self {
             trace_runtime,
@@ -650,11 +542,11 @@ impl<'a> RuntimeProcessEventApplier<'a> {
 }
 
 pub(crate) struct ControlActorIdentityResolver<'a> {
-    process_manager: &'a ProcessIdentityManager,
+    process_manager: &'a dyn ProcessIdentityLookup,
 }
 
 impl<'a> ControlActorIdentityResolver<'a> {
-    pub(crate) fn new(process_manager: &'a ProcessIdentityManager) -> Self {
+    pub(crate) fn new(process_manager: &'a dyn ProcessIdentityLookup) -> Self {
         Self { process_manager }
     }
 

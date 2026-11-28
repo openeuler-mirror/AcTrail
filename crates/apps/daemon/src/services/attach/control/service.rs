@@ -1,62 +1,40 @@
 //! Attach service interface and launch descriptor validation.
 
+#[path = "../trace/admission.rs"]
+mod admission;
+
 use super::*;
+use process_identity::ProcessIdentityLookup;
+use trace_runtime::contracts::AdmittedTrace;
 
 impl StorageAttachService {
-    pub(super) fn finalize_trace(
+    pub(super) fn admission_reply(
         &mut self,
-        trace_runtime: &mut trace_runtime::TraceRuntime,
-        trace_id: model_core::ids::TraceId,
-        root_identity: ProcessIdentity,
-        process_records: Vec<ProcessRecord>,
+        admitted: AdmittedTrace,
         launch_mode: bool,
-        diagnostic_kind: DiagnosticKind,
         diagnostic_message: &'static str,
-    ) -> Result<TrackAddReply, ControlError> {
-        let emit_bootstrap_diagnostic =
-            !launch_mode || matches!(diagnostic_kind, DiagnosticKind::BootstrapPartial);
-        if emit_bootstrap_diagnostic {
-            trace_runtime
-                .mark_degraded(trace_id)
-                .map_err(|error| ControlError::new("mark_degraded", format!("{:?}", error)))?;
-        }
-        trace_runtime
-            .activate_trace(trace_id, SystemTime::now())
-            .map_err(|error| ControlError::new("activate_trace", format!("{:?}", error)))?;
-
-        let entry = trace_runtime.get_trace(trace_id).ok_or_else(|| {
-            ControlError::new("trace_missing", "trace disappeared after activation")
-        })?;
-        let trace = entry.trace.clone();
-        let tls_event_token = entry.tls_event_token.clone();
-        let memberships = entry.memberships.memberships().cloned().collect::<Vec<_>>();
-        if let Err(error) = persist_admitted_trace(
-            self.storage.as_mut(),
-            trace.clone(),
-            memberships,
-            process_records,
-            self.resource_metrics.v2_binding(trace_id),
-            self.resource_metrics.v1_binding(trace_id),
-        ) {
-            self.resource_metrics
-                .finish_v2_binding_finalization(trace_id);
-            return Err(ControlError::new(error.stage, error.message));
-        }
-        self.resource_metrics.activate_v1_binding(trace_id);
-        if emit_bootstrap_diagnostic {
-            let diagnostic = DiagnosticRecord::new(
-                self.next_diagnostic_id()?,
-                Some(trace_id),
-                diagnostic_kind,
-                DiagnosticSeverity::Warning,
-                SystemTime::now(),
-                diagnostic_message,
-            )
-            .with_process(root_identity);
-            if let Err(error) =
-                RecordingWriter::new(self.storage.as_mut()).persist_diagnostic(diagnostic)
-            {
-                tracing::warn!(trace_id = %trace_id, stage = %error.stage, message = %error.message,
+    ) -> TrackAddReply {
+        let trace_id = admitted.trace.trace_id;
+        let root_identity = admitted.trace.root_process_identity;
+        let trace = admitted.trace;
+        let tls_event_token = admitted.tls_event_token;
+        if let Some(diagnostic_kind) = admitted.bootstrap_diagnostic {
+            let result = self.next_diagnostic_id().and_then(|id| {
+                let diagnostic = DiagnosticRecord::new(
+                    id,
+                    Some(trace_id),
+                    diagnostic_kind,
+                    DiagnosticSeverity::Warning,
+                    SystemTime::now(),
+                    diagnostic_message,
+                )
+                .with_process(root_identity);
+                RecordingWriter::new(self.storage.as_mut())
+                    .persist_diagnostic(diagnostic)
+                    .map_err(|error| ControlError::new(error.stage, error.message))
+            });
+            if let Err(error) = result {
+                tracing::warn!(trace_id = %trace_id, stage = %error.code, message = %error.message,
                     "Bootstrap diagnostic storage failed locally");
             }
         }
@@ -72,61 +50,38 @@ impl StorageAttachService {
             );
         }
 
-        Ok(TrackAddReply {
+        TrackAddReply {
             trace_id,
             lifecycle_state: trace.lifecycle_state,
             tls_event_token,
-        })
-    }
-
-    fn validate_launch_pidfd(
-        &self,
-        command: &TrackAddCommand,
-        pidfd: &OwnedFd,
-    ) -> Result<(), ControlError> {
-        let observation = resolve_process_ref(&command.root)?;
-        let expected_pid = observation
-            .host
-            .as_ref()
-            .map(|host| host.pid)
-            .ok_or_else(|| ControlError::new("launch_pidfd", "root host PID is missing"))?;
-        let path = format!("/proc/self/fdinfo/{}", pidfd.as_raw_fd());
-        let fdinfo = std::fs::read_to_string(&path).map_err(|error| {
-            ControlError::new(
-                "launch_pidfd",
-                format!("read received pidfd metadata {path}: {error}"),
-            )
-        })?;
-        let pid = fdinfo
-            .lines()
-            .find_map(|line| line.strip_prefix("Pid:"))
-            .map(str::trim)
-            .ok_or_else(|| {
-                ControlError::new(
-                    "launch_pidfd",
-                    "received descriptor is not a pidfd with a Pid field",
-                )
-            })?
-            .parse::<u32>()
-            .map_err(|error| {
-                ControlError::new(
-                    "launch_pidfd",
-                    format!("parse received pidfd target PID: {error}"),
-                )
-            })?;
-        if pid != expected_pid {
-            return Err(ControlError::new(
-                "launch_pidfd",
-                format!(
-                    "received pidfd targets daemon PID {pid}, but ProcessRef resolved to {expected_pid}"
-                ),
-            ));
         }
-        Ok(())
     }
 }
 
 impl AttachService for StorageAttachService {
+    type LaunchOperation = PendingLaunchAttachment;
+
+    fn begin_launch(
+        &mut self,
+        traces: &mut trace_runtime::TraceRuntime,
+        command: TrackAddCommand,
+        pidfd: OwnedFd,
+    ) -> Result<LaunchAttachmentStep<Self::LaunchOperation>, ControlError> {
+        self.begin_launch_attachment(traces, command, pidfd)
+    }
+
+    fn advance_launch(
+        &mut self,
+        traces: &mut trace_runtime::TraceRuntime,
+        operation: Self::LaunchOperation,
+    ) -> Result<LaunchAttachmentStep<Self::LaunchOperation>, ControlError> {
+        self.advance_launch_attachment(traces, operation)
+    }
+
+    fn launch_poll_fd(operation: &Self::LaunchOperation) -> RawFd {
+        operation.poll_fd()
+    }
+
     fn watch_trace(&mut self, trace_id: model_core::ids::TraceId, watch: bool) {
         self.watched.watch(trace_id, watch);
         if !watch {
@@ -143,15 +98,12 @@ impl AttachService for StorageAttachService {
     }
 
     fn process_record(&self, process: ProcessIdentity) -> Result<ProcessRecord, ControlError> {
-        self.process_registry
-            .record(process)
-            .cloned()
-            .ok_or_else(|| {
-                ControlError::new(
-                    "process_record",
-                    format!("process {} has no identity record", process.get()),
-                )
-            })
+        self.processes.record(process).cloned().ok_or_else(|| {
+            ControlError::new(
+                "process_record",
+                format!("process {} has no identity record", process.get()),
+            )
+        })
     }
 
     fn resolve_launch_permissions(
@@ -279,13 +231,6 @@ impl AttachService for StorageAttachService {
         command: &TrackAddCommand,
         pidfd: OwnedFd,
     ) -> Result<TrackAddReply, ControlError> {
-        if !command.launch_mode {
-            return Err(ControlError::new(
-                "launch_pidfd",
-                "pidfd launch registration requires launch_mode=true",
-            ));
-        }
-        self.validate_launch_pidfd(command, &pidfd)?;
         self.attach_command(trace_runtime, command, Some(pidfd))
     }
 
@@ -324,6 +269,7 @@ impl AttachService for StorageAttachService {
         timeout = min_optional_timeout(
             timeout,
             (!self.pending_terminal_finalizations.is_empty()
+                || self.collector.has_pending_events()
                 || !self.exit_settles.is_empty()
                 || self.post_trace_coordinator.has_running_tasks()
                 || self.alert_ingress.has_outstanding_writes()?)
@@ -375,7 +321,7 @@ impl AttachService for StorageAttachService {
         trace_runtime: &mut trace_runtime::TraceRuntime,
         command: control_contract::command::RegisterSeccompListenerCommand,
     ) -> Result<(), ControlError> {
-        let target_observation = resolve_process_ref(&command.target)?;
+        let target_observation = self.resolve_process_ref(&command.target)?;
         let target_pid = target_observation
             .host
             .as_ref()
@@ -393,14 +339,14 @@ impl AttachService for StorageAttachService {
         if !target_known {
             let inherited = self.process_seccomp.ensure_listener_target(
                 trace_runtime,
-                &self.process_registry,
-                &self.identity_reader,
+                &self.processes,
+                &self.processes,
                 command.trace_id,
                 target_pid,
             )?;
             if let Some(identity) = inherited {
                 let record = target_record
-                    .or_else(|| self.process_registry.record(identity).cloned())
+                    .or_else(|| self.processes.record(identity).cloned())
                     .ok_or_else(|| {
                         ControlError::new("process_registry", "listener process record is missing")
                     })?;
@@ -546,40 +492,6 @@ fn min_optional_timeout(left: Option<Duration>, right: Option<Duration>) -> Opti
     }
 }
 
-fn persist_admitted_trace(
-    storage: &mut dyn storage_core::StorageBackend,
-    trace: model_core::trace::TraceRecord,
-    memberships: Vec<model_core::process::ProcessMembership>,
-    processes: Vec<ProcessRecord>,
-    binding: Option<resource_profiling::model::cgroup_v2_binding::CgroupV2Binding>,
-    v1_binding: Option<resource_profiling::model::cgroup_v1_binding::CgroupV1Binding>,
-) -> Result<(), storage_core::StorageError> {
-    let transaction = storage.begin()?;
-    let result = (|| {
-        for record in processes {
-            storage.upsert_process_record(record)?;
-        }
-        storage.create_trace(trace)?;
-        for membership in memberships {
-            storage.upsert_membership(membership)?;
-        }
-        if let Some(binding) = v1_binding {
-            storage.create_cgroup_v1_binding(&binding)?;
-        }
-        if let Some(binding) = binding {
-            storage.create_cgroup_v2_binding(binding)?;
-        }
-        Ok(())
-    })();
-    match result {
-        Ok(()) => transaction.commit(),
-        Err(error) => {
-            transaction.rollback()?;
-            Err(error)
-        }
-    }
-}
-
 #[cfg(test)]
-#[path = "../../../../../../tests/unit/crates/apps/daemon/services/attach/service/admission_tests.rs"]
+#[path = "../../../../../../../tests/unit/crates/apps/daemon/services/attach/service/admission_tests.rs"]
 mod admission_tests;

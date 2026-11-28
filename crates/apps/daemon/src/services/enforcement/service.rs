@@ -1,5 +1,8 @@
 //! Trace-scoped fanotify permission enforcement.
 
+use process_identity::ProcessIdentityAccess;
+use process_identity::ProcessIdentityReader;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::fd::RawFd;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -11,11 +14,10 @@ use config_core::capture_profile::FileEnforcementSeccompRequirements;
 use config_core::daemon::{EnforcementConfig, EnforcementDecision, FileControlConfig};
 use control_contract::reply::ControlError;
 use ebpf_collector::EbpfCollector;
-use ebpf_collector::procfs::ProcfsIdentityReader;
 use model_core::capability::{Capability, CapabilityDescriptor, CapabilityField, GuaranteeClass};
 use model_core::ids::CollectorName;
 use model_core::process::{ProcessIdentity, ProcessRecord};
-use process_identity::ProcessIdentityManager;
+use process_identity::ProcessIdentityLookup;
 use trace_runtime::registry::TraceRuntime;
 
 #[path = "service/audit.rs"]
@@ -140,8 +142,7 @@ impl FileEnforcementService {
     pub(in crate::services) fn drain_due(
         &mut self,
         trace_runtime: &TraceRuntime,
-        process_registry: &mut ProcessIdentityManager,
-        identity_reader: &ProcfsIdentityReader,
+        processes: &mut dyn ProcessIdentityAccess<AllocationError = storage_core::StorageError>,
         collector: &EbpfCollector,
         control_plugins: &ControlPluginRuntime,
     ) -> Result<EnforcementDrain, ControlError> {
@@ -151,13 +152,7 @@ impl FileEnforcementService {
                 .map_err(|error| {
                     ControlError::new("fanotify_enforcement", format!("lock backend: {error}"))
                 })?
-                .drain_due(
-                    trace_runtime,
-                    process_registry,
-                    identity_reader,
-                    collector,
-                    control_plugins,
-                )
+                .drain_due(trace_runtime, processes, collector, control_plugins)
                 .map_err(|message| ControlError::new("fanotify_enforcement", message)),
             None => Ok(EnforcementDrain {
                 outcomes: Vec::new(),
@@ -169,8 +164,8 @@ impl FileEnforcementService {
     pub(in crate::services) fn handle_seccomp_notification(
         &mut self,
         trace_runtime: &TraceRuntime,
-        process_registry: &ProcessIdentityManager,
-        identity_reader: &ProcfsIdentityReader,
+        processes: &dyn ProcessIdentityLookup,
+        identity_reader: &dyn ProcessIdentityReader,
         control_plugins: &ControlPluginRuntime,
         notification: &libc::seccomp_notif,
         continuation: &mut NotificationContinuation,
@@ -185,7 +180,7 @@ impl FileEnforcementService {
             })?
             .handle_seccomp_notification(
                 trace_runtime,
-                process_registry,
+                processes,
                 identity_reader,
                 control_plugins,
                 notification,
@@ -277,8 +272,7 @@ impl FileBackend {
     fn drain_due(
         &mut self,
         trace_runtime: &TraceRuntime,
-        process_registry: &mut ProcessIdentityManager,
-        identity_reader: &ProcfsIdentityReader,
+        processes: &mut dyn ProcessIdentityAccess<AllocationError = storage_core::StorageError>,
         collector: &EbpfCollector,
         control_plugins: &ControlPluginRuntime,
     ) -> Result<EnforcementDrain, String> {
@@ -311,8 +305,7 @@ impl FileBackend {
                 default_decision,
                 audit_enabled,
                 trace_runtime,
-                process_registry,
-                identity_reader,
+                processes,
                 collector,
                 control_plugins,
                 reusable_decisions,
@@ -465,7 +458,6 @@ pub(in crate::services) fn descriptor(operations: &FileControlConfig) -> Collect
     CollectorDescriptor {
         name: CollectorName::new(COLLECTOR_NAME),
         capabilities,
-        supports_attach_coverage_guard: false,
         supports_existing_pid_attach: true,
     }
 }

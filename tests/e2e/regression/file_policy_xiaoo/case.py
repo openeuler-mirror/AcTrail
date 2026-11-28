@@ -56,15 +56,16 @@ class FilePolicyXiaooCase(TestCase):
         results: dict[str, TestResult] = {}
         current = "setup"
         try:
-            self._marker.write_text("", encoding="utf-8")
-            provider_url = self._provider.start()
-            self._xiaoo_config.write_text(
-                f'[llm]\nprovider = "{CASE_CONSTANTS.llm_provider}"\nmodel = "{CASE_CONSTANTS.llm_model}"\n'
-                'api_key_env = "ACTRAIL_XIAOO_COMMAND_POLICY_KEY"\n'
-                f"api_base = {json.dumps(provider_url)}\n"
-                f'max_tokens = {CASE_CONSTANTS.llm_max_tokens}\ncontext_window = {CASE_CONSTANTS.llm_context_window}\nreasoning_effort = "{CASE_CONSTANTS.llm_reasoning_effort}"\n',
-                encoding="utf-8",
-            )
+            with context.step("Start the local XiaoO provider"):
+                self._marker.write_text("", encoding="utf-8")
+                provider_url = self._provider.start()
+                self._xiaoo_config.write_text(
+                    f'[llm]\nprovider = "{CASE_CONSTANTS.llm_provider}"\nmodel = "{CASE_CONSTANTS.llm_model}"\n'
+                    'api_key_env = "ACTRAIL_XIAOO_COMMAND_POLICY_KEY"\n'
+                    f"api_base = {json.dumps(provider_url)}\n"
+                    f'max_tokens = {CASE_CONSTANTS.llm_max_tokens}\ncontext_window = {CASE_CONSTANTS.llm_context_window}\nreasoning_effort = "{CASE_CONSTANTS.llm_reasoning_effort}"\n',
+                    encoding="utf-8",
+                )
             for variant in ("default_complete", "fanotify", "fanotify_shared_storage"):
                 self._variant = variant
                 self._write_patch()
@@ -79,28 +80,29 @@ class FilePolicyXiaooCase(TestCase):
                 for decision in ("deny", "allow"):
                     current = f"{variant}_{decision}"
                     self._marker.write_text("", encoding="utf-8")
-                    context.report_progress(
-                        f"Check XiaoO file access with {decision} rules",
-                        f"refreshing default configuration and exercising file {decision}",
-                    )
                     self._rules.write_text(
                         f"file-{decision} {decision} open {self._marker}\n",
                         encoding="utf-8",
                     )
-                    self._runtime.prepare()
-                    self._require_configuration()
-                    trace_id = self._run_xiaoo(decision)
-                    self._require_evidence(trace_id, decision)
-                    stopped = self._runtime.stop()
-                    if stopped is not None and stopped.returncode != 0:
-                        raise RuntimeError(f"daemon stop failed: {stopped.output}")
+                    with context.step(f"{variant}: Check XiaoO file access with {decision} rules"):
+                        with context.step("Prepare fresh configuration and start the daemon"):
+                            self._runtime.prepare()
+                            self._require_configuration()
+                        with context.step("Run the XiaoO file operation"):
+                            trace_id = self._run_xiaoo(decision)
+                        with context.step("Wait for persisted enforcement evidence"):
+                            self._require_evidence(trace_id, decision)
+                        with context.step("Stop the daemon"):
+                            stopped = self._runtime.stop()
+                            if stopped is not None and stopped.returncode != 0:
+                                raise RuntimeError(f"daemon stop failed: {stopped.output}")
                     results[current] = TestResult(
                         TestStatus.PASSED,
                         f"{variant}: real Xiaoo trace-{trace_id} file open {decision} and selected backend audit verified",
                     )
                     current = f"{variant}_{decision}_resource_storage"
-                    context.report_progress("Check stored resource and trace records", "checking column storage, host readback and shared trace events")
-                    storage = self._require_resource_storage()
+                    with context.step(f"{variant}_{decision}: Check stored resource and trace records"):
+                        storage = self._require_resource_storage()
                     results[current] = TestResult(
                         TestStatus.PASSED, storage,
                     )

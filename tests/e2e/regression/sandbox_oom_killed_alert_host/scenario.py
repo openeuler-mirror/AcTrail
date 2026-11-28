@@ -50,104 +50,93 @@ class SandboxOomKilledAlertHostScenario:
         cleanup_errors: list[str] = []
         try:
             self._run_dir.mkdir(parents=True)
-            self._context.report_progress(
-                "Start the alert service and subscriber",
-                "starting isolated daemon, alert proxy and public subscriber",
-            )
-            alert_path = self._create_alert_path()
-            alert_path.start(self._config.ready_timeout_seconds)
-            self._wait_tcp(alert_path.daemon_port)
+            with self._context.step("Start the alert service and subscriber"):
+                alert_path = self._create_alert_path()
+                alert_path.start(self._config.ready_timeout_seconds)
+                self._wait_tcp(alert_path.daemon_port)
 
-            self._context.report_progress(
-                "Start the sandbox service and VSOCK gateway",
-                "starting actrail-sb and native VSOCK gateway",
-            )
-            profile = SandboxAgentProfile(
-                binary=self._bin_dir / "actrail-sb",
-                work_dir=self._run_dir,
-                runner=self._runner,
-                command_timeout_seconds=self._config.command_timeout_seconds,
-            )
-            timing = profile.refresh_default_config("actrail-root")
-            sandbox_agent = self._runner.start(profile.daemon_argv())
-            profile.wait_ready(
-                sandbox_agent,
-                self._config.ready_timeout_seconds,
-            )
+            with self._context.step("Start the sandbox service and VSOCK gateway"):
+                profile = SandboxAgentProfile(
+                    binary=self._bin_dir / "actrail-sb",
+                    work_dir=self._run_dir,
+                    runner=self._runner,
+                    command_timeout_seconds=self._config.command_timeout_seconds,
+                )
+                timing = profile.refresh_default_config("actrail-root")
+                sandbox_agent = self._runner.start(profile.daemon_argv())
+                profile.wait_ready(
+                    sandbox_agent,
+                    self._config.ready_timeout_seconds,
+                )
 
-            self._write_gateway_config(alert_path.daemon_port)
-            gateway = self._start_gateway()
-            connection = profile.connect(
-                host_cid=1,
-                port=self._config.vsock_port,
-            )
+                self._write_gateway_config(alert_path.daemon_port)
+                gateway = self._start_gateway()
+                connection = profile.connect(
+                    host_cid=1,
+                    port=self._config.vsock_port,
+                )
 
-            self._context.report_progress(
-                "Trigger an out-of-memory kill in the test cgroup",
-                "running one test-owned 32 MiB memory-cgroup OOM",
-            )
-            oom = ControlledHostOom(
-                self._run_dir,
-                runner=self._runner,
-            ).run_monitored(
-                root_discovery_settle_seconds=max(
-                    self._config.root_discovery_settle_seconds,
-                    timing.minimum_root_discovery_settle_seconds,
-                ),
-                timeout_seconds=self._config.runtime_timeout_seconds,
-            )
-            self._context.report_progress(
-                "Wait for the out-of-memory kill alert",
-                "waiting for the matching critical OOM-killed alert",
-            )
-            delivery = alert_path.wait_for_oom_killed_delivery(
-                self._config.ready_timeout_seconds,
-                victim_pid=oom.victim_pid,
-            )
-            self._assert_public_delivery(delivery, oom)
+            with self._context.step("Trigger an out-of-memory kill in the test cgroup"):
+                oom = ControlledHostOom(
+                    self._run_dir,
+                    runner=self._runner,
+                ).run_monitored(
+                    root_discovery_settle_seconds=max(
+                        self._config.root_discovery_settle_seconds,
+                        timing.minimum_root_discovery_settle_seconds,
+                    ),
+                    timeout_seconds=self._config.runtime_timeout_seconds,
+                )
+            with self._context.step("Wait for the out-of-memory kill alert"):
+                delivery = alert_path.wait_for_oom_killed_delivery(
+                    self._config.ready_timeout_seconds,
+                    victim_pid=oom.victim_pid,
+                )
+                self._assert_public_delivery(delivery, oom)
 
-            duplicate_window = (
-                max(timing.io_poll_seconds, timing.resource_poll_seconds) * CASE_CONSTANTS.observation_window_poll_count
-                + CASE_CONSTANTS.observation_window_slack_seconds
-            )
-            alert_path.assert_no_matching_oom_killed_delivery(
-                duplicate_window,
-                victim_pid=oom.victim_pid,
-            )
-            self._require_alive(gateway, "native VSOCK gateway")
-            self._require_alive(sandbox_agent, "actrail-sb")
-            self._context.report_progress(
-                "Compare the delivered alert with stored records",
-                "correlating the public delivery with independent storage",
-            )
-            record = alert_path.assert_persisted_delivery(delivery)
-            alert_path.assert_independent_database()
+                duplicate_window = (
+                    max(timing.io_poll_seconds, timing.resource_poll_seconds) * CASE_CONSTANTS.observation_window_poll_count
+                    + CASE_CONSTANTS.observation_window_slack_seconds
+                )
+                alert_path.assert_no_matching_oom_killed_delivery(
+                    duplicate_window,
+                    victim_pid=oom.victim_pid,
+                )
+                self._require_alive(gateway, "native VSOCK gateway")
+                self._require_alive(sandbox_agent, "actrail-sb")
+            with self._context.step("Compare the delivered alert with stored records") as progress_step:
+                record = alert_path.assert_persisted_delivery(delivery)
+                alert_path.assert_independent_database()
 
-            results["stimulus"] = TestResult(
-                TestStatus.PASSED,
-                "test-owned 32 MiB memory cgroup killed only the allocator: "
-                f"victim_pid={oom.victim_pid}; "
-                "kernel_oom_kill="
-                f"{oom.kernel_oom_kills_before}->{oom.kernel_oom_kills_after}; "
-                "cgroup_oom_kill="
-                f"{oom.cgroup_oom_kills_before}->{oom.cgroup_oom_kills_after}",
-            )
-            results["delivery"] = TestResult(
-                TestStatus.PASSED,
-                "public subscriber received exactly one critical "
-                f"{self._CATEGORY} delivery for victim_pid={oom.victim_pid}",
-            )
-            results["correlation"] = TestResult(
-                TestStatus.PASSED,
-                "subscriber delivery matched the committed independent alert "
-                f"record alert_id={record.alert_id} and monitored root "
-                f"pid={oom.root_marker.pid}",
-            )
-            results["transport"] = TestResult(
-                TestStatus.PASSED,
-                "actrail-sb connected through the native VSOCK gateway: "
-                + connection.stdout.strip(),
-            )
+                results["stimulus"] = TestResult(
+                    TestStatus.PASSED,
+                    "test-owned 32 MiB memory cgroup killed only the allocator: "
+                    f"victim_pid={oom.victim_pid}; "
+                    "kernel_oom_kill="
+                    f"{oom.kernel_oom_kills_before}->{oom.kernel_oom_kills_after}; "
+                    "cgroup_oom_kill="
+                    f"{oom.cgroup_oom_kills_before}->{oom.cgroup_oom_kills_after}",
+                )
+                progress_step.details['stimulus'] = results['stimulus']
+                results["delivery"] = TestResult(
+                    TestStatus.PASSED,
+                    "public subscriber received exactly one critical "
+                    f"{self._CATEGORY} delivery for victim_pid={oom.victim_pid}",
+                )
+                progress_step.details['delivery'] = results['delivery']
+                results["correlation"] = TestResult(
+                    TestStatus.PASSED,
+                    "subscriber delivery matched the committed independent alert "
+                    f"record alert_id={record.alert_id} and monitored root "
+                    f"pid={oom.root_marker.pid}",
+                )
+                progress_step.details['correlation'] = results['correlation']
+                results["transport"] = TestResult(
+                    TestStatus.PASSED,
+                    "actrail-sb connected through the native VSOCK gateway: "
+                    + connection.stdout.strip(),
+                )
+                progress_step.details['transport'] = results['transport']
         except Exception as error:
             results["failure"] = TestResult(TestStatus.FAILED, str(error))
         finally:

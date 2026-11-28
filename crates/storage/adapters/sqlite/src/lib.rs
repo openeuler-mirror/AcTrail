@@ -1,5 +1,8 @@
 //! SQLite-backed storage adapter.
 
+#[path = "process/allocation.rs"]
+mod process_allocation;
+
 mod action_content;
 pub mod alerts;
 pub mod backend;

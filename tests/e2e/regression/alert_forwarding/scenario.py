@@ -26,109 +26,92 @@ class AlertForwardingScenario:
         self._environment = environment
         self._test_context = test_context
 
-    def run(self) -> dict[str, TestResult]:
-        self._test_context.report_progress(
-            "Connect both alert subscribers",
-            "connecting two authenticated external subscribers",
-        )
-        first = self._environment.connect_subscriber("alert-e2e-a")
-        second = self._environment.connect_subscriber("alert-e2e-b")
-        first.wait_for_heartbeat(self._environment.config.alert_timeout_seconds)
-        second.wait_for_heartbeat(self._environment.config.alert_timeout_seconds)
-
-        self._test_context.report_progress(
-            "Run the failing command to trigger an alert",
-            "running the real failing-command workload at threshold one",
-        )
-        marker = "ALERT_FORWARDING_SCRIPT_" + secrets.token_hex(CASE_CONSTANTS.marker_random_bytes)
-        trace_id, _ = self._environment.launch_trigger(marker)
-        predicate = lambda alert: alert.get("source", {}).get("trid") == f"trace-{trace_id}"
-        first_alert = first.wait_for_alert(
-            self._environment.config.alert_timeout_seconds,
-            predicate,
-        )
-        second_alert = second.wait_for_alert(
-            self._environment.config.alert_timeout_seconds,
-            predicate,
-        )
-        self._assert_external_alert(first_alert, trace_id)
-        self._assert_external_alert(second_alert, trace_id)
-        self._assert_stored_source(trace_id, first_alert)
-        results = {
-            "auto-launch-and-handshake": TestResult(
+    def run(self, case) -> dict[str, TestResult]:
+        with case.step("Connect both alert subscribers"):
+            first = self._environment.connect_subscriber("alert-e2e-a")
+            second = self._environment.connect_subscriber("alert-e2e-b")
+            first.wait_for_heartbeat(self._environment.config.alert_timeout_seconds)
+            second.wait_for_heartbeat(self._environment.config.alert_timeout_seconds)
+        with case.step("Run the failing command to trigger an alert"):
+            marker = "ALERT_FORWARDING_SCRIPT_" + secrets.token_hex(CASE_CONSTANTS.marker_random_bytes)
+            trace_id, _ = self._environment.launch_trigger(marker)
+            predicate = lambda alert: alert.get("source", {}).get("trid") == f"trace-{trace_id}"
+            first_alert = first.wait_for_alert(
+                self._environment.config.alert_timeout_seconds,
+                predicate,
+            )
+            second_alert = second.wait_for_alert(
+                self._environment.config.alert_timeout_seconds,
+                predicate,
+            )
+            self._assert_external_alert(first_alert, trace_id)
+            self._assert_external_alert(second_alert, trace_id)
+            self._assert_stored_source(trace_id, first_alert)
+            results = {
+                "auto-launch-and-handshake": TestResult(
+                    TestStatus.PASSED,
+                    "daemon auto-launched the proxy and both subscribers completed v1 setup",
+                ),
+                "script-alert-forwarded": TestResult(
+                    TestStatus.PASSED,
+                    f"trace-{trace_id} crossed threshold one and reached both subscribers",
+                ),
+                "storage-forwarding-match": TestResult(
+                    TestStatus.PASSED,
+                    "stored and forwarded alerts share trace, category, title, and stable payload",
+                ),
+            }
+        with case.step("Check alert forwarding by category"):
+            self._environment.configure_forwarding(["unmatched.e2e.category"])
+            filtered_trace, _ = self._environment.launch_trigger(
+                "ALERT_FORWARDING_FILTERED_" + secrets.token_hex(CASE_CONSTANTS.marker_random_bytes)
+            )
+            self._wait_for_stored(filtered_trace)
+            first.assert_no_alert(self._environment.config.negative_window_seconds)
+            results["category-filter"] = TestResult(
                 TestStatus.PASSED,
-                "daemon auto-launched the proxy and both subscribers completed v1 setup",
-            ),
-            "script-alert-forwarded": TestResult(
+                f"trace-{filtered_trace} was stored but not forwarded by the category filter",
+            )
+        with case.step("Check recovery after the alert proxy disconnects"):
+            previous_pid = self._environment.profile.require_running()
+            self._environment.profile.terminate()
+            self._environment.wait_until_disabled()
+            first.close()
+            second.close()
+            recovered_pid = self._environment.restart_forwarding()
+            if recovered_pid == previous_pid:
+                raise AssertionError("forwarding restart did not create a fresh proxy process")
+            recovered = self._environment.connect_subscriber("alert-e2e-recovered")
+            recovered.wait_for_heartbeat(self._environment.config.alert_timeout_seconds)
+            recovery_trace, _ = self._environment.launch_trigger(
+                "ALERT_FORWARDING_RECOVERY_" + secrets.token_hex(CASE_CONSTANTS.marker_random_bytes)
+            )
+            recovery_alert = recovered.wait_for_alert(
+                self._environment.config.alert_timeout_seconds,
+                lambda value: value.get("source", {}).get("trid")
+                == f"trace-{recovery_trace}",
+            )
+            self._assert_external_alert(recovery_alert, recovery_trace)
+            results["disconnect-disable-reenable"] = TestResult(
                 TestStatus.PASSED,
-                f"trace-{trace_id} crossed threshold one and reached both subscribers",
-            ),
-            "storage-forwarding-match": TestResult(
-                TestStatus.PASSED,
-                "stored and forwarded alerts share trace, category, title, and stable payload",
-            ),
-        }
-
-        self._test_context.report_progress(
-            "Check alert forwarding by category",
-            "retaining the stored alert while excluding it from forwarding",
-        )
-        self._environment.configure_forwarding(["unmatched.e2e.category"])
-        filtered_trace, _ = self._environment.launch_trigger(
-            "ALERT_FORWARDING_FILTERED_" + secrets.token_hex(CASE_CONSTANTS.marker_random_bytes)
-        )
-        self._wait_for_stored(filtered_trace)
-        first.assert_no_alert(self._environment.config.negative_window_seconds)
-        results["category-filter"] = TestResult(
-            TestStatus.PASSED,
-            f"trace-{filtered_trace} was stored but not forwarded by the category filter",
-        )
-
-        self._test_context.report_progress(
-            "Check recovery after the alert proxy disconnects",
-            "forcing proxy disconnect, observing disable, and enabling a fresh proxy",
-        )
-        previous_pid = self._environment.profile.require_running()
-        self._environment.profile.terminate()
-        self._environment.wait_until_disabled()
-        first.close()
-        second.close()
-        recovered_pid = self._environment.restart_forwarding()
-        if recovered_pid == previous_pid:
-            raise AssertionError("forwarding restart did not create a fresh proxy process")
-        recovered = self._environment.connect_subscriber("alert-e2e-recovered")
-        recovered.wait_for_heartbeat(self._environment.config.alert_timeout_seconds)
-        recovery_trace, _ = self._environment.launch_trigger(
-            "ALERT_FORWARDING_RECOVERY_" + secrets.token_hex(CASE_CONSTANTS.marker_random_bytes)
-        )
-        recovery_alert = recovered.wait_for_alert(
-            self._environment.config.alert_timeout_seconds,
-            lambda value: value.get("source", {}).get("trid")
-            == f"trace-{recovery_trace}",
-        )
-        self._assert_external_alert(recovery_alert, recovery_trace)
-        results["disconnect-disable-reenable"] = TestResult(
-            TestStatus.PASSED,
-            "disconnect disabled forwarding and Web enable auto-launched a fresh proxy",
-        )
-
-        self._test_context.report_progress(
-            "Run the task with a real Agent",
-            "running an alert-producing command through a real agent when available",
-        )
-        results["real-agent-alert"] = self._run_real_agent(recovered)
+                "disconnect disabled forwarding and Web enable auto-launched a fresh proxy",
+            )
+        with case.step("Check alerts from commands run by an Agent") as step:
+            result = self._run_real_agent(recovered, case)
+            step.status, step.message = result.status, result.message
+            step.details.update(result.details)
         return results
 
-    def _run_real_agent(self, subscriber) -> TestResult:
-        agent = AgentFactory.auto(
-            self._environment.config.repo,
-            self._test_context,
-            kinds=("opencode", "codex"),
-        )
+    def _run_real_agent(self, subscriber, case) -> TestResult:
+        with case.step("Select an Agent"):
+            agent = AgentFactory.auto(
+                self._environment.config.repo,
+                self._test_context,
+            )
         if agent is None:
             return TestResult(
                 TestStatus.SKIPPED,
-                "no usable tool-capable real agent in opencode/codex",
+                "no available Agent among the default candidates",
             )
         missing = f"/actrail-alert-agent-{secrets.token_hex(CASE_CONSTANTS.marker_random_bytes)}"
         prompt = (
@@ -138,25 +121,28 @@ class AlertForwardingScenario:
         options = LaunchOptions(
             name="ALERT_FORWARDING_AGENT_" + secrets.token_hex(CASE_CONSTANTS.marker_random_bytes),
         )
-        with self._environment.runtime.launch_scope(options):
-            with agent.launchWithAcTrailCtl(stream_mode=False) as running:
-                running.run(prompt)
-                running.join_all(self._environment.config.launch_timeout_seconds)
-                trace_id = running.launch_result.trace_id
-        actions = self._environment.viewer_actions(trace_id)
+        with case.step(f"Run the task with {agent.kind}"):
+            with self._environment.runtime.launch_scope(options):
+                with agent.launchWithAcTrailCtl(stream_mode=False) as running:
+                    running.run(prompt)
+                    running.join_all(self._environment.config.launch_timeout_seconds)
+                    trace_id = running.launch_result.trace_id
+        with case.step("Read the Agent command records"):
+            actions = self._environment.viewer_actions(trace_id)
         if not self._agent_executed_command(actions, missing):
             return TestResult(
                 TestStatus.SKIPPED,
                 f"real agent {agent.kind} did not execute the requested failing command",
             )
-        alert = subscriber.wait_for_alert(
-            self._environment.config.alert_timeout_seconds,
-            lambda value: (
-                value.get("source", {}).get("trid") == f"trace-{trace_id}"
-                and value.get("extras", {}).get("tool_name") == "ls"
-            ),
-        )
-        self._assert_external_alert(alert, trace_id)
+        with case.step("Wait for the Agent alert to be forwarded"):
+            alert = subscriber.wait_for_alert(
+                self._environment.config.alert_timeout_seconds,
+                lambda value: (
+                    value.get("source", {}).get("trid") == f"trace-{trace_id}"
+                    and value.get("extras", {}).get("tool_name") == "ls"
+                ),
+            )
+            self._assert_external_alert(alert, trace_id)
         return TestResult(
             TestStatus.PASSED,
             f"real agent {agent.kind} trace-{trace_id} produced a forwarded alert",

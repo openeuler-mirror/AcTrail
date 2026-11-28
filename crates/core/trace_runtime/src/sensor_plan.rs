@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use collector_capability::CollectorDescriptor;
 use config_core::trace_snapshot::CaptureProfileSnapshot;
-use model_core::capability::{Capability, RequestMode};
+use model_core::capability::{Capability, CapabilityRequest, RequestMode};
 use model_core::ids::CollectorName;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -27,6 +27,27 @@ pub struct NegotiationFailure {
 }
 
 impl SensorPlan {
+    /// Returns profile requests assigned to this collector, preserving their
+    /// original order and requirement mode. Unassigned requests are omitted.
+    pub fn collector_requests(
+        &self,
+        profile_requests: &[CapabilityRequest],
+        collector_name: &str,
+    ) -> Vec<CapabilityRequest> {
+        let Some(plan) = self
+            .collectors
+            .iter()
+            .find(|plan| plan.collector_name.as_str() == collector_name)
+        else {
+            return Vec::new();
+        };
+        profile_requests
+            .iter()
+            .filter(|request| plan.capabilities.contains(&request.capability))
+            .cloned()
+            .collect()
+    }
+
     pub fn negotiate(
         profile: &CaptureProfileSnapshot,
         collectors: &[CollectorDescriptor],

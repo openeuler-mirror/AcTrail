@@ -99,13 +99,19 @@ impl ProcessMembership {
         self.propagation_enabled = false;
     }
 
-    pub fn can_inherit(&self) -> bool {
+    /// Whether this member currently permits capture. Starting members are
+    /// eligible before activation; exited, stale and disabled members are not.
+    pub fn is_capturable(&self) -> bool {
         self.capture_enabled
-            && self.propagation_enabled
             && matches!(
                 self.state,
                 MembershipState::Starting | MembershipState::Active
             )
+    }
+
+    /// Whether a newly discovered child may inherit this membership.
+    pub fn can_inherit(&self) -> bool {
+        self.is_capturable() && self.propagation_enabled
     }
 
     pub fn mark_exited(&mut self, status: ExitStatus) {

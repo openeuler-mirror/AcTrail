@@ -24,6 +24,7 @@ class TestResult:
     status: TestStatus
     message: str = ""
     details: dict[str, "TestResult"] = field(default_factory=dict)
+    duration_seconds: float | None = None
 
     def effective_status(self) -> TestStatus:
         if self.status != TestStatus.COMPOSITE:

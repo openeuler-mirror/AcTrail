@@ -1,11 +1,15 @@
 //! Binary-analysis-cached TLS sync probe plan resolver.
 
-#[path = "resolver_worker.rs"]
+#[path = "resolver/launch_lookup.rs"]
+mod launch_lookup;
+#[path = "resolver/worker.rs"]
 mod worker;
+pub(super) use launch_lookup::LaunchPlanLookup;
+use launch_lookup::LaunchPlanResponse;
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -49,7 +53,7 @@ struct PlanLookupJob {
     peer_root: Option<Result<PeerRootHandle, String>>,
     pin_peer_path: bool,
     response: Option<UnixStream>,
-    control_response: Option<Sender<LaunchPlanLookupOutcome>>,
+    control_response: Option<LaunchPlanResponse>,
 }
 
 enum WorkerRequest {
@@ -201,6 +205,27 @@ impl TlsSyncPlanResolver {
             .and_then(|outcome| outcome.reply)
     }
 
+    /// Queues one lookup; its private completion descriptor wakes the host on
+    /// result delivery or worker loss. No shared result registry is involved.
+    pub(super) fn submit_launch_lookup(
+        &self,
+        binary: &Path,
+        peer_root: Result<PeerRootHandle, String>,
+    ) -> Result<LaunchPlanLookup, ControlError> {
+        let (response, lookup) = LaunchPlanLookup::channel()?;
+        self.requests
+            .try_send(WorkerRequest::Lookup(PlanLookupJob {
+                runtime_binary: binary.to_path_buf(),
+                consumer: self.launch_consumer,
+                peer_root: Some(peer_root),
+                pin_peer_path: true,
+                response: None,
+                control_response: Some(response),
+            }))
+            .map_err(|error| ControlError::new("tls_sync_plan_worker", error.to_string()))?;
+        Ok(lookup)
+    }
+
     pub(super) fn resolve_exec_plan(
         &self,
         binary: &Path,
@@ -241,7 +266,7 @@ impl TlsSyncPlanResolver {
                 peer_root,
                 pin_peer_path,
                 response: None,
-                control_response: Some(sender),
+                control_response: Some(LaunchPlanResponse::blocking(sender)),
             }))
             .map_err(|error| ControlError::new("tls_sync_plan_worker", error.to_string()))?;
         Ok(receiver)

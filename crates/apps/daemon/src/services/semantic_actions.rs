@@ -1,5 +1,6 @@
 //! Daemon wiring for live semantic action materialization.
 
+use process_identity::ProcessIdentityLookup;
 use std::time::SystemTime;
 
 use control_contract::reply::ControlError;
@@ -61,7 +62,7 @@ impl StorageAttachService {
                 continue;
             }
             let Some(host) = self
-                .process_registry
+                .processes
                 .record(process)
                 .and_then(|record| record.host.as_ref())
             else {

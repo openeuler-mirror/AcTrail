@@ -1,3 +1,5 @@
+//! Connects resource persistence ports to the application storage backend.
+
 use super::{
     cgroup_v1_binding_storage::CgroupV1BindingStorage,
     cgroup_v2_binding_storage::CgroupV2BindingStorage, managed_scope_storage::ManagedScopeStorage,
@@ -13,10 +15,19 @@ use resource_profiling::{
 };
 use std::time::SystemTime;
 use storage_core::StorageBackend;
-pub(super) struct ScopePersistenceAdapter<'a> {
+pub(in crate::services) struct ScopePersistenceAdapter<'a> {
     pub storage: &'a mut dyn StorageBackend,
 }
 impl ManagedScopePersistence for ScopePersistenceAdapter<'_> {
+    fn persist_scope(
+        &mut self,
+        scope: &resource_profiling::model::resource_scope::TraceResourceScope,
+    ) -> Result<(), ProfilingError> {
+        ManagedScopeStorage {
+            storage: self.storage,
+        }
+        .persist_scope(scope)
+    }
     fn prepare_recovery(&mut self) -> Result<Vec<ManagedRecoveryRecord>, ProfilingError> {
         ManagedScopeStorage {
             storage: self.storage,

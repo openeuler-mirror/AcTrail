@@ -17,7 +17,7 @@ mod resolver;
 #[path = "root_path.rs"]
 mod root_path;
 pub(in crate::services) use direct::{DirectObject, DirectResolution};
-pub(in crate::services) use launch::PinnedLaunchPlan;
+pub(crate) use launch::PendingTlsPreparation;
 pub(in crate::services) use limits::configure_fd_limit;
 
 use std::collections::BTreeMap;

@@ -58,8 +58,9 @@ class AgentFactory(metaclass=_AgentFactoryMeta):
                 if kind == "codex"
                 else discovery.environment(binary)
             )
-            test_context.report_progress("Check Agent availability", f"checking {kind} availability")
-            if test_context.check_agent_availability(kind, binary, environment):
+            with test_context.step(f"Check {kind} availability"):
+                available = test_context.check_agent_availability(kind, binary, environment)
+            if available:
                 return cls.create(kind, binary=binary, environment=environment)
         return None
 

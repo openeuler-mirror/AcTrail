@@ -7,16 +7,6 @@ impl CollectorInstance for EbpfCollector {
         &self.probe_result.descriptor
     }
 
-    fn install_coverage_guard(
-        &mut self,
-        _request: &CoverageGuardRequest,
-    ) -> Result<CoverageGuardHandle, CollectorError> {
-        Err(CollectorError::new(
-            "coverage_guard",
-            "current libbpf-rs collector path does not implement attach coverage guard",
-        ))
-    }
-
     fn bind_trace(
         &mut self,
         request: &TraceBindingRequest,
@@ -155,6 +145,29 @@ impl CollectorInstance for EbpfCollector {
 
     fn poll_batch(&mut self) -> Result<CollectorPollBatch, CollectorError> {
         self.poll_batch_impl()
+    }
+
+    fn stop_trace(&mut self, trace_id: TraceId) -> Result<CollectorPollBatch, CollectorError> {
+        // Do not consume queued tails if kernel cleanup fails. The same queues
+        // remain available to the next poll or stop attempt.
+        self.unbind_trace(trace_id)?;
+        let mut observations = self
+            .net_aggregation_backlog
+            .extract_if(.., |event| event.envelope.trace_id == Some(trace_id))
+            .collect::<Vec<_>>();
+        observations.extend(
+            self.file_io_summaries
+                .backlog
+                .extract_if(.., |event| event.envelope.trace_id == Some(trace_id)),
+        );
+        Ok(CollectorPollBatch {
+            observations,
+            ..CollectorPollBatch::default()
+        })
+    }
+
+    fn has_pending_events(&self) -> bool {
+        !self.net_aggregation_backlog.is_empty() || !self.file_io_summaries.backlog.is_empty()
     }
 
     fn stats(&self) -> CollectorStats {

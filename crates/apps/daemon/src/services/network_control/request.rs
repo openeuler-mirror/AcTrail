@@ -6,7 +6,7 @@ use control_contract::reply::ControlError;
 use model_core::ids::TraceId;
 use model_core::process::ProcessIdentity;
 use plugin_system::{ControlActorProcessIdentity, NetworkActionContext};
-use process_identity::ProcessIdentityManager;
+use process_identity::ProcessIdentityLookup;
 
 use crate::services::identity::{ControlActorIdentityResolver, ResolvedTraceProcess};
 use crate::services::seccomp_notify::read_process_bytes;
@@ -130,7 +130,7 @@ impl NetworkConnectContext {
     pub(super) fn capture(
         listener_trace_id: TraceId,
         resolved: ResolvedTraceProcess,
-        process_registry: &ProcessIdentityManager,
+        processes: &dyn ProcessIdentityLookup,
         task_id: u32,
         fd: u64,
         remote: NetworkRemote,
@@ -144,8 +144,7 @@ impl NetworkConnectContext {
                 ),
             ));
         }
-        let mut actor =
-            ControlActorIdentityResolver::new(process_registry).resolve(resolved.process)?;
+        let mut actor = ControlActorIdentityResolver::new(processes).resolve(resolved.process)?;
         actor.task_id = Some(task_id);
         Ok(Self {
             trace_id: listener_trace_id,

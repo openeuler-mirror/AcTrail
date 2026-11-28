@@ -4,7 +4,7 @@
 mod batch;
 #[path = "live/direct.rs"]
 mod direct;
-#[path = "live/exit_settle.rs"]
+#[path = "live/shutdown/exit_settle.rs"]
 pub(in crate::services) mod exit_settle;
 #[path = "live/held_llm_requests.rs"]
 mod held_llm_requests;
@@ -18,7 +18,7 @@ mod mcp_diagnostics;
 mod reconcile;
 #[path = "live/seccomp.rs"]
 mod seccomp;
-#[path = "live/shutdown.rs"]
+#[path = "live/shutdown/service.rs"]
 mod shutdown;
 #[path = "live/tls_debug.rs"]
 mod tls_debug;
@@ -77,8 +77,8 @@ impl StorageAttachService {
         self.drain_tls_sync_events_impl(trace_runtime)?;
         warn_best_effort(self.drain_lsm_audit(trace_runtime), "lsm_audit");
         let active_bindings = self.collector.active_binding_trace_count();
-        let active_path = self.collector_ready()
-            && (active_bindings > 0 || self.collector.has_pending_file_io_events());
+        let active_path =
+            self.collector_ready() && (active_bindings > 0 || self.collector.has_pending_events());
         self.workload_diagnostics
             .record_drain_call(active_bindings, active_path);
         if !active_path {
@@ -375,9 +375,7 @@ impl StorageAttachService {
         &mut self,
         trace_runtime: &mut TraceRuntime,
     ) -> Result<(), ControlError> {
-        let payload_segments = self
-            .seccomp_tls
-            .complete_operations(&self.identity_reader)?;
+        let payload_segments = self.seccomp_tls.complete_operations(&self.processes)?;
         self.workload_diagnostics
             .record_payload_segments(PayloadSegmentStage::SeccompTls, payload_segments.len());
         self.process_payload_segments_impl(trace_runtime, payload_segments)
@@ -423,8 +421,7 @@ impl StorageAttachService {
     ) -> Result<(), ControlError> {
         let drain = self.enforcement.drain_due(
             trace_runtime,
-            &mut self.process_registry,
-            &self.identity_reader,
+            &mut self.processes,
             &self.collector,
             &self.control_plugins,
         )?;
@@ -586,8 +583,9 @@ impl StorageAttachService {
         trace_id: TraceId,
     ) -> Result<TraceStateRecord, ControlError> {
         trace_runtime
-            .get_trace(trace_id)
-            .map(|entry| TraceStateRecord::new(entry.trace.clone()))
+            .trace_record(trace_id)
+            .cloned()
+            .map(TraceStateRecord::new)
             .ok_or_else(|| ControlError::new("persist_trace_state", "trace not found"))
     }
 
@@ -597,18 +595,20 @@ impl StorageAttachService {
         trace_id: TraceId,
         membership_ids: &BTreeSet<ProcessIdentity>,
     ) -> Result<Vec<ProcessMembership>, ControlError> {
-        let entry = trace_runtime
-            .get_trace(trace_id)
+        trace_runtime
+            .trace_record(trace_id)
             .ok_or_else(|| ControlError::new("persist_memberships", "trace not found"))?;
         membership_ids
             .iter()
             .map(|identity| {
-                entry.memberships.get(identity).cloned().ok_or_else(|| {
-                    ControlError::new(
-                        "persist_trace_membership",
-                        format!("trace {trace_id} membership {identity} not found"),
-                    )
-                })
+                trace_runtime
+                    .find_membership_in_trace(trace_id, identity)
+                    .ok_or_else(|| {
+                        ControlError::new(
+                            "persist_trace_membership",
+                            format!("trace {trace_id} membership {identity} not found"),
+                        )
+                    })
             })
             .collect()
     }

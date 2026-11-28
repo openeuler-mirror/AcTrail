@@ -149,22 +149,21 @@ class LsmAccessControlXiaooCase(TestCase):
                     operator_config_patches=self._patches(),
                 )
                 for decision in ("deny", "allow"):
-                    context.report_progress(
-                        f"Check XiaoO file, command and network access with {decision} rules", f"{selection}: refreshing defaults and checking file/exec/connect {decision}"
-                    )
-                    self._write_rules(decision, port)
-                    self._results.unlink(missing_ok=True)
-                    self._runtime.prepare()
-                    trace_id = self._run_xiaoo(decision)
-                    self._require_workload(decision)
-                    self._require_evidence(trace_id, decision)
-                    stopped = self._runtime.stop()
-                    if stopped is not None and stopped.returncode != 0:
-                        raise RuntimeError(f"daemon stop failed: {stopped.output}")
-                    scenario[decision] = TestResult(
-                        TestStatus.PASSED,
-                        f"trace-{trace_id}: real file/exec/connect {decision}; selected backend audits, resources and bpf-copy verified",
-                    )
+                    with context.step(f"Check XiaoO file, command and network access with {decision} rules") as progress_step:
+                        self._write_rules(decision, port)
+                        self._results.unlink(missing_ok=True)
+                        self._runtime.prepare()
+                        trace_id = self._run_xiaoo(decision)
+                        self._require_workload(decision)
+                        self._require_evidence(trace_id, decision)
+                        stopped = self._runtime.stop()
+                        if stopped is not None and stopped.returncode != 0:
+                            raise RuntimeError(f"daemon stop failed: {stopped.output}")
+                        scenario[decision] = TestResult(
+                            TestStatus.PASSED,
+                            f"trace-{trace_id}: real file/exec/connect {decision}; selected backend audits, resources and bpf-copy verified",
+                        )
+                        progress_step.details[str(decision)] = scenario[decision]
                 self._run_dynamic(context, scenario, port)
                 assert self._dynamic is not None
                 cleaned = self._dynamic.cleanup()
@@ -325,44 +324,44 @@ class LsmAccessControlXiaooCase(TestCase):
         raise AssertionError(f"LSM audit missing={sorted(missing)}, captured bpf-copy payload={has_payload}")
 
     def _run_dynamic(self, context: TestingContextSingleton, results: dict, port: int) -> None:
-        context.report_progress("Load dynamic access policy plugins", "loading the real managed file/command/network policy plugins")
-        for domain in ("file", "network"):
-            (self._work / f"{domain}.rules").write_text("", encoding="utf-8")
-        (self._work / "command.rules").write_text(
-            f"lsm-root allow exec {self._xiaoo} priority 0\n"
-            f"lsm-retained deny exec {self._work / 'retained-true'} priority 0\n", encoding="utf-8",
-        )
-        retained = self._work / "retained-true"
-        shutil.copy2(self._executable, retained)
-        self._dynamic = DynamicPolicies(self._config, context.output, port, self._patches())
-        self._runtime = self._dynamic.runtime
-        self._dynamic.prepare()
-        retained.unlink()
-        if self._mkdir.exists():
-            self._mkdir.rmdir()
-        # Publish new executable rules before the target exists, with an old
-        # static executable also deleted. All later updates and owner revocations
-        # must remain available while the retained target stays absent.
-        replacement = self._executable.with_suffix(".saved")
-        self._executable.rename(replacement)
-        try:
-            required = self._dynamic.publish("deny")
-        finally:
-            replacement.rename(self._executable)
+        with context.step("Load dynamic access policy plugins"):
+            for domain in ("file", "network"):
+                (self._work / f"{domain}.rules").write_text("", encoding="utf-8")
+            (self._work / "command.rules").write_text(
+                f"lsm-root allow exec {self._xiaoo} priority 0\n"
+                f"lsm-retained deny exec {self._work / 'retained-true'} priority 0\n", encoding="utf-8",
+            )
+            retained = self._work / "retained-true"
+            shutil.copy2(self._executable, retained)
+            self._dynamic = DynamicPolicies(self._config, context.output, port, self._patches())
+            self._runtime = self._dynamic.runtime
+            self._dynamic.prepare()
+            retained.unlink()
+            if self._mkdir.exists():
+                self._mkdir.rmdir()
+            # Publish new executable rules before the target exists, with an old
+            # static executable also deleted. All later updates and owner revocations
+            # must remain available while the retained target stays absent.
+            replacement = self._executable.with_suffix(".saved")
+            self._executable.rename(replacement)
+            try:
+                required = self._dynamic.publish("deny")
+            finally:
+                replacement.rename(self._executable)
         self._dynamic_workload("dynamic_deny", "deny", required, context, results)
         rejections = (
             ("argv_rejection", self._dynamic.require_argv_rejected),
             ("capacity_rejection", lambda: self._dynamic.require_capacity_rejected(self._capacity)),
         ) if self._selection.name == "lsm" else ()
         for name, reject in rejections:
-            context.report_progress({
+            with context.step({
                 'argv_rejection': 'Check rejection of unsupported command arguments',
                 'capacity_rejection': 'Check rejection of policies exceeding capacity',
-            }[name], "rejecting invalid publication and checking the current policy")
-            reject()
-            if name == "argv_rejection":
-                self._dynamic.require_identifier_rejected()
-            self._dynamic_workload(name, "deny", required, context, results)
+            }[name]):
+                reject()
+                if name == "argv_rejection":
+                    self._dynamic.require_identifier_rejected()
+                self._dynamic_workload(name, "deny", required, context, results)
         if self._selection.name == "fanotify_seccomp":
             required = self._dynamic.publish("gray")
             self._dynamic_workload("dynamic_gray_unavailable", "deny", required, context, results)
@@ -382,7 +381,7 @@ class LsmAccessControlXiaooCase(TestCase):
         self, name: str, decision: str, rules: dict[str, str],
         context: TestingContextSingleton, results: dict,
     ) -> None:
-        context.report_progress({
+        with context.step({
             'dynamic_deny': 'Check access after publishing deny rules',
             'argv_rejection': 'Check access after rejecting command arguments',
             'capacity_rejection': 'Check access after rejecting excess policy capacity',
@@ -392,14 +391,15 @@ class LsmAccessControlXiaooCase(TestCase):
             'network_owner_conflicts': 'Check access after a network policy owner conflict',
             'dynamic_allow': 'Check access after publishing allow rules',
             'owner_unload': 'Check access after unloading policy owners',
-        }[name], f"real Xiaoo verifies file/exec/connect/mkdir/rmdir {decision}")
-        trace_id = self._run_xiaoo(name)
-        self._require_workload(decision, directories=True)
-        self._require_evidence(trace_id, decision, rules)
-        results[name] = TestResult(
-            TestStatus.PASSED,
-            f"trace-{trace_id}: actual file/exec/connect/mkdir/rmdir {decision}, selected backend audit and bpf-copy verified",
-        )
+        }[name]) as progress_step:
+            trace_id = self._run_xiaoo(name)
+            self._require_workload(decision, directories=True)
+            self._require_evidence(trace_id, decision, rules)
+            results[name] = TestResult(
+                TestStatus.PASSED,
+                f"trace-{trace_id}: actual file/exec/connect/mkdir/rmdir {decision}, selected backend audit and bpf-copy verified",
+            )
+            progress_step.details[str(name)] = results[name]
 
     def _run_ipv6(self, context: TestingContextSingleton, results: dict, port: int) -> None:
         for deny_on_error in (True, False):
@@ -412,18 +412,19 @@ class LsmAccessControlXiaooCase(TestCase):
             )
             for decision in ("allow", "deny"):
                 name = f"ipv6_24_{decision}_deny_on_error_{deny_on_error}"
-                context.report_progress(f"Check IPv6 {decision} rules with denial on error set to {deny_on_error}", "fresh defaults; real Xiaoo connects with a 24-byte IPv6 sockaddr")
-                self._write_rules(decision, port)
-                self._runtime.prepare()
-                trace_id = self._run_xiaoo(name)
-                self._require_workload(decision)
-                self._require_evidence(trace_id, decision)
-                stopped = self._runtime.stop()
-                if stopped is not None and stopped.returncode != 0:
-                    raise RuntimeError(f"daemon stop failed: {stopped.output}")
-                results[name] = TestResult(
-                    TestStatus.PASSED, f"trace-{trace_id}: IPv6 {decision}, peer effects and rule audit verified",
-                )
+                with context.step(f"Check IPv6 {decision} rules with denial on error set to {deny_on_error}") as progress_step:
+                    self._write_rules(decision, port)
+                    self._runtime.prepare()
+                    trace_id = self._run_xiaoo(name)
+                    self._require_workload(decision)
+                    self._require_evidence(trace_id, decision)
+                    stopped = self._runtime.stop()
+                    if stopped is not None and stopped.returncode != 0:
+                        raise RuntimeError(f"daemon stop failed: {stopped.output}")
+                    results[name] = TestResult(
+                        TestStatus.PASSED, f"trace-{trace_id}: IPv6 {decision}, peer effects and rule audit verified",
+                    )
+                    progress_step.details[str(name)] = results[name]
 
     def _patches(self) -> list[Path]:
         configuration = Path(__file__).parent / "configuration"

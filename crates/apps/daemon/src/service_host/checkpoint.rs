@@ -14,7 +14,7 @@ use super::{AttachService, DaemonServiceHost};
 use crate::peer_identity::PeerIdentity;
 use crate::services::checkpoint::{CheckpointService, launch_request};
 
-impl<A> DaemonServiceHost<A> {
+impl<A: AttachService> DaemonServiceHost<A> {
     pub(super) fn checkpoint_service(&mut self) -> Result<&mut CheckpointService, ControlError> {
         self.checkpoint.as_mut().ok_or_else(checkpoint_disabled)
     }
@@ -46,8 +46,24 @@ where
         added: TrackAddReply,
         config: LaunchCheckpointConfig,
     ) -> ControlOutcome {
+        let ticket = match self.allocate_reply_ticket() {
+            Ok(ticket) => ticket,
+            Err(error) => {
+                self.remove_checkpoint_trace(added.trace_id);
+                return ControlOutcome::Reply(Err(error));
+            }
+        };
+        self.start_checkpoint_launch_with_ticket(added, config, ticket)
+    }
+
+    pub(super) fn start_checkpoint_launch_with_ticket(
+        &mut self,
+        added: TrackAddReply,
+        config: LaunchCheckpointConfig,
+        ticket: ReplyTicket,
+    ) -> ControlOutcome {
         let trace_id = added.trace_id;
-        match self.begin_checkpoint_launch(added, config) {
+        match self.begin_checkpoint_launch(added, config, ticket) {
             Ok(ticket) => ControlOutcome::Later(ticket),
             Err(error) => {
                 self.remove_checkpoint_trace(trace_id);
@@ -60,6 +76,7 @@ where
         &mut self,
         added: TrackAddReply,
         config: LaunchCheckpointConfig,
+        ticket: ReplyTicket,
     ) -> Result<ReplyTicket, ControlError> {
         let entry = self
             .wiring
@@ -73,7 +90,8 @@ where
         let root = entry.trace.root_process_identity;
         let root_pid = self.wiring.attach_service.host_pid_for_process(root)?;
         let request = launch_request(added.trace_id, &owner, root_pid, config)?;
-        self.checkpoint_service()?.start_launch(request, added)
+        self.checkpoint_service()?
+            .start_launch(request, added, ticket)
     }
 
     /// Checkpoint commands are authorized against the owner recorded at launch, so they keep

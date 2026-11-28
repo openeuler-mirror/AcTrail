@@ -15,7 +15,7 @@ use plugin_system::{
     ControlDecisionBudget, ControlDecisionRequest, ControlSubject, ControlVerdict, DecisionScope,
     NETWORK_ACTION_CURRENT_CONTEXT_TOKEN,
 };
-use process_identity::ProcessIdentityManager;
+use process_identity::ProcessIdentityLookup;
 use trace_runtime::registry::TraceRuntime;
 
 use super::alerts::NetworkBoundaryAlerts;
@@ -209,7 +209,7 @@ impl NetworkControlService {
     pub(in crate::services) fn drain_completions(
         &self,
         trace_runtime: &TraceRuntime,
-        process_registry: &ProcessIdentityManager,
+        processes: &dyn ProcessIdentityLookup,
         plugins: &ControlPluginRuntime,
         alert_ingress: &AlertIngress,
         alerts: &mut NetworkBoundaryAlerts,
@@ -335,7 +335,7 @@ impl NetworkControlService {
                 }
             }
             if audit_enabled {
-                events.push(audit.build(process_registry)?);
+                events.push(audit.build(processes)?);
             }
         }
         Ok(events)
