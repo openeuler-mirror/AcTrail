@@ -117,7 +117,7 @@ first, then the deployment runs unattended:
 | root | Installs into `/usr/local/bin`, `/etc/actrail` and `/etc/systemd/system`. | No — run with `sudo -E` |
 
 Kernel-side requirements for eBPF, BTF, tracefs, seccomp and fanotify are a
-separate matter; see [../../docs/zh/reference/platform-support.md](../../docs/zh/reference/platform-support.md).
+separate matter; see [../../docs/zh/reference/platform_support.md](../../docs/zh/reference/platform_support.md).
 The two permission axes degrade explicitly when the kernel cannot provide them,
 so a host that fails those checks still deploys and still reports what it lost.
 

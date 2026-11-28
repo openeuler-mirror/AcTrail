@@ -6,5 +6,5 @@
 [插件操作](../../operations/plugins/README.md)，函数和数据格式见
 [插件 API 参考](../../reference/plugin-api/README.md)。
 
-- [生命周期与隔离](lifecycle-and-isolation.md)
-- [OTEL exporter](otel-exporters.md)
+- [生命周期与隔离](lifecycle_and_isolation.md)
+- [OTEL exporter](otel_exporters.md)

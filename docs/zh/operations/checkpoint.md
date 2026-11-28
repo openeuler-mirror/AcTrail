@@ -588,4 +588,4 @@ Btrfs 的新子卷须在运行配置允许的范围内。
 
 在 Web 的 Trace 视图中打开 Checkpoint 标签，可以查看恢复点、操作结果和暂停状态。
 
-需要查询字段时看[配置表](../architecture/config-layout.md)。开发新后端看[Backend 接口](../reference/checkpoint-backend.md)，了解内部实现看[架构与时序](../architecture/components/checkpoint.md)。
+需要查询字段时看[配置表](../architecture/config_layout.md)。开发新后端看[Backend 接口](../reference/checkpoint_backend.md)，了解内部实现看[架构与时序](../architecture/components/checkpoint.md)。

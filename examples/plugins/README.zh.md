@@ -51,7 +51,7 @@ runtime = "wasm"
 artifact_path = "count.wat"
 ```
 
-WASM core module 的固定导出、可选导出和输入写入流程见 [WASM Core Module ABI](../../docs/zh/reference/plugin-api/wasm-core-module.md)。观测消费者语义见 [观测消费者 ABI](../../docs/zh/reference/plugin-api/observation-consumer.md)，控制决策语义见 [控制决策 ABI](../../docs/zh/reference/plugin-api/control-decider.md)，LLM codec 语义见 [LLM Codec ABI](../../docs/zh/reference/plugin-api/llm-codec.md)。
+WASM core module 的固定导出、可选导出和输入写入流程见 [WASM Core Module ABI](../../docs/zh/reference/plugin-api/wasm_core_module.md)。观测消费者语义见 [观测消费者 ABI](../../docs/zh/reference/plugin-api/observation_consumer.md)，控制决策语义见 [控制决策 ABI](../../docs/zh/reference/plugin-api/control_decider.md)，LLM codec 语义见 [LLM Codec ABI](../../docs/zh/reference/plugin-api/llm_codec.md)。
 
 ## WIT Component 示例
 

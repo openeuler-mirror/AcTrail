@@ -1,6 +1,6 @@
 # 前端时间线
 
-Flamegraph（火焰图）与 waterfall（瀑布图）共享连续视口、固定时间原点和窗口缓存。服务端接口见[时间线查询](../../../reference/protocols/web-api.md#时间线)。
+Flamegraph（火焰图）与 waterfall（瀑布图）共享连续视口、固定时间原点和窗口缓存。服务端接口见[时间线查询](../../../reference/protocols/web_api.md#时间线)。
 
 | 主题 | 内容 |
 |---|---|

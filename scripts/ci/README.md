@@ -37,7 +37,7 @@ bash scripts/ci/run.sh
 | 测试卫生 | 主代码中的 `#[test]`、`#[tokio::test]`、`#[async_std::test]` 会报错。允许独立 `tests/` 下的测试及其 fixture 源码 |
 | Rust 格式 | 整个 workspace 的 rustfmt 排版 |
 | 文档链接 | Markdown 本地链接和图片目标路径 |
-| 代码布局路径 | `code-layout.md` 中标为 `[x]` 的文件和目录 |
+| 代码布局路径 | `code_layout.md` 中标为 `[x]` 的文件和目录 |
 | 代码布局规模 | 独立布局中实际存在的文件数 |
 
 `src/tests/`、`src/tests.rs` 仍属于主代码。主代码可以通过 `#[cfg(test)]`、`#[path]` 引用外置测试。
@@ -54,7 +54,7 @@ Python 检查读取 Git 已跟踪文件和未被忽略的新文件，检查工�
 | 已完成节点 `[x]` | 文件或目录必须存在且类型正确 |
 | 文件下的类型和方法 | 作为定义说明，不计入文件数 |
 | 文件数统计 | 按实际存在的文件路径去重 |
-| 仓库总览 `docs/zh/architecture/code-layout.md` | 豁免文件数阈值 |
+| 仓库总览 `docs/zh/architecture/code_layout.md` | 豁免文件数阈值 |
 
 ## 配置布局文件数阈值
 

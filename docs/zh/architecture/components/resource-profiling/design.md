@@ -29,7 +29,7 @@ flowchart TD
     Storage --> Hybrid[Hybrid 独立目标队列]
 ```
 
-Host 样本使用宿主 boot identity。Workload 样本关联稳定进程与 trace 身份；采样目标来自 daemon 注册表，后端持有绑定、采样基线与自身生命周期状态。组件的配置、模型、Factory 和接口归属见[代码布局](../../code-layouts/crates/core/resource_profiling/code-layout.md)。
+Host 样本使用宿主 boot identity。Workload 样本关联稳定进程与 trace 身份；采样目标来自 daemon 注册表，后端持有绑定、采样基线与自身生命周期状态。组件的配置、模型、Factory 和接口归属见[代码布局](../../code-layouts/crates/core/resource_profiling/code_layout.md)。
 
 ## 采集选择与指标语义
 
@@ -49,7 +49,7 @@ Workload `auto` 根据目标绑定能力选择 cgroup，并在允许时选择 pr
 | v1 binding（已有 cgroup） | 分别验证并只读绑定已有 cpuacct 和 memory controller 目录 | 恢复保留边界与版本，重建 CPU 基线；边界变化停止周期采样，最终样本标记不可得计数 |
 | procfs | 从已确认身份读取进程数据，按配置包含后代 | 采样前后核验进程开始时间，避免复用 PID 混入原 trace |
 
-持久化的 cgroup 控制记录用于启动恢复、失效、完成与清理。managed 进程移动提交之后的错误按准入失败处理。准入和运行期诊断见 [Host 操作指南](../../../operations/resource-metrics-host.md)与[容器操作指南](../../../operations/resource-metrics-containers.md)。
+持久化的 cgroup 控制记录用于启动恢复、失效、完成与清理。managed 进程移动提交之后的错误按准入失败处理。准入和运行期诊断见 [Host 操作指南](../../../operations/resource_metrics_host.md)与[容器操作指南](../../../operations/resource_metrics_containers.md)。
 
 cgroup 门面通过共同的 `CgroupBackend` 接口调度 `implementations/v1` 与 `implementations/v2`，两个版本复用 `common/managed` 的生命周期和 `common/sampler` 的采样逻辑。一次启动最多选择一个 managed 版本；存在 live managed 记录时，必须按记录所属版本恢复，无法安全恢复则启动报错并保留记录。已有 v1、v2 绑定分别持久化到 `trace_external_cgroup_v1_bindings` 与 `trace_external_cgroup_v2_bindings`。
 
@@ -69,4 +69,4 @@ Viewer 和 Web 通过资源数据库接口只读查询 Host 或 Workload 样本�
 
 Web 火焰图的资源轨道由 `timeline` 模块按时间窗口读取、降采样并组装 Host 与 Workload 样本，保留采样空洞、来源和不可用原因。
 
-[配置布局](../../config-layout.md)列出完整字段、默认值与必填条件，[配置说明](configuration.md)说明子模块所有权和多目标存储用法。collection、storage、alerts 分别解析自身子配置；root Factory 负责组合。实际运行与验证命令见 [Host 与 Workload](../../../operations/resource-metrics-host.md)、[容器](../../../operations/resource-metrics-containers.md)和[Guest](../../../operations/resource-metrics-sandboxes.md)。
+[配置布局](../../config_layout.md)列出完整字段、默认值与必填条件，[配置说明](configuration.md)说明子模块所有权和多目标存储用法。collection、storage、alerts 分别解析自身子配置；root Factory 负责组合。实际运行与验证命令见 [Host 与 Workload](../../../operations/resource_metrics_host.md)、[容器](../../../operations/resource_metrics_containers.md)和[Guest](../../../operations/resource_metrics_sandboxes.md)。

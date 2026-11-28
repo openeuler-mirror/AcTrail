@@ -10,7 +10,7 @@ Trace 是一次受观测命令及其进程树产生的证据集合。AcTrail 会
 
 ## 前置条件
 
-- `x86_64` 或 `aarch64` Linux/WSL；内核要求见 [平台支持范围](../reference/platform-support.md)。
+- `x86_64` 或 `aarch64` Linux/WSL；内核要求见 [平台支持范围](../reference/platform_support.md)。
 - Rust `1.90` 或更高版本。
 - Clang/LLVM、libelf、zlib、pkg-config、OpenSSL 开发包和 musl build tools。
 - Node.js `18` 或更高版本及 npm；后续 dependency installer 会安装 Web frontend dependencies。
@@ -77,4 +77,4 @@ sudo ./target/release/actrailviewer diagnostics --trace-id <TRACE_ID>
 sudo ./target/release/actraild stop
 ```
 
-`stop` 会等待 trace 收尾和持久化完成。后续日常运行见 [启动与停止](../operations/daemon/start-stop.md)；缩小采集和保留范围前，应先阅读 [安全模型](../concepts/security-model.md) 和 [采集配置](../reference/configuration/collection.md)。
+`stop` 会等待 trace 收尾和持久化完成。后续日常运行见 [启动与停止](../operations/daemon/start_stop.md)；缩小采集和保留范围前，应先阅读 [安全模型](../concepts/security_model.md) 和 [采集配置](../reference/configuration/collection.md)。

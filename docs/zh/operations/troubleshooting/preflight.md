@@ -56,4 +56,4 @@ sudo actrailctl probe \
 | `perf_event_open` permission error | sysctl、capabilities、LSM | 调整主机策略；不得通过删除 capability 配置静默降级 |
 | fanotify `Operation not permitted` | 是否在受限容器、是否具备 permission event 权限 | 改用满足该治理能力的主机或 VM |
 
-完成主机检查和 `actrailctl probe` 后，在目标平台运行真实工作负载并检查采集结果。平台要求见 [平台支持范围](../../reference/platform-support.md)；尚未完成真实环境验证的目标标记为“未验证”。
+完成主机检查和 `actrailctl probe` 后，在目标平台运行真实工作负载并检查采集结果。平台要求见 [平台支持范围](../../reference/platform_support.md)；尚未完成真实环境验证的目标标记为“未验证”。

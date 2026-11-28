@@ -58,7 +58,7 @@ flowchart LR
 - **IPC 分类**：基础进程间通信（IPC）按自身采集能力使用内核 FD 分类，独立于 `ebpf.ipc_lineage.enabled`。
 - **命名管道采集**：成功打开文件时，实际 inode 类型决定命名管道（FIFO）分类。`ipc-pipe-fifo` 包含所需的文件打开探针，因此文件能力关闭时仍可观测命名管道。FIFO 读写仅在存在 IPC 消费需求时上报。
 - **端点展示**：FIFO 端点优先显示已采集的文件路径，否则显示进程编号和文件描述符（PID/FD）。这些信息用于展示，跨进程通道关联使用内核身份。
-- **配置依赖**：要求 MCP stdio 投影而关闭 lineage 许可时启动失败，详见 [MCP stdio 配置依赖](../../architecture/components/mcp-stdio-observation.md#配置依赖)。
+- **配置依赖**：要求 MCP stdio 投影而关闭 lineage 许可时启动失败，详见 [MCP stdio 配置依赖](../../architecture/components/mcp_stdio_observation.md#配置依赖)。
 - **需求生效时间**：需求在共享运行时初始化时计算。空闲运行时的需求改变时重新加载。
 
 ### 共享运行时

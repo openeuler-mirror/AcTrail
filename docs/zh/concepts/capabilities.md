@@ -16,6 +16,6 @@ Trace 汇总一次受观测进程树的证据；行为摘要将底层活动组�
 
 AcTrail 将系统活动、传输内容和协议消息整理为进程、文件、LLM 与工具行为摘要。
 
-运行方式取决于两个问题：工作负载能否由 AcTrail 启动，以及是否必须在 exec 前安装 TLS/seccomp 能力。需要启动前准备的场景使用 `actrailctl launch`；只观察已经运行的进程时可使用 `track-add`，但它无法追溯安装启动时能力。详见 [运行模型](runtime-model.md)。
+运行方式取决于两个问题：工作负载能否由 AcTrail 启动，以及是否必须在 exec 前安装 TLS/seccomp 能力。需要启动前准备的场景使用 `actrailctl launch`；只观察已经运行的进程时可使用 `track-add`，但它无法追溯安装启动时能力。详见 [运行模型](runtime_model.md)。
 
-需要按执行身份、传输证据、协议语义、治理结果和输出边界逐项核对时，可参阅[采集与观测清单](collection-observation-checklist.md)。
+需要按执行身份、传输证据、协议语义、治理结果和输出边界逐项核对时，可参阅[采集与观测清单](collection_observation_checklist.md)。

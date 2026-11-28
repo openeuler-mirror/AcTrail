@@ -42,7 +42,7 @@ flowchart TB
 | 组合 backend | 把 scope 分给各实例，按文件系统和上下文的调用时机执行，把各实例的快照合成一个快照。保存失败时删除已得到的部分 | 各实例和每个快照对应的子快照 |
 | 记录库 | 独立的 SQLite 文件，保存每个 Trace 的 scope 配置、所有者、根进程、是否已结束和 disconnect 结果，以及 checkpoint（在 Trace 内从 0 编号，0 是首次成功保存，含快照 ID 和删除状态）和 operation | 持久化历史 |
 
-backend 在 daemon 进程内运行，位于 Agent 暂停范围之外，权限与 daemon 相同。接口见 [Checkpoint Backend 接口](../../reference/checkpoint-backend.md)。
+backend 在 daemon 进程内运行，位于 Agent 暂停范围之外，权限与 daemon 相同。接口见 [Checkpoint Backend 接口](../../reference/checkpoint_backend.md)。
 
 ## 配置与 scope
 
@@ -414,14 +414,14 @@ daemon 异常退出时，backend 遗留的快照由运维清理。
 
 | 组件 | 模块与布局 |
 | --- | --- |
-| 共享记录与能力接口 | [`crates/contracts/checkpoint_core`](../code-layouts/crates/contracts/code-layout.md) |
-| checkpoint 协调 | [`crates/core/checkpoint`](../code-layouts/crates/core/checkpoint/code-layout.md) |
-| factory、组合 backend | [`crates/core/checkpoint`](../code-layouts/crates/core/checkpoint/code-layout.md) 的 `factory.rs`、`backends/` |
-| backend ABI 契约 | [`crates/contracts/checkpoint`](../code-layouts/crates/contracts/code-layout.md) |
-| 记录库 | [`crates/adapters/storage/checkpoint`](../code-layouts/crates/adapters/code-layout.md) |
-| Btrfs、AgentNS backend | [`integrations/checkpoint/filesystem`](../code-layouts/integrations/code-layout.md) |
-| daemon 接入、进程控制 | [`crates/apps/daemon/src/services/checkpoint`](../code-layouts/crates/apps/daemon/src/services/code-layout.md) |
-| LLM 边界接入 | [`crates/apps/daemon/src/services/tls_sync`、`services/live`](../code-layouts/crates/apps/daemon/src/services/code-layout.md) |
-| LLM 请求识别 | [`crates/core/semantic_action_runtime/src/llm_pipeline/provider`](../code-layouts/crates/core/semantic_action_runtime/src/llm_pipeline/code-layout.md) |
+| 共享记录与能力接口 | [`crates/contracts/checkpoint_core`](../code-layouts/crates/contracts/code_layout.md) |
+| checkpoint 协调 | [`crates/core/checkpoint`](../code-layouts/crates/core/checkpoint/code_layout.md) |
+| factory、组合 backend | [`crates/core/checkpoint`](../code-layouts/crates/core/checkpoint/code_layout.md) 的 `factory.rs`、`backends/` |
+| backend ABI 契约 | [`crates/contracts/checkpoint`](../code-layouts/crates/contracts/code_layout.md) |
+| 记录库 | [`crates/adapters/storage/checkpoint`](../code-layouts/crates/adapters/code_layout.md) |
+| Btrfs、AgentNS backend | [`integrations/checkpoint/filesystem`](../code-layouts/integrations/code_layout.md) |
+| daemon 接入、进程控制 | [`crates/apps/daemon/src/services/checkpoint`](../code-layouts/crates/apps/daemon/src/services/code_layout.md) |
+| LLM 边界接入 | [`crates/apps/daemon/src/services/tls_sync`、`services/live`](../code-layouts/crates/apps/daemon/src/services/code_layout.md) |
+| LLM 请求识别 | [`crates/core/semantic_action_runtime/src/llm_pipeline/provider`](../code-layouts/crates/core/semantic_action_runtime/src/llm_pipeline/code_layout.md) |
 
-必需行为见 [Checkpoint 规范](../../specifications/checkpoint/save-and-restore.md)。
+必需行为见 [Checkpoint 规范](../../specifications/checkpoint/save_and_restore.md)。

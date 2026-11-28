@@ -168,10 +168,10 @@ Web 提供本地分析与插件管理，部署范围为可信网络。
 
 | 查询类型 | 配置表 | 接口约定 |
 | --- | --- | --- |
-| Trace 列表 | [列表限制](#trace-列表环境变量) | [列表分页](../protocols/web-api.md#trace-列表) |
-| 时间线 | [时间线限制](#时间线环境变量) | [时间线接口](../protocols/web-api.md#时间线) |
-| Idle 区间 | [Idle 限制](#idle-环境变量) | [Idle 查询](../protocols/web-api.md#idle-区间) |
-| 正文 | [正文限制](#正文环境变量) | [正文分页](../protocols/web-api.md#正文分页) |
+| Trace 列表 | [列表限制](#trace-列表环境变量) | [列表分页](../protocols/web_api.md#trace-列表) |
+| 时间线 | [时间线限制](#时间线环境变量) | [时间线接口](../protocols/web_api.md#时间线) |
+| Idle 区间 | [Idle 限制](#idle-环境变量) | [Idle 查询](../protocols/web_api.md#idle-区间) |
+| 正文 | [正文限制](#正文环境变量) | [正文分页](../protocols/web_api.md#正文分页) |
 
 #### Trace 列表环境变量
 

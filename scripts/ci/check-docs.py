@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""检查 Markdown 本地链接和 code-layout 中已完成的文件路径。"""
+"""检查 Markdown 本地链接和 code_layout 中已完成的文件路径。"""
 
 import argparse
 import os
@@ -146,7 +146,7 @@ class DocumentationCheck:
         self.layout_files = set()
         fence = None
         tree = []
-        layout = path.name == 'code-layout.md'
+        layout = path.name == 'code_layout.md'
         for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
             marker = re.match(r'^\s{0,3}(`{3,}|~{3,})(.*)$', line)
             if marker:
@@ -171,7 +171,7 @@ class DocumentationCheck:
                 self.check_link(path, number, reference[1])
         if fence is not None:
             self.report(number, 'Markdown code fence is not closed')
-        if layout and path != self.repo.root / 'docs/zh/architecture/code-layout.md':
+        if layout and path != self.repo.root / 'docs/zh/architecture/code_layout.md':
             if len(self.layout_files) < self.min_layout_files:
                 self.report(1, f'Layout lists {len(self.layout_files)} files; minimum is '
                             f'{self.min_layout_files}. Merge it into the parent layout')

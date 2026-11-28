@@ -27,4 +27,4 @@ AcTrail 异步导出已经完成的语义事实。导出失败不能阻塞观测
 
 Close 是正常边界。Process exit、trace finalization、graceful shutdown 和 file descriptor replacement 可以把现有 state 作为 partial 结束，但不能伪造 close evidence。Capacity eviction 不是 lifecycle boundary，不能据此生成 partial action。
 
-规范性行为见 [语义 action delivery](../../specifications/export/action-delivery.md) 和 [File I/O terminal action](../../specifications/export/file-io-terminal-actions.md)。
+规范性行为见 [语义 action delivery](../../specifications/export/action_delivery.md) 和 [File I/O terminal action](../../specifications/export/file_io_terminal_actions.md)。

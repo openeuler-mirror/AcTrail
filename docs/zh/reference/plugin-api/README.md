@@ -25,20 +25,20 @@
 
 | 文档 | 层级 | 适用对象 | 说明 |
 | --- | --- | --- | --- |
-| [WASM Core Module ABI](wasm-core-module.md) | 承载层 | 使用普通 WebAssembly module 的插件 | 说明 `memory`、`actrail_alloc`、可选 `actrail_plugin_init`，以及 AcTrail 如何把输入数据写入插件内存。 |
-| [观测消费者 ABI](observation-consumer.md) | 功能层 | `observation-consumer` 插件 | 说明观测 batch 的消费入口、输入语义和返回约定。 |
-| [控制决策 ABI](control-decider.md) | 功能层 | `control-decider` 插件 | 说明同步治理决策入口、请求语义、返回码和 `once` / `reusable`。 |
-| [LLM Codec ABI](llm-codec.md) | 功能层 | `llm-codec` 插件 | 说明 LLM request body 和 SSE event data 的可选解码入口、输出 JSON 和失败回退语义。 |
+| [WASM Core Module ABI](wasm_core_module.md) | 承载层 | 使用普通 WebAssembly module 的插件 | 说明 `memory`、`actrail_alloc`、可选 `actrail_plugin_init`，以及 AcTrail 如何把输入数据写入插件内存。 |
+| [观测消费者 ABI](observation_consumer.md) | 功能层 | `observation-consumer` 插件 | 说明观测 batch 的消费入口、输入语义和返回约定。 |
+| [控制决策 ABI](control_decider.md) | 功能层 | `control-decider` 插件 | 说明同步治理决策入口、请求语义、返回码和 `once` / `reusable`。 |
+| [LLM Codec ABI](llm_codec.md) | 功能层 | `llm-codec` 插件 | 说明 LLM request body 和 SSE event data 的可选解码入口、输出 JSON 和失败回退语义。 |
 
 ## 按插件类型阅读
 
 | 插件类型 | 必读文档 |
 | --- | --- |
-| WASM core module 观测消费者 | [WASM Core Module ABI](wasm-core-module.md) + [观测消费者 ABI](observation-consumer.md) |
-| WASM core module 控制决策插件 | [WASM Core Module ABI](wasm-core-module.md) + [控制决策 ABI](control-decider.md) |
-| WASM core module LLM codec 插件 | [WASM Core Module ABI](wasm-core-module.md) + [LLM Codec ABI](llm-codec.md) |
-| WIT component 观测消费者 | [观测消费者 ABI](observation-consumer.md) |
-| WIT component 控制决策插件 | [控制决策 ABI](control-decider.md) |
+| WASM core module 观测消费者 | [WASM Core Module ABI](wasm_core_module.md) + [观测消费者 ABI](observation_consumer.md) |
+| WASM core module 控制决策插件 | [WASM Core Module ABI](wasm_core_module.md) + [控制决策 ABI](control_decider.md) |
+| WASM core module LLM codec 插件 | [WASM Core Module ABI](wasm_core_module.md) + [LLM Codec ABI](llm_codec.md) |
+| WIT component 观测消费者 | [观测消费者 ABI](observation_consumer.md) |
+| WIT component 控制决策插件 | [控制决策 ABI](control_decider.md) |
 | 内置插件 | 先看具体插件说明；内置插件不需要实现 WASM ABI。 |
 
 ## 作者导航
@@ -52,4 +52,4 @@
 Rust 插件可以依赖 `actrail_plugin_abi` crate 复用稳定 ABI 常量，例如 `actrail_plugin_abi::control::context::CURRENT_DECISION` 和 `actrail_plugin_abi::control::query::DECISION_SUMMARY`。AcTrail 宿主侧也从同一 crate 引用这些值，避免宿主和示例插件各自维护一份字符串。
 
 插件宿主、三种运行形态及调用链见
-[插件运行时架构](../../architecture/components/plugin-runtime.md)。
+[插件运行时架构](../../architecture/components/plugin_runtime.md)。

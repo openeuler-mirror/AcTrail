@@ -97,7 +97,7 @@ def parser() -> argparse.ArgumentParser:
             "path, a local V2 test profile or a running process are kept, and "
             "nothing is removed when usage cannot be determined; the V2 test "
             "profile is not written unless --write-profile is given (used by "
-            "docs/zh/operations/deployment/virtual-container.md)"
+            "docs/zh/operations/deployment/virtual_container.md)"
         ),
     )
     result.add_argument(

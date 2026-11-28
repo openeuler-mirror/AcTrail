@@ -4,7 +4,7 @@
 
 ## 环境要求
 
-- 满足 [平台支持范围](../../reference/platform-support.md)；
+- 满足 [平台支持范围](../../reference/platform_support.md)；
 - 运行身份可以访问所选 collector 的内核接口；
 - 为 `/run/actrail`、`/var/lib/actrail` 和 `/var/log/actrail` 提供受保护的本地文件系统；
 - 至少安装 `actraild`、`actrailctl`、`actrailviewer`；TLS sync 还需要 `libactrail_tls_payload_probe_sync.so` 可被 launch 解析。
@@ -37,7 +37,7 @@ sudo rpm -Uvh AcTrail-<VERSION>-<RELEASE>.<DISTRO>.<ARCH>.rpm
 cargo build --release -p daemon --features perf-buffer
 ```
 
-也可用 `ACTRAIL_EBPF_EVENT_TRANSPORT=perf-buffer` 或 `ring-buffer` 显式选择。构建日志和 daemon 的 `host_ebpf_preflight completed` 诊断都会显示最终 `event_transport`。两种路径的消费与丢失处理见 [eBPF 事件传输](../../architecture/components/ebpf-event-transport.md)。
+也可用 `ACTRAIL_EBPF_EVENT_TRANSPORT=perf-buffer` 或 `ring-buffer` 显式选择。构建日志和 daemon 的 `host_ebpf_preflight completed` 诊断都会显示最终 `event_transport`。两种路径的消费与丢失处理见 [eBPF 事件传输](../../architecture/components/ebpf_event_transport.md)。
 
 ## 2. 生成配置
 

@@ -2,9 +2,9 @@
 
 > 本文展示 AcTrail 系统与使用人员、被观测工作负载及外部系统之间的关系。
 
-AcTrail 为 AI Agent 提供运行证据、语义视图、告警和治理控制。可执行程序及数据存储见[运行时容器](containers.md)，产品在单节点和集群中心之间的组合见[产品版图](product-landscape.md)。
+AcTrail 为 AI Agent 提供运行证据、语义视图、告警和治理控制。可执行程序及数据存储见[运行时容器](containers.md)，产品在单节点和集群中心之间的组合见[产品版图](product_landscape.md)。
 
-[![AcTrail 系统上下文](assets/system-context.png)](assets/system-context.puml)
+[![AcTrail 系统上下文](assets/system_context.png)](assets/system_context.puml)
 
 运维人员负责部署、配置和运行检查，安全分析人员读取 trace、语义 action 与告警。Brain-side 工作负载运行规划、凭证与策略相关逻辑，并向 AcTrail 提供完整观测信号；可选的 hand-side 工作负载运行在隔离环境中，只向 AcTrail 提供受限的 Guest 观测。
 

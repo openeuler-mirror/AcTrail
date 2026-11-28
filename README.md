@@ -57,7 +57,7 @@ Checked = required, unchecked = optional
 - [ ] Policy and analysis plugins
 - [ ] `actrail-sb`, `actrail-vsock-gateway`: isolated execution
 
-[Platform and build requirements](docs/zh/reference/platform-support.md)
+[Platform and build requirements](docs/zh/reference/platform_support.md)
 
 ## 4 Installation
 
@@ -168,13 +168,13 @@ sudo actraild stop
 | Local development and host, VM, or container workloads | Remote workloads requiring an isolated sandbox |
 | ![Local deployment](images/readme-deployment-local.svg) | ![Remote deployment](images/readme-deployment-hand-brain.svg) |
 
-[Deployment guide](docs/zh/operations/deployment/choose-a-mode.md)
+[Deployment guide](docs/zh/operations/deployment/choose_a_mode.md)
 
 ## 7 Documentation
 
 | Topic | Links |
 | --- | --- |
-| Capabilities | [Overview](docs/zh/concepts/capabilities.md), [Coverage](docs/zh/concepts/collection-observation-checklist.md) |
+| Capabilities | [Overview](docs/zh/concepts/capabilities.md), [Coverage](docs/zh/concepts/collection_observation_checklist.md) |
 | Configuration | [Collection](docs/zh/reference/configuration/collection.md) |
 | Operations | [Guide](docs/zh/operations/README.md) |
 | Development | [Architecture](docs/zh/architecture/README.md) |

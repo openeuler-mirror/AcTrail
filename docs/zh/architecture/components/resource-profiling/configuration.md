@@ -1,6 +1,6 @@
 # 资源观测配置
 
-资源观测配置位于 operator 配置的 `resource_profiling` 表中。它控制主机和工作负载的采集、样本存储与资源告警。各字段的完整路径、默认值和必填条件见[配置布局](../../config-layout.md)，实现位置见[代码布局](../../code-layouts/crates/core/resource_profiling/code-layout.md)。
+资源观测配置位于 operator 配置的 `resource_profiling` 表中。它控制主机和工作负载的采集、样本存储与资源告警。各字段的完整路径、默认值和必填条件见[配置布局](../../config_layout.md)，实现位置见[代码布局](../../code-layouts/crates/core/resource_profiling/code_layout.md)。
 
 ## 配置所有权
 
