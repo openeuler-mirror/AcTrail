@@ -9,8 +9,6 @@ AcTrail 观测并治理 AI Agent 的真实活动，提供行为证据、语义�
 | [Agent 观测对比](comparison/agent_observation.md) | 日志、SDK tracing、代理、系统观测与 Langfuse 能力表 |
 | [Agent 治理对比](comparison/agent_governance.md) | Docker＋iptables、Landlock、nsjail、bubblewrap 与 BPF LSM 策略能力表 |
 | [快速开始](getting-started/quickstart.md) | 启动 daemon、运行 Agent、查询观测结果 |
-| [使用介绍](guide/user_guide/user_guide.md) | AcTrail 日常使用手册，覆盖核心命令、默认配置、插件、OTLP 导出、沙箱与诊断 |
-| [扩展功能使用介绍](guide/user_guide/extended_features.md) | 集群聚合、隔离沙箱观测、告警外发、动态灰名单裁决、快照回滚与独立 TLS 诊断 |
 | [快照与回滚接入](operations/checkpoint.md) | 配置、启动与回滚操作，支持 Btrfs、AgentNS 和 Xiaoo 后端 |
 | [能力概览](concepts/capabilities.md)与[采集清单](concepts/collection_observation_checklist.md) | 安全调查能力、证据来源与输出 |
 | [运行模型](concepts/runtime_model.md)与[安全模型](concepts/security_model.md) | trace、数据、身份与权限边界 |

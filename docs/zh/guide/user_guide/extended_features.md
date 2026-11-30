@@ -101,6 +101,8 @@ sudo actrailcluster upload-loop
 
 在隔离沙箱环境中，Guest 内运行 `actrail-sb` 采集进程 I/O、资源与内存压力，经 `actrail-vsock-gateway` 转发至宿主机 `actraild`，并由 `actrail.sandbox-resource-alert` 插件将异常写入独立沙箱告警库 `/var/lib/actrail/sandbox-alerts.sqlite`。
 
+执行以下命令前，需启用宿主机的 `hand_observation` 和 `sandbox_alerts`，并加载 `actrail.sandbox-resource-alert` 插件。
+
 ### 宿主机 VSOCK 网关
 
 `actrail-vsock-gateway init` 支持 `firecracker`、`cloud-hypervisor` 与 `native` 三种后端。
@@ -153,7 +155,7 @@ sudo actrail-sb connect \
 | 约束项 | 约定关系 |
 | --- | --- |
 | Guest 静默间隔与网关超时 | `actrail-sb` 的 `sender.max_silence_interval_ms`（默认 `5000`）须小于网关 `sb_peer_idle_timeout_ms`（默认 `15000`） |
-| 网关上行心跳与守护进程超时 | 网关 `upstream_heartbeat_interval_ms`（默认 `5000`）须小于守护进程 `hand_observation.connection_idle_timeout_ms`（默认 `15000`） |
+| 网关上行心跳与守护进程超时 | 网关 `upstream_heartbeat_interval_ms`（默认 `5000`）须小于守护进程 `hand_observation.connection_idle_timeout_ms`（默认 `30000`） |
 | 网关发送队列容量 | `outbound_queue_capacity`（默认 `1024`）须大于等于 `max_sb_connections`（默认 `64`）乘以 `per_sb_forward_quota`（默认 `16`） |
 
 ### 沙箱资源告警默认阈值
@@ -162,12 +164,14 @@ sudo actrail-sb connect \
 
 | 指标 | 默认告警阈值 |
 | --- | --- |
-| CPU 占用 | 超过 `90%` |
+| CPU 占用 | 达到 `90%` |
 | 可用内存 | 低于 `512 MiB` |
-| 内存压力（`some avg10`） | 超过 `30%` |
-| 单周期读写量 | 超过 `256 MiB` |
+| 内存压力（`some avg10`） | 达到 `30%`，且可用内存低于 `512 MiB` |
+| 单周期读写量 | 读取量或写入量分别超过 `256 MiB` |
 
-关于 Firecracker `--uds-path` 端口映射、多组件启动顺序、Guest 内核 `CONFIG_PSI` 内存压力前提及跨边界连通性排查，参阅[部署执行隔离](../../operations/deployment/execution_isolation.md)。
+- Firecracker 网关初始化时，`--uds-path` 填 VMM 的基础 Unix socket 路径，不手工追加端口；Guest 目标端口 `P` 会映射到宿主的 `<uds_path>_<P>`。
+- 启动顺序为宿主 `actraild` 与网关、Guest 采集服务，最后执行 `actrail-sb connect`。
+- 内存压力采集要求 Guest 内核启用 `CONFIG_PSI`；若使用 `CONFIG_PSI_DEFAULT_DISABLED=y`，还需内核启动参数 `psi=1`。
 
 ## 告警外发代理
 
@@ -258,7 +262,13 @@ exclude = []
 backend_instance = "<BACKEND_NAME>"
 ```
 
-Btrfs、AgentNS 与 Xiaoo 三类后端的具体配置、前置权限、多并行任务隔离及异常排查，见[接入快照与回滚](../../operations/checkpoint.md)。
+先准备所选后端的动态库和配置文件；任务中的后端名称须与守护进程注册的名称一致。
+
+| 后端 | 必要前提 |
+| --- | --- |
+| Btrfs | 工作目录为独立子卷，快照目录与工作目录位于同一 Btrfs 文件系统 |
+| AgentNS | 已安装配套 RNS 内核模块、`rnsctl` 和 `librns.so`；任务以 root 运行，scope 根为 `/` |
+| Xiaoo | Agent 支持 checkpoint socket，并在 Agent 配置与任务后端配置中使用同一 socket 地址 |
 
 ### 启动受保护轨迹
 

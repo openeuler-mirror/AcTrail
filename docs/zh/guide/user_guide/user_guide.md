@@ -4,7 +4,7 @@
 
 AcTrail 是面向 Linux 环境的 AI Agent 系统级可观测与治理工具。它采集 Agent 及其子进程的进程、文件、网络、标准输入输出与模型对话轨迹，支持通过标准 OpenTelemetry（OTLP）接口导出 Trace 对接外部观测与运维系统，并提供策略控制与插件扩展。
 
-AcTrail 提供四个命令行工具，执行命令时需要 `sudo` 权限。
+AcTrail 提供以下四个命令行工具。本页命令以主机上的默认实例为例，使用 `sudo` 和配置文件 `/etc/actrail/actraild.conf`。
 
 | 工具 | 用途 |
 | --- | --- |
@@ -12,6 +12,8 @@ AcTrail 提供四个命令行工具，执行命令时需要 `sudo` 权限。
 | `actrailctl` | 控制工具，负责配置初始化、启动或附着观测目标与状态检查 |
 | `actrailviewer` | 命令行查看与导出工具，负责读取轨迹、资源指标并导出 JSON 或 OTLP JSON |
 | `actrailweb` | 本地 Web 控制台，提供轨迹分析、统计报表与插件管理界面 |
+
+已有部署时，可从[日常使用](#日常使用)开始，并在工具名后添加 `--config '<该实例的配置文件路径>'`，沿用部署时的配置。普通容器的采集服务和查询工具在宿主机运行；Kata 工作负载中的启动与诊断继续使用[虚机容器部署](../deploy_guide/virtual_container.md#启动与检查)定义的 `actrail_ctl`。
 
 ## 快速上手
 
@@ -285,7 +287,7 @@ sudo actrailctl clean
 
 ## 配置
 
-AcTrail 默认使用 `/etc/actrail/actraild.conf`，以下说明默认配置的生成方式与全部 12 项配置。
+AcTrail 默认使用 `/etc/actrail/actraild.conf`，以下说明 `--filter` 筛选后配置的生成方式与 12 项配置字段。
 
 ### 生成与修改配置文件
 
@@ -426,6 +428,11 @@ AcTrail 支持通过标准 OpenTelemetry（OTLP）接口导出轨迹数据，覆
 
 通过 OpenTelemetry Collector 接收 `otel-http` 推送的 Span，可同时将 Trace 写入文件并转换为指标供 Prometheus 查询，按以下五步完成对接。
 
+本节以 AcTrail、Collector 和 Prometheus 在同一主机运行为例。开始前需满足：
+
+- 已安装 OpenTelemetry Collector Contrib、Prometheus（含 `promtool`），并准备好 `otelcol-contrib` 和 `prometheus` 两个 systemd 服务。
+- 已准备 `/etc/otelcol-contrib`、`/etc/prometheus` 配置目录，以及 `/var/lib/otelcol-contrib` 数据目录；Collector 服务的运行用户可以写入该数据目录。
+
 #### 1. 配置 Collector
 
 将以下 YAML 保存到 `/etc/otelcol-contrib/config.yaml`。Collector 将收到的 Span 写入文件，同时按动作类型计数，供 Prometheus 查询：
@@ -525,17 +532,19 @@ AcTrail 支持在容器沙箱与 VM 沙箱中观测 Agent 的进程、命令、�
 
 以 Docker 为例，`actraild` 与本地存储位于宿主机，容器内通过 `actrailctl` 连接宿主机守护进程。
 
-在宿主机检查容器内启动条件与守护进程连接状态（将 `<CONTAINER_NAME>` 替换为运行中的容器名）：
+按[容器部署](../deploy_guide/container.md)进入容器内的 **root Bash**，沿用部署时传入的 `CONF`，检查启动条件与守护进程连接状态：
 
 ```bash
-docker exec <CONTAINER_NAME> actrailctl probe --config /etc/actrail/actraild.conf --json
+actrailctl --config "$CONF" probe --json
 ```
 
 在容器内启动受观测 Agent（将 `<NAME>` 替换为本次 Trace 名称，`<AGENT_COMMAND>` 替换为容器内 Agent 启动命令及参数）：
 
 ```bash
-docker exec -it <CONTAINER_NAME> actrailctl --config /etc/actrail/actraild.conf \
-  launch --name <NAME> -- <AGENT_COMMAND>
+export PATH="/opt/agent:$PATH"
+cd /workspace
+actrailctl --config "$CONF" launch --name <NAME> \
+  --host-ebpf required --seccomp-notify disabled -- <AGENT_COMMAND>
 ```
 
 执行任务后，在宿主机的 `actrailweb` 或 `actrailviewer` 中按名称打开 Trace，查看进程、命令、文件、网络与退出状态。需要观测容器内已有进程时，也可在宿主机通过 `actrailctl track-add` 附着对应进程。
@@ -544,15 +553,16 @@ docker exec -it <CONTAINER_NAME> actrailctl --config /etc/actrail/actraild.conf 
 
 以 Kata 虚机容器为例，Agent 运行在 Guest 内的工作负载容器中，`actraild` 与本地存储位于 Guest。
 
-在虚拟机工作负载容器内启动受观测 Agent（将 `<NAME>` 与 `<AGENT_COMMAND>` 替换为本次 Trace 名称与 Agent 启动命令）：
+沿用[虚机容器部署](../deploy_guide/virtual_container.md)中已定义 `actrail_ctl` 的 **容器 actrail 用户终端**，将 `<NAME>` 与 `<AGENT_COMMAND>` 替换为本次 Trace 名称与 Agent 启动命令：
 
 ```bash
-/opt/actrail/bin/actrail-launch --name <NAME> -- <AGENT_COMMAND>
+actrail_ctl launch --name <NAME> \
+  --host-ebpf required --seccomp-notify disabled --exit-settle -- <AGENT_COMMAND>
 ```
 
 查看观测数据时有两种方式：
 
-- **Guest 本地查看**：在虚拟机存续期间，在 Guest 内使用 `actrailviewer` 查询本次轨迹。
+- **Guest 本地查看**：在虚拟机存续期间，在 Guest 内使用 `actrailviewer` 查询本次轨迹（需先安装同版本程序及其运行库）。
 - **宿主机汇总查看**：启用 `otel-http` 并配置 OTLP/HTTP 端点后，Guest 内的 Trace 可经 CNI 网络或 VSOCK 通道外送至宿主机 Collector，随后在宿主机 Collector 输出或下游观测系统中按 Trace 名称核对行为与退出记录。
 
 ## 命令参考

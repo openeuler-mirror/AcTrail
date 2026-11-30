@@ -66,19 +66,6 @@
 │       │   └── [x] security_model.md # 安全边界说明
 │       ├── [x] getting-started/ # 入门指南
 │       │   └── [x] quickstart.md # 首次运行指南
-│       ├── [x] guide/ # 用户指南
-│       │   ├── [x] _toc.yaml # 用户指南目录配置
-│       │   ├── [x] introduce.md # 产品介绍
-│       │   ├── [x] deployguide/ # 安装部署指南
-│       │   │   ├── [x] choose_a_mode.md # 部署方式选择
-│       │   │   ├── [x] docker.md # Docker 部署
-│       │   │   ├── [x] host.md # 主机部署
-│       │   │   ├── [x] kata.md # Kata 部署
-│       │   │   └── [x] troubleshooting.md # 常见问题和故障排查
-│       │   └── [x] user_guide/ # 用户使用手册
-│       │       ├── [x] pictures/ # 使用介绍截图资源
-│       │       ├── [x] user_guide.md # AcTrail 使用介绍
-│       │       └── [x] extended_features.md # AcTrail 扩展功能使用介绍
 │       ├── [x] operations/ # 运维操作指南
 │       │   ├── [x] README.md # 操作导航
 │       │   ├── [x] checkpoint.md # 配置、启动与回滚操作，支持 Btrfs、AgentNS 和 Xiaoo 后端
