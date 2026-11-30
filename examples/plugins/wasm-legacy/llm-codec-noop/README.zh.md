@@ -33,4 +33,4 @@ state=active
 last_error=none
 ```
 
-相关 ABI 说明见 [WASM Core Module ABI](../../../../docs/reference/plugin-api/wasm-core-module.md) 和 [LLM Codec ABI](../../../../docs/reference/plugin-api/llm-codec.md)。
+相关 ABI 说明见 [WASM Core Module ABI](../../../../docs/zh/reference/plugin-api/wasm_core_module.md) 和 [LLM Codec ABI](../../../../docs/zh/reference/plugin-api/llm_codec.md)。

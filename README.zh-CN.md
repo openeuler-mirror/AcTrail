@@ -57,7 +57,7 @@ Agent 可能在修改了错误文件或执行了意外命令后，仍然报告�
 - [ ] 策略与分析插件
 - [ ] `actrail-sb`、`actrail-vsock-gateway`：隔离执行
 
-[平台与构建要求](docs/reference/platform-support.md)
+[平台与构建要求](docs/zh/reference/platform_support.md)
 
 ## 4 安装
 
@@ -159,7 +159,7 @@ sudo actrailweb
 sudo actraild stop
 ```
 
-[CLI 与故障排查](docs/getting-started/quickstart.md)
+[CLI 与故障排查](docs/zh/getting-started/quickstart.md)
 
 ## 6 部署视图
 
@@ -168,18 +168,18 @@ sudo actraild stop
 | 本地开发，以及主机、VM 或容器工作负载 | 需要隔离沙箱的远端工作负载 |
 | ![本地部署](images/readme-deployment-local.svg) | ![远端部署](images/readme-deployment-hand-brain.svg) |
 
-[部署指南](docs/operations/deployment/choose-a-mode.md)
+[部署指南](docs/zh/operations/deployment/choose_a_mode.md)
 
 ## 7 文档
 
 | 主题 | 链接 |
 | --- | --- |
-| 能力 | [概览](docs/concepts/capabilities.md)、[覆盖范围](docs/concepts/collection-observation-checklist.md) |
-| 配置 | [采集](docs/reference/configuration/collection.md) |
-| 运维 | [指南](docs/operations/README.md) |
-| 开发 | [架构](docs/architecture/README.md) |
+| 能力 | [概览](docs/zh/concepts/capabilities.md)、[覆盖范围](docs/zh/concepts/collection_observation_checklist.md) |
+| 配置 | [采集](docs/zh/reference/configuration/collection.md) |
+| 运维 | [指南](docs/zh/operations/README.md) |
+| 开发 | [架构](docs/zh/architecture/README.md) |
 
-[全部文档](docs/README.md)
+[全部文档](docs/zh/README.md)
 
 ## 8 参与贡献
 

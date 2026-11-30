@@ -1,6 +1,6 @@
 # AcTrail host OTel Collector（验收/开发环境）
 
-> 完整部署步骤以 [虚机容器部署](../../../docs/operations/deployment/virtual-container.md) 为准；本页说明该组件的原理、参数和边界。
+> 完整部署步骤以 [虚机容器部署](../../../docs/zh/operations/deployment/virtual_container.md) 为准；本页说明该组件的原理、参数和边界。
 
 本目录提供一个边界明确的主机侧 OpenTelemetry Collector 部署，用于接收 AcTrail 虚机容器 Guest 通过 OTLP/HTTP 导出的 traces。Compose 固定使用官方 `otel/opentelemetry-collector-contrib:0.157.0` 镜像，并启用主机网络、只读根文件系统、非 root 用户、删除全部 capabilities 和 `no-new-privileges`。容器同时设置 384 MiB cgroup 上限、`GOMEMLIMIT=320MiB` Go runtime soft limit、128 PID 上限和有界 Docker JSON 日志轮转。
 
