@@ -1,0 +1,38 @@
+label: AcTrail 用户指南
+isManual: true
+description: AcTrail 介绍、安装部署与使用说明
+sections:
+  - label: 介绍
+    href: ./introduce.md
+  - label: 安装部署
+    sections:
+      - label: 部署方式选择
+        href: ./deploy_guide/choose_a_mode.md
+      - label: 主机部署
+        href: ./deploy_guide/host.md
+      - label: 容器部署
+        href: ./deploy_guide/container.md
+      - label: 虚机容器部署
+        href: ./deploy_guide/virtual_container.md
+      - label: 常见问题和故障排查
+        href: ./deploy_guide/trouble_shooting.md
+  - label: 使用说明
+    sections:
+      - label: 使用介绍
+        href: ./user_guide/user_guide.md
+      - label: 插件管理
+        sections:
+          - label: 管理插件
+            href: ../operations/plugins/manage.md
+          - label: 启用 otel-http
+            href: ../operations/plugins/otel_http.md
+          - label: 启用 otel-jsonl
+            href: ../operations/plugins/otel_jsonl.md
+          - label: 启用 activity-anomaly
+            href: ../operations/plugins/activity_anomaly.md
+      - label: 故障排查
+        sections:
+          - label: 采集结果缺失
+            href: ../operations/troubleshooting/capture.md
+          - label: 插件故障排查
+            href: ../operations/troubleshooting/plugins.md
