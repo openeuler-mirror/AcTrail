@@ -9,6 +9,7 @@ name = "actrailcluster"
 path = "src/bin/actrailcluster.rs"
 
 [dependencies]
+config_export_filter = { path = "../../core/config_export_filter" }
 storage_contracts = { path = "../../contracts/storage" }
 clap = { version = "4.6", features = ["derive"] }
 config_core = { path = "../../core/config" }

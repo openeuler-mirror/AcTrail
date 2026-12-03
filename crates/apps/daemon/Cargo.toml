@@ -30,6 +30,7 @@ collector_event = { path = "../../contracts/collector/event" }
 collector_instance = { path = "../../contracts/collector/instance" }
 control_contract = { path = "../../contracts/control_plane" }
 config_core = { path = "../../core/config" }
+config_export_filter = { path = "../../core/config_export_filter" }
 ebpf_collector = { path = "../../adapters/collectors/ebpf" }
 export_core = { path = "../../export/core" }
 export_factory = { path = "../../export/factory" }

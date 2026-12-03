@@ -15,14 +15,13 @@ impl OperatorConfigInitializer {
         path: &Path,
         mode: Option<InitMode>,
         force: bool,
-        filter: bool,
         patch_paths: &[PathBuf],
     ) -> Result<OperatorConfigInitStatus, String> {
         let existed = path.exists();
         if existed && !force {
-            if filter || mode.is_some() || !patch_paths.is_empty() {
+            if mode.is_some() || !patch_paths.is_empty() {
                 return Err(format!(
-                    "config {} already exists; pass --force to apply --filter, --mode or --patch",
+                    "config {} already exists; pass --force to apply --mode or --patch",
                     path.display()
                 ));
             }
@@ -31,7 +30,7 @@ impl OperatorConfigInitializer {
             OperatorConfig::restrict_runtime_file(path)?;
             return Ok(OperatorConfigInitStatus::ExistingValid);
         }
-        let mut document = DeliveryConfigDocument::defaults(filter)?;
+        let mut document = DeliveryConfigDocument::defaults()?;
         if let Some(mode) = mode {
             document.apply_mode(mode)?;
         }

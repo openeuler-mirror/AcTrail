@@ -4,18 +4,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use clap::{Args as ClapArgs, Parser, Subcommand, ValueEnum};
+use config_export_filter::{CliCommands, CliParser};
 use vsock_gateway::{GatewayAppConfig, GatewayBackend, GatewayBootstrap, GatewayConfigOverrides};
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Parser)]
-#[command(args_conflicts_with_subcommands = true)]
+#[command(name = "actrail-vsock-gateway", args_conflicts_with_subcommands = true)]
 struct Args {
     #[arg(long)]
     config: Option<PathBuf>,
-
     #[command(subcommand)]
-    command: Option<Command>,
+    command: Option<CliCommands<Command>>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -69,15 +69,15 @@ fn main() {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let args = Args::parse();
-    match args.command {
-        Some(Command::Init(init)) => return init.write(),
-        None => {}
+    let args = CliParser::parse_from::<Args>(std::env::args_os(), None)
+        .unwrap_or_else(|error| error.exit());
+    if let Some(Command::Init(init)) = args.command.map(|command| command.0) {
+        return init.write();
     }
     let config_path = args.config.ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
-            "--config is required unless the init subcommand is used",
+            "--config is required to start the gateway",
         )
     })?;
     let config = GatewayAppConfig::load(&config_path)?;

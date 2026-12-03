@@ -1,100 +1,89 @@
 use std::collections::BTreeSet;
-
-use serde::Deserialize;
 use toml::{Table, Value};
 
-/// Immutable delivery and editing selection, validated against an owner-supplied template.
+use crate::policy::{SelectionDocument, SelectionNode};
+
+/// Whitelisted fields validated against an owner-supplied configuration template.
 pub struct ConfigExportFilter {
     paths: BTreeSet<String>,
-    mode: SelectionMode,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SelectionDocument {
-    #[serde(default)]
-    default: SelectionMode,
-    whitelist: Vec<String>,
-    #[serde(default)]
-    blacklist: Vec<String>,
-}
-
-#[derive(Clone, Copy, Default, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum SelectionMode {
-    #[default]
-    Whitelist,
-    Blacklist,
 }
 
 impl ConfigExportFilter {
-    /// Load the release's selection policy. Defaults and field types belong to the caller.
-    pub fn bundled(template: &Value) -> Result<Self, String> {
-        const POLICY: Result<&str, &str> = include!(concat!(env!("OUT_DIR"), "/policy.rs"));
-        let raw = POLICY.map_err(str::to_owned)?;
-        let document: SelectionDocument = toml::from_str(raw)
-            .map_err(|error| format!("invalid config export policy: {error}"))?;
-        let whitelist = Self::validate(template, document.whitelist, "whitelist")?;
-        let blacklist = Self::validate(template, document.blacklist, "blacklist")?;
-        let paths = match document.default {
-            SelectionMode::Whitelist => whitelist,
-            SelectionMode::Blacklist => {
-                let mut paths = BTreeSet::new();
-                Self::collect_leaves(template, "", &mut paths);
-                paths.retain(|path| !blacklist.contains(path));
-                paths
-            }
-        };
-        Ok(Self {
-            paths,
-            mode: document.default,
-        })
+    /// Select editable fields from the daemon configuration whitelist.
+    pub fn for_web(template: &Value) -> Result<Self, String> {
+        let document = SelectionDocument::bundled()?;
+        Self::from_whitelist(template, document.daemon_config()?)
     }
 
-    fn validate(
-        template: &Value,
-        paths: Vec<String>,
-        list: &str,
-    ) -> Result<BTreeSet<String>, String> {
-        let mut seen = BTreeSet::new();
-        for path in paths {
-            if path.split('.').any(|part| {
-                part.is_empty()
-                    || !part
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
-            }) {
-                return Err(format!("invalid config export {list} path: {path:?}"));
-            }
-            if seen.contains(&path) {
-                return Err(format!("duplicate config export {list} path: {path}"));
-            }
-            let value = Self::lookup(template, &path).ok_or_else(|| {
-                format!("config export {list} path has no configuration template value: {path}")
+    /// Select the starting template for CLI presets and patches.
+    pub fn project_defaults(template: Value) -> Result<Value, String> {
+        let document = SelectionDocument::bundled()?;
+        let whitelist = Self::from_whitelist(&template, document.daemon_config()?)?;
+        if document.default.enabled {
+            whitelist.project(&template)
+        } else {
+            Ok(template)
+        }
+    }
+
+    fn from_whitelist(template: &Value, selection: &SelectionNode) -> Result<Self, String> {
+        let mut filter = Self {
+            paths: BTreeSet::new(),
+        };
+        let table = template
+            .as_table()
+            .ok_or("configuration template must be a table")?;
+        filter.collect(table, selection, "")?;
+        Ok(filter)
+    }
+
+    fn collect(
+        &mut self,
+        table: &Table,
+        selection: &SelectionNode,
+        prefix: &str,
+    ) -> Result<(), String> {
+        for name in selection.enabled.as_deref().unwrap_or_default() {
+            let path = Self::field_path(prefix, name)?;
+            let value = table.get(name).ok_or_else(|| {
+                format!("config export whitelist path has no configuration template value: {path}")
             })?;
             if value.is_table() {
                 return Err(format!(
-                    "config export {list} path must select a leaf or a whole array: {path}"
+                    "config export whitelist path must select a leaf or a whole array: {path}"
                 ));
             }
-            seen.insert(path);
+            if self.paths.contains(&path) {
+                return Err(format!("duplicate config export whitelist path: {path}"));
+            }
+            self.paths.insert(path);
         }
-        Ok(seen)
+        for (name, child) in &selection.children {
+            let path = Self::field_path(prefix, name)?;
+            let child_table = table.get(name).and_then(Value::as_table).ok_or_else(|| {
+                format!("config export whitelist path must name a configuration table: {path}")
+            })?;
+            self.collect(child_table, child, &path)?;
+        }
+        Ok(())
     }
 
-    fn collect_leaves(value: &Value, prefix: &str, paths: &mut BTreeSet<String>) {
-        if let Some(table) = value.as_table() {
-            for (key, value) in table {
-                let path = if prefix.is_empty() {
-                    key.clone()
-                } else {
-                    format!("{prefix}.{key}")
-                };
-                Self::collect_leaves(value, &path, paths);
-            }
+    fn field_path(prefix: &str, name: &str) -> Result<String, String> {
+        let path = if prefix.is_empty() {
+            name.to_owned()
         } else {
-            paths.insert(prefix.to_owned());
+            format!("{prefix}.{name}")
+        };
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        {
+            return Err(format!(
+                "invalid config export whitelist field name {name:?} in path {path:?}"
+            ));
         }
+        Ok(path)
     }
 
     pub fn paths(&self) -> impl Iterator<Item = &str> {
@@ -127,7 +116,7 @@ impl ConfigExportFilter {
             };
             if let Some(table) = value.as_table() {
                 let projected = self.project_table(table, &path);
-                if matches!(self.mode, SelectionMode::Blacklist) || !projected.is_empty() {
+                if !projected.is_empty() {
                     selected.insert(key.clone(), Value::Table(projected));
                 }
             } else if self.allows(&path) {

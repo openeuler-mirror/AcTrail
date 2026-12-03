@@ -6,7 +6,7 @@ use toml_edit::{Array, DocumentMut, Item, Value};
 use FieldType::{Boolean, Integer, StringArray, Text, Toml};
 
 pub(super) struct ConfigFields {
-    filter: ConfigExportFilter,
+    whitelist: ConfigExportFilter,
     defaults: DocumentMut,
 }
 
@@ -16,10 +16,13 @@ impl ConfigFields {
         let value: toml::Value = template
             .parse()
             .map_err(|error| format!("parse config defaults failed: {error}"))?;
-        let filter = ConfigExportFilter::bundled(&value)?;
-        let defaults = toml_edit::ser::to_document(&filter.project(&value)?)
+        let whitelist = ConfigExportFilter::for_web(&value)?;
+        let defaults = toml_edit::ser::to_document(&whitelist.project(&value)?)
             .map_err(|error| format!("construct editable config defaults failed: {error}"))?;
-        let fields = Self { filter, defaults };
+        let fields = Self {
+            whitelist,
+            defaults,
+        };
         for spec in fields.specs() {
             spec?;
         }
@@ -27,11 +30,11 @@ impl ConfigFields {
     }
 
     pub(super) fn specs(&self) -> impl Iterator<Item = Result<ConfigField<'_>, String>> {
-        self.filter.paths().map(|key| self.spec(key))
+        self.whitelist.paths().map(|key| self.spec(key))
     }
 
     pub(super) fn spec<'a>(&'a self, key: &'a str) -> Result<ConfigField<'a>, String> {
-        if !self.filter.allows(key) {
+        if !self.whitelist.allows(key) {
             return Err(format!("config field {key} is read-only or unknown"));
         }
         let item = self

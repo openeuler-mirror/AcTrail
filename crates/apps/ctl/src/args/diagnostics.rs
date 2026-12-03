@@ -1,6 +1,6 @@
 //! Application guidance for request-id argument failures.
 
-use clap::error::{ContextKind, ContextValue};
+use clap::error::{ContextKind, ContextValue, ErrorKind};
 
 pub(super) struct ArgumentDiagnostics;
 
@@ -11,15 +11,11 @@ impl ArgumentDiagnostics {
         })
     }
 
-    pub(super) fn exit(mut error: clap::Error, mut command: clap::Command) -> ! {
-        command.build();
-        let request_id_error = match error.get(ContextKind::InvalidArg) {
-            Some(ContextValue::String(argument)) => command.get_arguments().any(|defined| {
-                defined.get_id() == "request_id" && defined.to_string() == *argument
-            }),
-            _ => false,
-        };
-        if request_id_error {
+    pub(super) fn exit(mut error: clap::Error) -> ! {
+        if error.kind() != ErrorKind::UnknownArgument
+            && matches!(error.get(ContextKind::InvalidArg), Some(ContextValue::String(argument))
+            if argument.split_ascii_whitespace().next() == Some("--request-id"))
+        {
             error.insert(ContextKind::Suggested, ContextValue::StyledStrs(vec![
                 "--request-id requires an unsigned decimal integer in 0..=18446744073709551615; usage: actrailctl --request-id <ID> doctor".into(),
             ]));
