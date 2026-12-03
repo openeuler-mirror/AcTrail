@@ -136,15 +136,13 @@ Cluster 列表、metadata 和路由使用持久化 `trace_uid`。UID 中的 `/` 
 
 | 项目 | 约定 |
 |---|---|
-| 策略来源 | `crates/core/config_export_filter/allowlist.toml`，与 `actrailctl init --filter` 共用 |
-| `default = "whitelist"` | 选择 `whitelist` 列表，作为默认模式 |
-| `default = "blacklist"` | 从完整默认文档中排除 `blacklist` 叶子字段 |
-| 数组 | 整体选择，白名单与黑名单各自独立校验 |
-| 生效时机 | 策略随编译嵌入，调整后重新构建 |
-| 启动校验 | 使用模块默认配置模板校验路径，未知路径、列表内重复路径或非法模式导致启动失败 |
-| 策略文件读取失败 | 构建时记录错误，使用配置编辑器时报错 |
+| 策略来源 | `crates/core/config_export_filter/whitelist.toml` |
+| 可编辑字段 | 读取和保存使用 `actraild.config` 选定的字段，键为完整点分路径 |
+| 数组 | 按字段路径整体选择 |
+| 生效时机 | 白名单随 `actrailweb` 编译。修改后重新构建并部署 |
+| 编辑器初始化 | 根据模块默认模板校验每条白名单路径的格式、唯一性和目标。路径须指向叶子值或整个数组 |
 
-普通 `actrailctl init` 导出完整配置，`--filter` 启用筛选。字段集合在 Web 启动后保持固定。
+字段集合在 Web 启动后保持固定。
 
 ### 读取配置
 

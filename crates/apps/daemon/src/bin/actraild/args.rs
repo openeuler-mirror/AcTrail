@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
 use config_core::daemon::DEFAULT_OPERATOR_CONFIG_PATH;
+use config_export_filter::{CliCommands, CliParser};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AcTraildCommand {
@@ -52,14 +53,18 @@ pub enum PluginCommand {
 }
 
 pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<AcTraildCommand, String> {
-    let cli = AcTraildCli::try_parse_from(std::iter::once("actraild".to_string()).chain(args))
-        .unwrap_or_else(|error| error.exit());
-    cli.into_command()
+    let argv = std::iter::once(DAEMON_PROGRAM.to_owned()).chain(args);
+    let cli = CliParser::parse_from::<AcTraildCli>(argv, None).unwrap_or_else(|error| error.exit());
+    cli.command
+        .0
+        .into_command(cli.config_path.unwrap_or_else(default_config_path))
 }
+
+const DAEMON_PROGRAM: &str = "actraild";
 
 #[derive(Clone, Debug, Parser)]
 #[command(
-    name = "actraild",
+    name = DAEMON_PROGRAM,
     about = "Run and supervise the AcTrail daemon",
     version = env!("CARGO_PKG_VERSION")
 )]
@@ -73,14 +78,7 @@ struct AcTraildCli {
     config_path: Option<PathBuf>,
 
     #[command(subcommand)]
-    command: AcTraildCommandArgs,
-}
-
-impl AcTraildCli {
-    fn into_command(self) -> Result<AcTraildCommand, String> {
-        let config_path = self.config_path.unwrap_or_else(default_config_path);
-        self.command.into_command(config_path)
-    }
+    command: CliCommands<AcTraildCommandArgs>,
 }
 
 #[derive(Clone, Debug, Subcommand)]
@@ -118,12 +116,12 @@ impl AcTraildCommandArgs {
 #[derive(Clone, Debug, Args)]
 struct PluginArgs {
     #[command(subcommand)]
-    command: PluginCommandArgs,
+    command: CliCommands<PluginCommandArgs>,
 }
 
 impl PluginArgs {
     fn into_command(self) -> PluginCommand {
-        self.command.into_command()
+        self.command.0.into_command()
     }
 }
 
@@ -181,7 +179,7 @@ struct PluginLoadArgs {
     #[arg(long = "instance", value_name = "ID")]
     instance_id: String,
 
-    #[arg(long = "grant", value_name = "CAPABILITY:VALUE")]
+    #[arg(long = "grant", value_name = "CAPABILITY[:VALUE]")]
     host_grants: Vec<String>,
 
     #[arg(long = "persist")]

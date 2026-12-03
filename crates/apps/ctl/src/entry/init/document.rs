@@ -16,15 +16,11 @@ pub(super) struct DeliveryConfigDocument {
 }
 
 impl DeliveryConfigDocument {
-    pub(super) fn defaults(filter: bool) -> Result<Self, String> {
+    pub(super) fn defaults() -> Result<Self, String> {
         let template = OperatorConfig::default_hierarchical_template()?;
         let defaults = toml::from_str(&template)
             .map_err(|error| format!("parse default operator config: {error}"))?;
-        let value = if filter {
-            ConfigExportFilter::bundled(&defaults)?.project(&defaults)?
-        } else {
-            defaults
-        };
+        let value = ConfigExportFilter::project_defaults(defaults)?;
         Ok(Self { value })
     }
 

@@ -32,7 +32,5 @@ sections:
             href: ../operations/plugins/activity_anomaly.md
       - label: 故障排查
         sections:
-          - label: 采集结果缺失
-            href: ../operations/troubleshooting/capture.md
           - label: 插件故障排查
             href: ../operations/troubleshooting/plugins.md
