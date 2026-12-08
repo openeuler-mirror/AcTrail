@@ -21,7 +21,7 @@ pub use alert_contract::{
     AlertSeverity, AlertStoreError, AlertStoreErrorKind, AlertView,
 };
 pub use backend::{
-    SemanticActionChildPage, SemanticActionChildPageQuery, SemanticActionChildRow,
+    ActionSummary, SemanticActionChildPage, SemanticActionChildPageQuery, SemanticActionChildRow,
     SemanticActionDisplayPathEntry, SemanticActionDisplayRootChildPage,
     SemanticActionDisplayRootChildRow, SemanticActionSummary, SemanticActionTraceRevision,
     StorageBackend, StorageOpenMode, TlsFlowDiagnostic,

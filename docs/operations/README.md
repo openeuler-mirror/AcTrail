@@ -13,6 +13,7 @@
 - [生成和维护 daemon 配置](daemon/configure.md)
 - [启动、停止和检查 daemon](daemon/start-stop.md)
 - [查看和导出 trace](daemon/inspect-traces.md)
+- [启用和查看 Agent 行为模型](behavior-analysis.md)
 - [配置Agent 执行停滞告警与时间线](idle-detection.md)
 - [管理插件](plugins/manage.md)
 

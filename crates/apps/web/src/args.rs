@@ -8,6 +8,13 @@ use config_core::daemon::{DEFAULT_OPERATOR_CONFIG_PATH, OperatorConfig, WebAlert
 use storage_factory::StorageConfig;
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct FsmWebConfig {
+    pub enabled: bool,
+    pub db_path: PathBuf,
+    pub control_socket: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct WebConfig {
     pub storage: StorageConfig,
     pub cluster_root: Option<PathBuf>,
@@ -16,6 +23,7 @@ pub struct WebConfig {
     pub alerts: WebAlertsConfig,
     pub operator_config_path: Option<PathBuf>,
     pub operator_config: Option<OperatorConfig>,
+    pub fsm: Option<FsmWebConfig>,
 }
 
 const HELP_FLAG_SHORT: &str = "-h";
@@ -34,6 +42,7 @@ Usage:
 Options:
   --config <PATH>                   Operator config path; defaults to /etc/actrail/actraild.conf
   --storage-path <PATH>             Storage path when no operator config is used
+  --fsm-db <PATH>                   FSM model database when no operator config is used
   --cluster-root <PATH>             Cluster center root directory; defaults to [cluster.center].root_dir
   --addr <ADDR>                     Listen address or operator config override
   --port <PORT>                     Listen port or operator config override
@@ -61,6 +70,18 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<WebConfig, S
         .as_ref()
         .map(|config| config.alerts)
         .unwrap_or_default();
+    let fsm = if let Some(path) = flags.get("--fsm-db") {
+        if path.is_empty() {
+            return Err("--fsm-db must not be empty".to_string());
+        }
+        Some(FsmWebConfig {
+            enabled: true,
+            db_path: PathBuf::from(path),
+            control_socket: None,
+        })
+    } else {
+        config.as_ref().and_then(|config| config.fsm.clone())
+    };
     let operator_config = config
         .as_ref()
         .and_then(|config| config.operator_config.clone())
@@ -81,6 +102,7 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<WebConfig, S
             .as_ref()
             .and_then(|config| config.operator_config_path.clone()),
         operator_config,
+        fsm,
     })
 }
 
@@ -118,6 +140,7 @@ fn parse_flags(
             flag.as_str(),
             "--config"
                 | "--storage-path"
+                | "--fsm-db"
                 | "--cluster-root"
                 | "--addr"
                 | "--port"
@@ -134,6 +157,11 @@ fn parse_flags(
 
 fn load_config(path: &Path) -> Result<WebConfig, String> {
     let config = OperatorConfig::load(path)?;
+    let fsm = Some(FsmWebConfig {
+        enabled: config.fsm.enabled,
+        db_path: config.fsm.db_path.clone(),
+        control_socket: Some(config.socket_path.clone()),
+    });
     Ok(WebConfig {
         storage: config.storage.clone(),
         cluster_root: None,
@@ -142,6 +170,7 @@ fn load_config(path: &Path) -> Result<WebConfig, String> {
         alerts: config.web.alerts,
         operator_config_path: Some(path.to_path_buf()),
         operator_config: Some(config),
+        fsm,
     })
 }
 

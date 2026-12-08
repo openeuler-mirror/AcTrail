@@ -1,12 +1,17 @@
 <template>
   <article class="metric-card">
-    <span>{{ label }}</span>
+    <div class="metric-label">
+      <span>{{ label }}</span>
+      <Hint v-if="hint" :text="hint" :label="label" />
+    </div>
     <strong>{{ value }}</strong>
     <small v-if="detail">{{ detail }}</small>
   </article>
 </template>
 
 <script setup>
+import Hint from '../../../components/Hint.vue';
+
 defineProps({
   label: {
     type: String,
@@ -17,6 +22,10 @@ defineProps({
     required: true,
   },
   detail: {
+    type: String,
+    default: '',
+  },
+  hint: {
     type: String,
     default: '',
   },
@@ -36,6 +45,14 @@ defineProps({
   border-radius: var(--ui-radius-sm);
   background: var(--ui-surface-strong);
   box-shadow: var(--ui-shadow);
+}
+
+.metric-label {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-xs);
+  color: var(--ui-muted);
+  font-size: var(--ui-font-sm);
 }
 
 .metric-card span {

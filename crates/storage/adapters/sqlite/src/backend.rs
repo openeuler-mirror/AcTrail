@@ -24,11 +24,11 @@ use semantic_action::{
     SemanticActionWriteStore,
 };
 use storage_core::{
-    PayloadSegmentQuery, RetentionCandidate, SemanticActionChildPage, SemanticActionChildPageQuery,
-    SemanticActionChildRow, SemanticActionDisplayRootChildPage, SemanticActionDisplayRootChildRow,
-    SemanticActionSummary, SemanticActionTraceRevision, SnapshotView, StorageBackend, StorageError,
-    StorageTransaction, TlsFlowDiagnostic, TraceFilter, TraceLease, TraceLeasePurpose,
-    TraceTombstone,
+    ActionSummary, PayloadSegmentQuery, RetentionCandidate, SemanticActionChildPage,
+    SemanticActionChildPageQuery, SemanticActionChildRow, SemanticActionDisplayRootChildPage,
+    SemanticActionDisplayRootChildRow, SemanticActionSummary, SemanticActionTraceRevision,
+    SnapshotView, StorageBackend, StorageError, StorageTransaction, TlsFlowDiagnostic, TraceFilter,
+    TraceLease, TraceLeasePurpose, TraceTombstone,
 };
 use store_read_contract::diagnostics::DiagnosticReadStore;
 use store_read_contract::events::EventReadStore;
@@ -682,6 +682,10 @@ impl StorageBackend for SqliteStorage {
     ) -> Result<Vec<SemanticAction>, StorageError> {
         semantic_action::SemanticActionReadStore::list_semantic_actions(self, trace_id)
             .map_err(StorageError::from)
+    }
+
+    fn list_action_summaries(&self, trace_id: TraceId) -> Result<Vec<ActionSummary>, StorageError> {
+        SqliteStorage::list_action_summaries(self, trace_id).map_err(StorageError::from)
     }
 
     fn semantic_actions_page(

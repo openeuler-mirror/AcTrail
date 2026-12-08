@@ -9,11 +9,11 @@ use std::time::Duration;
 use config_core::daemon::{
     AccessControlConfig, AgentInvocationConfig, AlertForwardingConfig, ApplicationProtocolConfig,
     CommandControlConfig, DiagnosticLogLevel, EbpfCollectorConfig, EnforcementConfig,
-    FileObservationConfig, HandObservationConfig, IdleDetectionConfig, NetworkControlConfig,
-    PayloadConfig, PluginAlertRuntimeConfig, ProcessSeccompConfig, SandboxAlertsConfig,
-    SandboxAlertsSynchronousConfig, SandboxEvidenceConfig, SandboxEvidenceSynchronousConfig,
-    SeccompNotifyConfig, SemanticRetentionConfig, StorageRetentionConfig, TraceFinalizationConfig,
-    WorkloadDiagnosticsConfig,
+    FileObservationConfig, FsmConfig, HandObservationConfig, IdleDetectionConfig,
+    NetworkControlConfig, PayloadConfig, PluginAlertRuntimeConfig, ProcessSeccompConfig,
+    SandboxAlertsConfig, SandboxAlertsSynchronousConfig, SandboxEvidenceConfig,
+    SandboxEvidenceSynchronousConfig, SeccompNotifyConfig, SemanticRetentionConfig,
+    StorageRetentionConfig, TraceFinalizationConfig, WorkloadDiagnosticsConfig,
 };
 use config_core::provider_rules::ProviderRuleSetConfig;
 use control_contract::command::PluginLoadCommand;
@@ -81,6 +81,7 @@ impl LocalDaemonServer {
         agent_invocation: AgentInvocationConfig,
         semantic_retention: SemanticRetentionConfig,
         idle_detection: IdleDetectionConfig,
+        fsm_config: FsmConfig,
         file_observation: FileObservationConfig,
         application_protocol: ApplicationProtocolConfig,
         resource_metrics: resource_profiling::ResourceProfilingConfig,
@@ -109,6 +110,7 @@ impl LocalDaemonServer {
             agent_invocation,
             semantic_retention,
             idle_detection,
+            fsm_config,
             file_observation,
             application_protocol,
             resource_metrics,
@@ -154,6 +156,7 @@ impl LocalDaemonServer {
         agent_invocation: AgentInvocationConfig,
         semantic_retention: SemanticRetentionConfig,
         idle_detection: IdleDetectionConfig,
+        fsm_config: FsmConfig,
         file_observation: FileObservationConfig,
         application_protocol: ApplicationProtocolConfig,
         resource_metrics: resource_profiling::ResourceProfilingConfig,
@@ -183,6 +186,7 @@ impl LocalDaemonServer {
             agent_invocation,
             semantic_retention,
             idle_detection,
+            fsm_config,
             file_observation,
             application_protocol,
             resource_metrics,

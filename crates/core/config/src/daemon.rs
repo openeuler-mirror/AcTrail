@@ -21,6 +21,8 @@ mod command;
 mod enforcement;
 #[path = "daemon/observation/file.rs"]
 mod file_observation;
+#[path = "daemon/fsm.rs"]
+mod fsm;
 #[path = "daemon/logging/config.rs"]
 mod logging;
 #[path = "daemon/network.rs"]
@@ -91,6 +93,7 @@ pub use file_observation::{
     FileObservationConfig, FileRawEventRetention, FileTtyObservationConfig,
     FsEnumerateObservationConfig,
 };
+pub use fsm::{DEFAULT_FSM_DB_PATH, FsmConfig, FsmRebuildPolicy};
 pub use idle_detector::IdleDetectionConfig;
 pub use logging::{
     DEFAULT_WORKLOAD_DIAGNOSTICS_ENABLED, DEFAULT_WORKLOAD_DIAGNOSTICS_INTERVAL_MS,

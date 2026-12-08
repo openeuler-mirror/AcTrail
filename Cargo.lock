@@ -536,6 +536,7 @@ checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
 name = "config_core"
 version = "0.9.0"
 dependencies = [
+ "fsm_monitor",
  "idle_detector",
  "model_core",
  "payload_capability",
@@ -775,6 +776,8 @@ dependencies = [
  "ebpf_collector",
  "export_core",
  "export_factory",
+ "fsm_monitor",
+ "fsm_sqlite",
  "gateway_ingest_runtime",
  "getrandom 0.3.4",
  "idle_detector",
@@ -1081,6 +1084,28 @@ checksum = "e076045bb43dac435333ed5f04caf35c7463631d0dae2deb2638d94dd0a5b872"
 dependencies = [
  "lazy_static",
  "num",
+]
+
+[[package]]
+name = "fsm_monitor"
+version = "0.9.0"
+dependencies = [
+ "model_core",
+ "semantic_action",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "fsm_sqlite"
+version = "0.9.0"
+dependencies = [
+ "fsm_monitor",
+ "rusqlite",
+ "semantic_action",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -3568,6 +3593,8 @@ version = "0.9.0"
 dependencies = [
  "clap",
  "config_core",
+ "fsm_monitor",
+ "fsm_sqlite",
  "json_graph_export",
  "model_core",
  "otel_export",
@@ -4017,6 +4044,8 @@ dependencies = [
  "config_core",
  "control_contract",
  "flate2",
+ "fsm_monitor",
+ "fsm_sqlite",
  "model_core",
  "plugin_system",
  "resource_profiling",
@@ -4027,6 +4056,7 @@ dependencies = [
  "sqlite_storage",
  "storage_core",
  "storage_factory",
+ "tempfile",
  "toml",
  "uds_control_client",
 ]

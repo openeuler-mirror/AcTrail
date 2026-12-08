@@ -11,6 +11,7 @@ pub(crate) mod control_runtime;
 #[path = "services/logging/diagnostic.rs"]
 pub(crate) mod diagnostic_logging;
 pub(crate) mod enforcement;
+pub(crate) mod fsm;
 #[path = "services/identity/service.rs"]
 pub(crate) mod identity;
 pub(crate) mod live;

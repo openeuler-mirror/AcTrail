@@ -6,8 +6,9 @@ use std::time::{Duration, SystemTime};
 
 use control_contract::command::{ControlCommand, TrackAddCommand};
 use control_contract::reply::{
-    ControlError, ControlReply, DoctorReply, LaunchTlsPlanReply, PluginCommandReply,
-    PluginConfigReply, PluginConfigValidationReply, TraceListItem, TrackAddReply,
+    ControlError, ControlReply, DoctorReply, FsmRebuildReply, LaunchTlsPlanReply,
+    PluginCommandReply, PluginConfigReply, PluginConfigValidationReply, TraceListItem,
+    TrackAddReply,
 };
 use control_contract::selector::TraceSelector;
 use model_core::ids::{ProfileName, RequestId};
@@ -24,6 +25,7 @@ use crate::services::sandbox_plugins::{SandboxPluginManager, SandboxPluginRouteS
 
 pub trait AttachService {
     fn host_pid_for_process(&self, process: ProcessIdentity) -> Result<u32, ControlError>;
+    fn fsm(&self) -> Option<std::sync::Arc<crate::services::fsm::FsmService>>;
     fn resolve_launch_permissions(
         &mut self,
         command: &control_contract::command::ResolveLaunchPermissionsCommand,
@@ -508,6 +510,15 @@ where
                 loaded_policy_plugins: self.wiring.loaded_policy_plugins.clone(),
                 storage_ready: self.wiring.storage_ready,
             })),
+            ControlCommand::FsmRebuild(_) => {
+                let Some(fsm) = self.wiring.attach_service.fsm() else {
+                    return Err(ControlError::new("fsm_disabled", "FSM is disabled"));
+                };
+                let state = fsm
+                    .request_rebuild()
+                    .map_err(|message| ControlError::new("fsm_rebuild", message))?;
+                Ok(ControlReply::FsmRebuild(FsmRebuildReply { state }))
+            }
             ControlCommand::ReportTurnLifecycle(command) => {
                 if self
                     .wiring
@@ -719,6 +730,13 @@ where
                 self.authorize_trace_owner(peer, command.trace_id)
             }
             ControlCommand::ListTraces(_) | ControlCommand::Doctor(_) => Ok(()),
+            ControlCommand::FsmRebuild(_) => {
+                if peer.is_trusted_host_root() {
+                    Ok(())
+                } else {
+                    Err(peer_error("fsm administration requires a host root peer"))
+                }
+            }
             ControlCommand::PluginList(_)
             | ControlCommand::PluginStatus(_)
             | ControlCommand::PluginLoad(_)
@@ -800,6 +818,7 @@ fn control_command_name(command: &ControlCommand) -> &'static str {
         ControlCommand::TrackRemove(_) => "track_remove",
         ControlCommand::ListTraces(_) => "list_traces",
         ControlCommand::Doctor(_) => "doctor",
+        ControlCommand::FsmRebuild(_) => "fsm_rebuild",
         ControlCommand::ReportTurnLifecycle(_) => "report_turn_lifecycle",
         ControlCommand::ReportUserInteraction(_) => "report_user_interaction",
         ControlCommand::ReportSessionClosed(_) => "report_session_closed",

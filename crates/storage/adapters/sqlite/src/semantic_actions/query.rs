@@ -4,10 +4,12 @@ use model_core::ids::TraceId;
 use rusqlite::params_from_iter;
 use rusqlite::types::Value;
 use semantic_action::{SemanticAction, SemanticActionLink, SemanticActionStoreError};
+use storage_core::ActionSummary;
 
 use crate::SqliteStorage;
+use crate::records::decode_time;
 use crate::semantic_actions::codebook::sqlite::{
-    action_kind_code_from_str, link_role_code_from_str,
+    action_kind_code_from_str, decode_kind, decode_status, link_role_code_from_str,
 };
 use crate::semantic_actions::store::{
     ACTION_SELECT_COLUMNS, ActionReadHydrator, LINK_SELECT_COLUMNS, action_cold_field_join,
@@ -15,6 +17,64 @@ use crate::semantic_actions::store::{
 };
 
 impl SqliteStorage {
+    /// Lean projection used by behavioural analysis (FSM training/reports).
+    ///
+    /// Skips attribute cold fields, links and evidence decoding; callers only
+    /// need kind, title, status and start time.
+    pub fn list_action_summaries(
+        &self,
+        trace_id: TraceId,
+    ) -> Result<Vec<ActionSummary>, SemanticActionStoreError> {
+        if self.is_purged(trace_id) {
+            return Err(SemanticActionStoreError::new(
+                "list_action_summaries",
+                "trace has been purged",
+            ));
+        }
+        let connection = self.connection().borrow();
+        let mut statement = connection
+            .prepare(
+                "SELECT ids.action_id AS action_id,
+                        action.kind_code,
+                        COALESCE(action_state.failure_title, action.title) AS title,
+                        action.start_time,
+                        action_state.status_code
+                 FROM semantic_actions action
+                 JOIN semantic_action_ids ids
+                   ON ids.action_key = action.action_key
+                 JOIN semantic_action_state action_state
+                   ON action_state.action_key = action.action_key
+                 WHERE action.trace_id = ?1
+                   AND action.action_valid_code = 1
+                 ORDER BY action.start_time ASC, action.action_key ASC",
+            )
+            .map_err(|error| {
+                SemanticActionStoreError::new("prepare_list_action_summaries", error.to_string())
+            })?;
+        let rows = statement
+            .query_map(rusqlite::params![trace_id.get()], |row| {
+                let kind_code: i64 = row.get("kind_code")?;
+                let status_code: i64 = row.get("status_code")?;
+                Ok(ActionSummary {
+                    action_id: row.get("action_id")?,
+                    kind: decode_kind(kind_code)?,
+                    title: row.get::<_, Option<String>>("title")?.unwrap_or_default(),
+                    status: decode_status(status_code)?,
+                    start_time: decode_time(row.get("start_time")?),
+                })
+            })
+            .map_err(|error| {
+                SemanticActionStoreError::new("query_list_action_summaries", error.to_string())
+            })?;
+        let mut summaries = Vec::new();
+        for row in rows {
+            summaries.push(row.map_err(|error| {
+                SemanticActionStoreError::new("map_list_action_summaries", error.to_string())
+            })?);
+        }
+        Ok(summaries)
+    }
+
     pub fn semantic_actions_matching_kinds(
         &self,
         trace_id: TraceId,

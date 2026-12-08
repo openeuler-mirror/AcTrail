@@ -65,6 +65,9 @@ pub fn format_reply(reply: &ControlReply) -> String {
             reply.loaded_policy_plugins.join(","),
             reply.storage_ready
         ),
+        ControlReply::FsmRebuild(reply) => {
+            format!("fsm rebuild {}", reply.state.as_str())
+        }
         ControlReply::TurnLifecycleRecorded => "turn lifecycle recorded".to_string(),
         ControlReply::UserInteractionRecorded => "user interaction recorded".to_string(),
         ControlReply::WorkLifecycleRecorded => "work lifecycle recorded".to_string(),

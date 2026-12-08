@@ -69,6 +69,7 @@
 │   │   └── [x] quickstart.md # 首次运行指南
 │   ├── [x] operations/ # 运维操作指南
 │   │   ├── [x] README.md # 操作导航
+│   │   ├── [x] behavior-analysis.md # Agent 行为模型操作
 │   │   ├── [x] daemon/ # 守护进程操作
 │   │   │   ├── [x] configure.md # 配置操作
 │   │   │   ├── [x] inspect-traces.md # 观测记录查询与导出

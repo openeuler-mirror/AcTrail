@@ -26,6 +26,8 @@ config_core = { path = "../../core/config" }
 ebpf_collector = { path = "../../adapters/collectors/ebpf" }
 export_core = { path = "../../export/core" }
 export_factory = { path = "../../export/factory" }
+fsm_monitor = { path = "../../core/fsm_monitor" }
+fsm_sqlite = { path = "../../storage/adapters/fsm_sqlite" }
 getrandom = "0.3"
 ingest_runtime = { path = "../../core/ingest_runtime" }
 agent_lifecycle_contract = { path = "../../contracts/agent_lifecycle" }

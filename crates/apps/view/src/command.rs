@@ -7,6 +7,8 @@ use config_core::daemon::DEFAULT_OPERATOR_CONFIG_PATH;
 use model_core::ids::TraceId;
 use model_core::payload::{PayloadDirection, PayloadSegmentId};
 
+use crate::fsm::{FsmCommandArgs, FsmInvocation};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StorageCommand {
     HostResources,
@@ -48,6 +50,12 @@ pub struct ViewInvocation {
     pub action_kinds: Vec<String>,
 }
 
+#[derive(Clone, Debug)]
+pub enum ViewRequest {
+    Storage(ViewInvocation),
+    Fsm(FsmInvocation),
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PayloadFormat {
     Text,
@@ -60,7 +68,7 @@ pub enum OutputFormat {
     Json,
 }
 
-pub fn parse_invocation(args: impl IntoIterator<Item = String>) -> Result<ViewInvocation, String> {
+pub fn parse_invocation(args: impl IntoIterator<Item = String>) -> Result<ViewRequest, String> {
     let cli = ViewerCli::try_parse_from(std::iter::once("actrailviewer".to_string()).chain(args))
         .unwrap_or_else(|error| error.exit());
     cli.into_invocation()
@@ -96,30 +104,42 @@ struct ViewerCli {
 }
 
 impl ViewerCli {
-    fn into_invocation(self) -> Result<ViewInvocation, String> {
-        Ok(ViewInvocation {
-            resource_query: match &self.command {
+    fn into_invocation(self) -> Result<ViewRequest, String> {
+        let command = match self.command {
+            Some(ViewerCommandArgs::Fsm(args)) => {
+                return Ok(ViewRequest::Fsm(FsmInvocation {
+                    command: args.command,
+                    fsm_db: args.fsm_db,
+                    config_path: self.config_path,
+                    storage_path: self.storage_path,
+                    storage_config_path: self.storage_config_path,
+                    output_format: self.output_format,
+                }));
+            }
+            other => other,
+        };
+        Ok(ViewRequest::Storage(ViewInvocation {
+            resource_query: match &command {
                 Some(ViewerCommandArgs::HostResources(args)) => Some(args.query()?),
                 Some(ViewerCommandArgs::WorkloadResources(args)) => Some(args.query()),
                 _ => None,
             },
-            command: self
-                .command
+            command: command
                 .as_ref()
                 .map(StorageCommand::from)
                 .unwrap_or(StorageCommand::Summary),
             config_path: self.config_path,
             storage_config_path: self.storage_config_path,
             storage_path: self.storage_path,
-            output_path: export_output_path(&self.command),
+            output_path: export_output_path(&command),
             output_format: self.output_format,
-            trace_id: trace_id_for_command(&self.command),
-            row_limit: row_limit_for_command(&self.command)?,
-            payload_direction: payload_direction_for_command(&self.command),
-            payload_segment_id: payload_segment_id_for_command(&self.command),
-            payload_format: payload_format_for_command(&self.command),
-            action_kinds: action_kinds_for_command(&self.command),
-        })
+            trace_id: trace_id_for_command(&command),
+            row_limit: row_limit_for_command(&command)?,
+            payload_direction: payload_direction_for_command(&command),
+            payload_segment_id: payload_segment_id_for_command(&command),
+            payload_format: payload_format_for_command(&command),
+            action_kinds: action_kinds_for_command(&command),
+        }))
     }
 }
 
@@ -151,6 +171,8 @@ enum ViewerCommandArgs {
     ExportJson(ExportJsonArgs),
     #[command(about = "Export one trace as OpenTelemetry OTLP JSON")]
     ExportOtel(ExportJsonArgs),
+    #[command(about = "Finite-state machine analysis over stored traces")]
+    Fsm(FsmCommandArgs),
 }
 
 impl From<&ViewerCommandArgs> for StorageCommand {
@@ -170,6 +192,9 @@ impl From<&ViewerCommandArgs> for StorageCommand {
             ViewerCommandArgs::TlsFlow(_) => Self::TlsFlow,
             ViewerCommandArgs::ExportJson(_) => Self::ExportJson,
             ViewerCommandArgs::ExportOtel(_) => Self::ExportOtel,
+            ViewerCommandArgs::Fsm(_) => {
+                unreachable!("fsm commands are dispatched separately")
+            }
         }
     }
 }
@@ -283,9 +308,10 @@ fn trace_id_for_command(command: &Option<ViewerCommandArgs>) -> Option<TraceId> 
         Some(ViewerCommandArgs::ExportJson(args)) | Some(ViewerCommandArgs::ExportOtel(args)) => {
             args.trace.trace_id
         }
-        Some(ViewerCommandArgs::Traces(_)) | Some(ViewerCommandArgs::HostResources(_)) | None => {
-            None
-        }
+        Some(ViewerCommandArgs::Traces(_))
+        | Some(ViewerCommandArgs::HostResources(_))
+        | Some(ViewerCommandArgs::Fsm(_))
+        | None => None,
     }
 }
 
@@ -304,6 +330,7 @@ fn row_limit_for_command(command: &Option<ViewerCommandArgs>) -> Result<Option<R
         | Some(ViewerCommandArgs::TlsFlow(_))
         | Some(ViewerCommandArgs::ExportJson(_))
         | Some(ViewerCommandArgs::ExportOtel(_))
+        | Some(ViewerCommandArgs::Fsm(_))
         | None => Ok(None),
         Some(ViewerCommandArgs::Payload(_)) => Ok(None),
     }

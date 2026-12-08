@@ -68,6 +68,8 @@ mod alert_forwarding;
 mod app;
 #[path = "document/base/document.rs"]
 mod base;
+#[path = "document/behavior_analysis.rs"]
+mod behavior_analysis;
 #[path = "document/cluster.rs"]
 mod cluster;
 #[path = "document/command.rs"]
@@ -98,6 +100,7 @@ mod semantic;
 use alert_forwarding::*;
 use app::*;
 use base::*;
+use behavior_analysis::*;
 use cluster::*;
 use command::*;
 use file::*;
@@ -133,6 +136,8 @@ pub(super) struct OperatorDocument {
     agent_invocation: AgentInvocationDocument,
     semantic_retention: SemanticRetentionDocument,
     idle_detection: IdleDetectionDocument,
+    #[serde(alias = "fsm")]
+    behavior_analysis: BehaviorAnalysisDocument,
     file_observation: FileObservationDocument,
     application: ApplicationDocument,
     resource_profiling: toml::Table,
@@ -165,6 +170,7 @@ impl Default for OperatorDocument {
             agent_invocation: AgentInvocationDocument::default(),
             semantic_retention: SemanticRetentionDocument::default(),
             idle_detection: IdleDetectionDocument::default(),
+            behavior_analysis: BehaviorAnalysisDocument::default(),
             file_observation: FileObservationDocument::default(),
             application: ApplicationDocument::default(),
             resource_profiling: toml::Table::new(),
@@ -199,6 +205,9 @@ impl ConfigModel for OperatorDocument {
         if self.capture.capabilities.is_empty() {
             return Err(ConfigError::new("capture.capabilities must not be empty"));
         }
+        self.behavior_analysis
+            .to_config()
+            .map_err(ConfigError::new)?;
         Ok(())
     }
 }
@@ -457,6 +466,7 @@ impl OperatorDocument {
                 poll_interval_ms: config.supervision_poll_interval_ms,
             },
             idle_detection: IdleDetectionDocument::from_config(&config.idle_detection),
+            behavior_analysis: BehaviorAnalysisDocument::from_config(&config.fsm),
         }
     }
 
@@ -624,6 +634,7 @@ impl OperatorDocument {
             agent_invocation: self.agent_invocation.to_config(),
             semantic_retention: self.semantic_retention.to_config()?,
             idle_detection: self.idle_detection.to_config()?,
+            fsm: self.behavior_analysis.to_config()?,
             file_observation: self.file_observation.to_config()?,
             application_protocol,
             resource_profiling: self.resource_profiling.clone(),
@@ -640,5 +651,20 @@ impl OperatorDocument {
             shutdown_wait_ms,
             supervision_poll_interval_ms,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn behavior_analysis_section_is_default_off_and_accepts_fsm_alias() {
+        let baseline = OperatorDocument::default_toml().unwrap();
+        assert!(baseline.contains("[behavior_analysis]"));
+        let with_alias = baseline.replace("[behavior_analysis]", "[fsm]");
+        let document = OperatorDocument::parse(&with_alias).unwrap();
+        let config = document.to_config().unwrap();
+        assert!(!config.fsm.enabled);
     }
 }

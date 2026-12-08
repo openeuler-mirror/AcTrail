@@ -124,6 +124,10 @@ impl StorageAttachService {
 }
 
 impl AttachService for StorageAttachService {
+    fn fsm(&self) -> Option<std::sync::Arc<crate::services::fsm::FsmService>> {
+        self.fsm.clone()
+    }
+
     fn host_pid_for_process(&self, process: ProcessIdentity) -> Result<u32, ControlError> {
         self.process_registry
             .record(process)

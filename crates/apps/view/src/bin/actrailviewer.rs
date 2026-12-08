@@ -6,7 +6,11 @@ fn main() {
 }
 
 fn run_from_env() -> Result<(), String> {
-    let invocation = view::parse_invocation(std::env::args().skip(1))?;
-    println!("{}", view::render_storage_view(invocation)?);
+    let request = view::parse_invocation(std::env::args().skip(1))?;
+    let output = match request {
+        view::ViewRequest::Storage(invocation) => view::render_storage_view(invocation)?,
+        view::ViewRequest::Fsm(invocation) => view::run_fsm(invocation)?,
+    };
+    println!("{output}");
     Ok(())
 }

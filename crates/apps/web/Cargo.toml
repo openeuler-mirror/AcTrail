@@ -14,6 +14,8 @@ resource_profiling = { path = "../../core/resource_profiling" }
 alert_contract = { path = "../../contracts/alert" }
 config_core = { path = "../../core/config" }
 control_contract = { path = "../../contracts/control_plane" }
+fsm_monitor = { path = "../../core/fsm_monitor" }
+fsm_sqlite = { path = "../../storage/adapters/fsm_sqlite" }
 model_core = { path = "../../core/model" }
 plugin_system = { path = "../../core/plugin_system" }
 semantic_action = { path = "../../contracts/semantic_action" }
@@ -28,3 +30,4 @@ toml = "0.8"
 
 [dev-dependencies]
 sqlite_storage = { path = "../../storage/adapters/sqlite" }
+tempfile = "3"

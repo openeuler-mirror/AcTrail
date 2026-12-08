@@ -13,5 +13,5 @@ mod render;
 #[path = "view.rs"]
 mod view;
 
-pub use args::{HELP_TEXT, WebConfig, is_help_request, parse_args};
+pub use args::{FsmWebConfig, HELP_TEXT, WebConfig, is_help_request, parse_args};
 pub use http::{RequestBudget, run_server, serve_listener};
