@@ -1,5 +1,5 @@
 [default]
-enabled = false
+enabled = true
 
 # 配置字段白名单
 
