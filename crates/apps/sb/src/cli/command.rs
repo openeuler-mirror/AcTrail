@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::{Args as ClapArgs, Parser, Subcommand};
+use config_export_filter::{CliCommands, CliParser};
 use sandbox_control::SandboxEndpoint;
 
 use crate::daemon::SbDaemonConfig;
@@ -11,7 +12,7 @@ use crate::daemon::SbDaemonConfig;
 #[command(name = "actrail-sb")]
 struct SbArgs {
     #[command(subcommand)]
-    command: SbCommand,
+    command: CliCommands<SbCommand>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -89,7 +90,9 @@ pub(super) struct SbInitInvocation {
 }
 
 pub(super) fn parse_args() -> io::Result<SbInvocation> {
-    match SbArgs::parse().command {
+    let args = CliParser::parse_from::<SbArgs>(std::env::args_os(), None)
+        .unwrap_or_else(|error| error.exit());
+    match args.command.0 {
         SbCommand::Daemon(args) => Ok(SbInvocation::Daemon(SbDaemonInvocation {
             config_path: args.config,
         })),

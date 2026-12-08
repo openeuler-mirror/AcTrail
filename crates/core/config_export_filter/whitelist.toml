@@ -1,0 +1,127 @@
+[default]
+enabled = true
+
+# 配置字段白名单
+
+[actraild.config.control]
+enabled = ["socket_path", "pid_file", "log_path", "diagnostic_log_level"]
+
+[actraild.config.plugins.discovery]
+enabled = ["directory"]
+
+[actraild.config.storage.sqlite]
+enabled = ["path", "busy_timeout_ms"]
+
+[actraild.config.web]
+enabled = ["listen_addr"]
+
+[actraild.config.payload.tls]
+enabled = ["sync_event_socket_path", "redaction_policy"]
+
+[actraild.config.payload.stdio]
+enabled = ["redaction_policy"]
+
+[actraild.config.payload.socket]
+enabled = ["redaction_policy"]
+
+[actraild.config.resource_profiling.storage.database.sqlite]
+enabled = ["path"]
+
+[actraild.config.resource_profiling.collection.workload.cgroup.v1.managed]
+enabled = ["root_name"]
+
+[actraild.config.resource_profiling.collection.workload.cgroup.v2.managed]
+enabled = ["root"]
+
+# CLI 子命令和命名选项白名单。全局选项在声明处列一次。
+
+[actraild.cli]
+enabled = ["run", "start", "stop", "restart", "status", "plugin"]
+options = ["--config", "--version"]
+
+[actraild.cli.plugin]
+enabled = ["load", "unload", "list", "status", "cmd"]
+
+[actraild.cli.plugin.load]
+options = ["--manifest", "--plugin-config", "--instance", "--grant", "--persist"]
+
+[actraild.cli.plugin.unload]
+options = ["--instance", "--persist"]
+
+[actraild.cli.plugin.status]
+options = ["--instance"]
+
+[actraild.cli.plugin.cmd]
+options = ["--instance"]
+
+[actrailctl.cli]
+enabled = ["init", "launch", "list-traces", "clean", "doctor", "probe"]
+options = ["--config", "--socket-path", "--request-id"]
+
+[actrailctl.cli.init]
+options = ["--output", "--patch", "--force", "--mode"]
+
+[actrailctl.cli.launch]
+options = [
+    "--name", "--tag", "--host-ebpf", "--seccomp-notify",
+    "--exit-settle", "--exit-settle-deadline-ms",
+]
+
+[actrailctl.cli.list-traces]
+options = ["--trace-id", "--root-pid", "--name", "--tag-selector"]
+
+[actrailctl.cli.probe]
+options = ["--json", "--skip-daemon", "--suggest-config", "--host-ebpf", "--seccomp-notify"]
+
+[actrailviewer.cli]
+enabled = [
+    "host-resources", "workload-resources",
+    "traces", "summary", "processes", "events", "network", "payloads",
+    "payload", "actions", "diagnostics", "tls-flow", "export-json", "export-otel",
+]
+options = ["--config", "--storage-path", "--storage-config", "--output-format"]
+
+[actrailviewer.cli.host-resources]
+options = ["--boot-id", "--since", "--until", "--limit"]
+
+[actrailviewer.cli.workload-resources]
+options = ["--trace-id", "--limit"]
+
+[actrailviewer.cli.traces]
+options = ["--head", "--tail"]
+
+[actrailviewer.cli.summary]
+options = ["--trace-id"]
+
+[actrailviewer.cli.processes]
+options = ["--trace-id", "--head", "--tail"]
+
+[actrailviewer.cli.events]
+options = ["--trace-id", "--head", "--tail"]
+
+[actrailviewer.cli.network]
+options = ["--trace-id", "--head", "--tail"]
+
+[actrailviewer.cli.payloads]
+options = ["--trace-id", "--head", "--tail", "--direction"]
+
+[actrailviewer.cli.payload]
+options = ["--trace-id", "--segment-id", "--format"]
+
+[actrailviewer.cli.actions]
+options = ["--trace-id", "--head", "--tail", "--kind"]
+
+[actrailviewer.cli.diagnostics]
+options = ["--trace-id", "--head", "--tail"]
+
+[actrailviewer.cli.tls-flow]
+options = ["--trace-id"]
+
+[actrailviewer.cli.export-json]
+options = ["--trace-id", "--output"]
+
+[actrailviewer.cli.export-otel]
+options = ["--trace-id", "--output"]
+
+[actrailweb.cli]
+options = ["--config", "--storage-path", "--addr", "--port", "--request-read-timeout-ms"]

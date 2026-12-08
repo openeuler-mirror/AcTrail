@@ -171,6 +171,7 @@ version = "0.9.1"
 dependencies = [
  "alert-delivery-contract",
  "clap",
+ "config_export_filter",
  "libc",
  "serde",
  "serde_json",
@@ -608,6 +609,7 @@ version = "0.9.1"
 dependencies = [
  "clap",
  "config_core",
+ "config_export_filter",
  "json_graph_export",
  "libc",
  "model_core",
@@ -693,6 +695,7 @@ dependencies = [
 name = "config_export_filter"
 version = "0.9.1"
 dependencies = [
+ "clap",
  "serde",
  "toml",
 ]
@@ -964,6 +967,7 @@ dependencies = [
  "collector_event",
  "collector_instance",
  "config_core",
+ "config_export_filter",
  "control_contract",
  "ebpf_collector",
  "export_core",
@@ -3081,6 +3085,7 @@ name = "sb"
 version = "0.9.1"
 dependencies = [
  "clap",
+ "config_export_filter",
  "libc",
  "sandbox_agent_runtime",
  "sandbox_control",
@@ -4020,6 +4025,7 @@ version = "0.9.1"
 dependencies = [
  "clap",
  "config_core",
+ "config_export_filter",
  "json_graph_export",
  "model_core",
  "otel_export",
@@ -4043,6 +4049,7 @@ name = "vsock_gateway"
 version = "0.9.1"
 dependencies = [
  "clap",
+ "config_export_filter",
  "libc",
  "sandbox_vsock_transport",
  "serde",
@@ -4469,6 +4476,7 @@ dependencies = [
  "alert_contract",
  "checkpoint_core_contracts",
  "checkpoint_sqlite",
+ "clap",
  "config_core",
  "config_export_filter",
  "control_contract",

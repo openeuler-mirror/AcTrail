@@ -8,6 +8,7 @@ use clap::Parser;
 static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Parser)]
+#[command(name = "actraild-alert-proxy")]
 struct Args {
     #[arg(long)]
     config: PathBuf,
@@ -25,7 +26,8 @@ fn main() {
 }
 
 fn run() -> Result<(), String> {
-    let args = Args::parse();
+    let args = config_export_filter::CliParser::parse_from::<Args>(std::env::args_os(), None)
+        .unwrap_or_else(|error| error.exit());
     let config = AlertProxyConfig::load(&args.config)?;
     unsafe {
         libc::signal(libc::SIGINT, request_stop as libc::sighandler_t);

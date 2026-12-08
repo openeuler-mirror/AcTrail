@@ -36,7 +36,7 @@ struct Cli {
     config_path: PathBuf,
 
     #[command(subcommand)]
-    command: Command,
+    command: config_export_filter::CliCommands<Command>,
 }
 
 #[derive(Clone, Debug, Subcommand)]
@@ -67,8 +67,9 @@ enum Command {
 }
 
 pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
-    let cli = Cli::try_parse_from(args).unwrap_or_else(|error| error.exit());
-    match cli.command {
+    let cli = config_export_filter::CliParser::parse_from::<Cli>(args, None)
+        .unwrap_or_else(|error| error.exit());
+    match cli.command.0 {
         Command::Pack {
             trace_id,
             output,

@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 use config_core::daemon::DEFAULT_OPERATOR_CONFIG_PATH;
+use config_export_filter::{CliCommands, CliParser};
 use model_core::ids::TraceId;
 use model_core::payload::{PayloadDirection, PayloadSegmentId};
 
@@ -61,7 +62,8 @@ pub enum OutputFormat {
 }
 
 pub fn parse_invocation(args: impl IntoIterator<Item = String>) -> Result<ViewInvocation, String> {
-    let cli = ViewerCli::try_parse_from(std::iter::once("actrailviewer".to_string()).chain(args))
+    let argv = std::iter::once("actrailviewer".to_owned()).chain(args);
+    let cli = CliParser::parse_from::<ViewerCli>(argv, Some("summary"))
         .unwrap_or_else(|error| error.exit());
     cli.into_invocation()
 }
@@ -92,33 +94,33 @@ struct ViewerCli {
     output_format: OutputFormat,
 
     #[command(subcommand)]
-    command: Option<ViewerCommandArgs>,
+    command: Option<CliCommands<ViewerCommandArgs>>,
 }
 
 impl ViewerCli {
     fn into_invocation(self) -> Result<ViewInvocation, String> {
+        let command = self.command.map(|command| command.0);
         Ok(ViewInvocation {
-            resource_query: match &self.command {
+            resource_query: match &command {
                 Some(ViewerCommandArgs::HostResources(args)) => Some(args.query()?),
                 Some(ViewerCommandArgs::WorkloadResources(args)) => Some(args.query()),
                 _ => None,
             },
-            command: self
-                .command
+            command: command
                 .as_ref()
                 .map(StorageCommand::from)
                 .unwrap_or(StorageCommand::Summary),
             config_path: self.config_path,
             storage_config_path: self.storage_config_path,
             storage_path: self.storage_path,
-            output_path: export_output_path(&self.command),
+            output_path: export_output_path(&command),
             output_format: self.output_format,
-            trace_id: trace_id_for_command(&self.command),
-            row_limit: row_limit_for_command(&self.command)?,
-            payload_direction: payload_direction_for_command(&self.command),
-            payload_segment_id: payload_segment_id_for_command(&self.command),
-            payload_format: payload_format_for_command(&self.command),
-            action_kinds: action_kinds_for_command(&self.command),
+            trace_id: trace_id_for_command(&command),
+            row_limit: row_limit_for_command(&command)?,
+            payload_direction: payload_direction_for_command(&command),
+            payload_segment_id: payload_segment_id_for_command(&command),
+            payload_format: payload_format_for_command(&command),
+            action_kinds: action_kinds_for_command(&command),
         })
     }
 }

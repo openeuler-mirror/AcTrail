@@ -4,13 +4,13 @@
 
 AcTrail 是面向 Linux 环境的 AI Agent 系统级可观测与治理工具。它采集 Agent 及其子进程的进程、文件、网络、标准输入输出与模型对话轨迹，支持通过标准 OpenTelemetry（OTLP）接口导出 Trace 对接外部观测与运维系统，并提供策略控制与插件扩展。
 
-AcTrail 提供以下四个命令行工具。本页命令以主机上的默认实例为例，使用 `sudo` 和配置文件 `/etc/actrail/actraild.conf`。
+AcTrail 提供四个命令行工具，执行命令时需要 `sudo` 权限。
 
 | 工具 | 用途 |
 | --- | --- |
 | `actraild` | 后台守护进程，负责轨迹采集、策略执行、本地存储与插件管理 |
-| `actrailctl` | 控制工具，负责配置初始化、启动或附着观测目标与状态检查 |
-| `actrailviewer` | 命令行查看与导出工具，负责读取轨迹、资源指标并导出 JSON 或 OTLP JSON |
+| `actrailctl` | 生成配置、启动受观测进程、查询活跃轨迹并检查运行状态 |
+| `actrailviewer` | 查询轨迹明细、主机和工作负载资源采样，导出 JSON 或 OTLP JSON 轨迹 |
 | `actrailweb` | 本地 Web 控制台，提供轨迹分析、统计报表与插件管理界面 |
 
 已有部署时，可从[日常使用](#日常使用)开始，并在工具名后添加 `--config '<该实例的配置文件路径>'`，沿用部署时的配置。普通容器的采集服务和查询工具在宿主机运行；Kata 工作负载中的启动与诊断继续使用[虚机容器部署](../deploy_guide/virtual_container.md#启动与检查)定义的 `actrail_ctl`。
@@ -24,13 +24,13 @@ AcTrail 提供以下四个命令行工具。本页命令以主机上的默认实
 生成默认配置文件 `/etc/actrail/actraild.conf`：
 
 ```bash
-sudo actrailctl init --filter
+sudo actrailctl init
 ```
 
 若配置文件已存在且需要重新生成，追加 `--force`：
 
 ```bash
-sudo actrailctl init --filter --force
+sudo actrailctl init --force
 ```
 
 ### 2. 启动守护进程并检查状态
@@ -111,12 +111,7 @@ sudo actraild stop
 
 ### 跟踪 Agent 与进程
 
-AcTrail 提供 `launch` 与 `track-add` 两种方式跟踪目标进程。
-
-| 方式 | 适用场景 | 生命周期 |
-| --- | --- | --- |
-| `actrailctl launch` | 启动新的 Agent 并全程观测 | 随被观测进程树退出结束 |
-| `actrailctl track-add` | 附着到已经在运行的进程及其后代 | 随进程退出或 `track-remove` 结束 |
+`actrailctl launch` 在执行目标命令前登记轨迹，观测启动的进程及其后代。目标命令退出后，`launch` 请求守护进程收尾并返回目标命令的退出状态。
 
 #### 启动 Agent
 
@@ -128,17 +123,9 @@ sudo actrailctl launch --name <NAME> -- <AGENT_COMMAND>
 
 AcTrail 支持的 Agent 包括 xiaoO、Pi、Claude Code、Codex CLI、OpenCode、Grok、deepagents-code、Qoder CLI、zcode 与 openclaw。
 
-#### 附着到已运行进程
+#### 查询活跃轨迹
 
-将 `<PID>` 替换为目标进程号：
-
-```bash
-sudo actrailctl track-add --pid <PID> --name <NAME>
-```
-
-#### 查询与停止活跃跟踪
-
-列出守护进程当前跟踪的轨迹：
+在 Agent 运行期间，从另一终端列出守护进程当前跟踪的轨迹。
 
 ```bash
 sudo actrailctl list-traces
@@ -150,11 +137,7 @@ sudo actrailctl list-traces
 sudo actrailctl list-traces --name <NAME>
 ```
 
-提前结束某条活跃跟踪（支持 `--trace-id`、`--root-pid` 或 `--name`）：
-
-```bash
-sudo actrailctl track-remove --trace-id <TRACE_ID>
-```
+结束 Agent 后，用 `actrailviewer traces` 查看已记录的轨迹，再按轨迹编号查询明细。
 
 ### 使用 Web 控制台
 
@@ -166,8 +149,8 @@ Web 控制台用于交互式分析轨迹、查看统计报表与管理插件。
 | --- | --- | --- |
 | 观测 | 仪表盘 | 查看守护进程与 Web 状态、活跃轨迹数、任务与 Token 趋势、模型占比与最新告警 |
 | 观测 | 统计 | 查看 Agent概览、LLM Requests（概览、Token 消耗、延迟、对比、设置）、耗时归因与告警 |
-| 观测 | 追踪 | 查看单条轨迹的执行（火焰图、动作、LLM 轨迹、Checkpoint、命令、进程、进程树、时间与瀑布）、活动（时间线、事件、文件、网络、载荷、资源）与健康（告警、诊断） |
-| 控制 | 配置 | 查看当前配置与启动快照 |
+| 观测 | 追踪 | 查看单条轨迹的执行（火焰图、动作、LLM 轨迹、命令、进程、进程树、时间与瀑布）、活动（时间线、事件、文件、网络、载荷、资源）与健康（告警、诊断） |
+| 控制 | 配置 | 查看启动快照，编辑并保存当前配置 |
 | 控制 | 插件 | 扫描发现目录、加载与卸载插件、校验并更新插件配置、执行插件命令 |
 
 #### 启动与访问
@@ -195,7 +178,7 @@ sudo actrailweb \
   --storage-path <STORAGE_PATH> \
   --addr <ADDR> \
   --port <PORT> \
-  --request-read-timeout-ms <TIMEOUT_MS>
+  --request-read-timeout-ms <MS|disabled>
 ```
 
 ### 使用 CLI 查询与导出
@@ -287,14 +270,14 @@ sudo actrailctl clean
 
 ## 配置
 
-AcTrail 默认使用 `/etc/actrail/actraild.conf`，以下说明 `--filter` 筛选后配置的生成方式与 12 项配置字段。
+AcTrail 默认使用 `/etc/actrail/actraild.conf`，以下介绍配置文件的生成方式与 15 项配置字段。
 
 ### 生成与修改配置文件
 
 生成默认配置文件 `/etc/actrail/actraild.conf`：
 
 ```bash
-sudo actrailctl init --filter
+sudo actrailctl init
 ```
 
 生成的默认配置文件内容如下：
@@ -328,9 +311,18 @@ redaction_policy = "disabled"
 
 [payload.socket]
 redaction_policy = "disabled"
+
+[resource_profiling.collection.workload.cgroup.v1.managed]
+root_name = "actrail"
+
+[resource_profiling.collection.workload.cgroup.v2.managed]
+root = "/sys/fs/cgroup/actrail"
+
+[resource_profiling.storage.database.sqlite]
+path = "./actrail-resources.sqlite"
 ```
 
-修改配置时直接编辑 `/etc/actrail/actraild.conf`，然后重启 `actraild` 与 `actrailweb` 生效。
+修改配置时可在 Web 控制台的**配置**页编辑并保存，或直接编辑 `/etc/actrail/actraild.conf`；修改后重启 `actraild` 与 `actrailweb` 生效。
 
 ### 配置项说明
 
@@ -342,12 +334,15 @@ redaction_policy = "disabled"
 | `control.diagnostic_log_level` | `"info"` | `"off"`、`"info"`、`"debug"` | 诊断日志级别 |
 | `storage.sqlite.path` | `"/var/lib/actrail/actrail.sqlite"` | 绝对路径 | 主轨迹 SQLite 数据库路径 |
 | `storage.sqlite.busy_timeout_ms` | `5000` | 正整数（毫秒） | SQLite 锁等待超时时间 |
-| `web.listen_addr` | `"127.0.0.1:18080"` | `<IP>:<PORT>` | Web 控制台默认监听地址 |
-| `plugins.discovery.directory` | `["~/.actrail/plugins", "/usr/share/actrail/plugins"]` | 路径数组 | 插件发现目录 |
+| `web.listen_addr` | `"127.0.0.1:18080"` | `<IP>:<PORT>`（IPv6 为 `[<IP>]:<PORT>`） | Web 控制台默认监听地址 |
+| `plugins.discovery.directory` | `["~/.actrail/plugins", "/usr/share/actrail/plugins"]` | 绝对路径或 `~`/`~/` 路径数组 | 插件发现目录 |
 | `payload.tls.redaction_policy` | `"disabled"` | `"disabled"`、`"authorization-header"` | TLS 载荷脱敏策略 |
 | `payload.tls.sync_event_socket_path` | `"/run/actrail/tls-sync.sock"` | 绝对路径 | TLS 同步事件套接字路径 |
 | `payload.stdio.redaction_policy` | `"disabled"` | `"disabled"`、`"authorization-header"` | 标准输入输出载荷脱敏策略 |
 | `payload.socket.redaction_policy` | `"disabled"` | `"disabled"`、`"authorization-header"` | Socket 载荷脱敏策略 |
+| `resource_profiling.collection.workload.cgroup.v1.managed.root_name` | `"actrail"` | 单个目录名，可含英文字母、数字、`_` 和 `-` | 各 cgroup v1 层级挂载点下的托管根目录名 |
+| `resource_profiling.collection.workload.cgroup.v2.managed.root` | `"/sys/fs/cgroup/actrail"` | 除 `/` 外的绝对路径 | cgroup v2 托管根路径 |
+| `resource_profiling.storage.database.sqlite.path` | `"./actrail-resources.sqlite"` | 绝对或相对文件路径 | 资源采样 SQLite 数据库路径，相对路径以配置文件所在目录为基准 |
 
 ## 插件管理
 
@@ -410,7 +405,7 @@ sudo actraild plugin status --instance <INSTANCE_ID>
 sudo actraild plugin unload --instance <INSTANCE_ID>
 ```
 
-固定部署可通过 `[plugins.startup]` 配置随守护进程自动启动的插件清单；涉及多目录发现优先级、最小授权（`--grant`）范围或插件包升级流程时，参阅[管理插件](../../operations/plugins/manage.md)。
+涉及多目录发现优先级、最小授权（`--grant`）范围、随守护进程自动启动的插件清单或插件包升级流程时，参阅[管理插件](../../operations/plugins/manage.md)。
 
 ## OTLP Trace 导出
 
@@ -547,7 +542,7 @@ actrailctl --config "$CONF" launch --name <NAME> \
   --host-ebpf required --seccomp-notify disabled -- <AGENT_COMMAND>
 ```
 
-执行任务后，在宿主机的 `actrailweb` 或 `actrailviewer` 中按名称打开 Trace，查看进程、命令、文件、网络与退出状态。需要观测容器内已有进程时，也可在宿主机通过 `actrailctl track-add` 附着对应进程。
+执行任务后，在宿主机运行 `actrailviewer traces`，按名称找到该任务的轨迹编号。使用该编号查询明细，或在宿主机的 Web **追踪**页查看进程、命令、文件、网络与退出状态。
 
 ### VM 沙箱观测
 
@@ -571,7 +566,7 @@ actrail_ctl launch --name <NAME> \
 
 ### `actraild`
 
-全局选项：`--config <PATH>`（默认 `/etc/actrail/actraild.conf`）、`-V, --version`、`-h, --help`。
+全局选项：`--config <PATH>`（默认 `/etc/actrail/actraild.conf`）、`-h, --help`；顶层选项：`-V, --version`。
 
 | 子命令 | 用法 | 说明 |
 | --- | --- | --- |
@@ -580,7 +575,7 @@ actrail_ctl launch --name <NAME> \
 | `stop` | `actraild stop` | 停止后台守护进程并等待落盘 |
 | `restart` | `actraild restart` | 重启后台守护进程 |
 | `status` | `actraild status` | 查看守护进程运行状态 |
-| `plugin load` | `actraild plugin load --manifest <PATH> --instance <ID> [--plugin-config <PATH>] [--grant <CAP:VAL>...] [--persist]` | 加载插件实例 |
+| `plugin load` | `actraild plugin load --manifest <PATH> --instance <ID> [--plugin-config <PATH>] [--grant <GRANT>]... [--persist]` | 加载插件实例，可逐项授予清单要求的主机能力 |
 | `plugin unload` | `actraild plugin unload --instance <ID> [--persist]` | 卸载插件实例 |
 | `plugin list` | `actraild plugin list` | 列出运行中的插件实例 |
 | `plugin status` | `actraild plugin status --instance <ID>` | 查看单个插件实例状态 |
@@ -590,35 +585,32 @@ actrail_ctl launch --name <NAME> \
 
 全局选项：`--config <PATH>`（默认 `/etc/actrail/actraild.conf`）、`--socket-path <PATH>`、`--request-id <ID>`、`-h, --help`。
 
+`init` 的 `--mode` 接受 `complete`（别名 `c`）与 `profile`（别名 `p`）；目标配置文件已存在时，传入 `--mode` 或 `--patch` 须同时指定 `--force`。`launch` 和 `probe` 的 `--host-ebpf`、`--seccomp-notify` 接受 `auto`、`required`、`disabled`。
+
 | 子命令 | 用法与主要选项 | 说明 |
 | --- | --- | --- |
-| `init` | `actrailctl init --filter [--output <PATH>] [-f\|--force]` | 生成默认配置文件（`--output` 与 `--config` 互斥） |
-| `launch` | `actrailctl launch [--name <NAME>] [--tag <TAG>...] [--agent-host-config <PATH>] [--exit-settle] [--exit-settle-deadline-ms <MS>] -- <COMMAND>...` | 启动受观测子进程 |
-| `track-add` | `actrailctl track-add --pid <PID> [--name <NAME>] [--tag <TAG>...]` | 附着到已运行的根进程 |
-| `track-remove` | `actrailctl track-remove (--trace-id <ID> \| --root-pid <PID> \| --name <NAME> \| --tag-selector <TAG>)` | 移除匹配的活跃跟踪 |
+| `init` | `actrailctl init [--output <PATH>] [-f\|--force] [--mode <MODE>] [--patch <PATH>]...` | 生成默认配置文件（`--output` 与 `--config` 互斥；`--mode profile` 与 `--patch` 可叠加额外配置节） |
+| `launch` | `actrailctl launch [--name <NAME>] [--tag <TAG>]... [--host-ebpf <POLICY>] [--seccomp-notify <POLICY>] [--exit-settle] [--exit-settle-deadline-ms <MS>] -- <COMMAND>...` | 启动受观测子进程，分隔符后的命令和参数原样传给子进程 |
 | `list-traces` | `actrailctl list-traces [--trace-id <ID> \| --root-pid <PID> \| --name <NAME> \| --tag-selector <TAG>]` | 列出守护进程当前管理的轨迹 |
 | `doctor` | `actrailctl doctor` | 检查控制面与本地存储就绪状态 |
-| `probe` | `actrailctl probe [--json] [--skip-daemon]` | 检查运行环境与守护进程状态 |
-| `tls-plan query` | `actrailctl tls-plan query -- <COMMAND>...` | 预检目标命令的 TLS 捕获方案（不实际运行命令） |
+| `probe` | `actrailctl probe [--json \| --suggest-config] [--skip-daemon] [--host-ebpf <POLICY>] [--seccomp-notify <POLICY>]` | 检查本地启动条件和守护进程状态（`--suggest-config` 输出建议配置） |
 | `clean` | `actrailctl clean` | 清理配置指向的本地运行产物（需先停止守护进程） |
-| `session-closed` | `actrailctl session-closed --trace-id <ID> --session-id <SID>` | 向轨迹上报 Agent 会话关闭事件 |
-| `work-lifecycle` | `actrailctl work-lifecycle --trace-id <ID> --session-id <SID> --task-id <TID> --kind model\|tool --state started\|completed` | 上报模型或工具执行状态转换 |
 
 ### `actrailviewer`
 
-全局选项：`--config <PATH>`（默认 `/etc/actrail/actraild.conf`）、`--storage-path <PATH>`、`--storage-config <PATH>`、`--output-format <table|json>`（默认 `table`）、`-h, --help`。不带子命令时默认执行 `summary`。
+全局选项：`--config <PATH>`（默认 `/etc/actrail/actraild.conf`）、`--storage-path <PATH>`、`--storage-config <PATH>`（与 `--storage-path` 互斥）、`--output-format <table|json>`（默认 `table`）、`-h, --help`。不带子命令时默认执行 `summary`。
 
 | 子命令 | 主要选项 | 说明 |
 | --- | --- | --- |
-| `traces` | `[--head <N>] [--tail <N>]` | 列出存储中的轨迹 |
+| `traces` | `[--head <N> \| --tail <N>]` | 列出存储中的轨迹 |
 | `summary` | `[--trace-id <ID>]` | 显示轨迹摘要 |
-| `processes` | `[--trace-id <ID>] [--head <N>] [--tail <N>]` | 列出轨迹中的进程成员 |
-| `actions` | `[--trace-id <ID>] [--head <N>] [--tail <N>] [--kind <KIND>...]` | 列出语义动作 |
-| `events` | `[--trace-id <ID>] [--head <N>] [--tail <N>]` | 列出底层事件 |
-| `network` | `[--trace-id <ID>] [--head <N>] [--tail <N>]` | 列出网络事件 |
-| `payloads` | `[--trace-id <ID>] [--head <N>] [--tail <N>] [--direction outbound\|inbound]` | 列出载荷分段摘要 |
+| `processes` | `[--trace-id <ID>] [--head <N> \| --tail <N>]` | 列出轨迹中的进程成员 |
+| `actions` | `[--trace-id <ID>] [--head <N> \| --tail <N>] [--kind <KIND>]...` | 列出语义动作 |
+| `events` | `[--trace-id <ID>] [--head <N> \| --tail <N>]` | 列出底层事件 |
+| `network` | `[--trace-id <ID>] [--head <N> \| --tail <N>]` | 列出网络事件 |
+| `payloads` | `[--trace-id <ID>] [--head <N> \| --tail <N>] [--direction outbound\|inbound]` | 列出载荷分段摘要 |
 | `payload` | `[--trace-id <ID>] --segment-id <ID> [--format text\|hex]` | 读取单条载荷内容 |
-| `diagnostics` | `[--trace-id <ID>] [--head <N>] [--tail <N>]` | 列出轨迹诊断记录 |
+| `diagnostics` | `[--trace-id <ID>] [--head <N> \| --tail <N>]` | 列出轨迹诊断记录 |
 | `tls-flow` | `[--trace-id <ID>]` | 查看 TLS 流控诊断 |
 | `host-resources` | `[--boot-id <ID>] [--since <SEC>] [--until <SEC>] [--limit <N>]` | 查询主机资源采样 |
 | `workload-resources` | `[--trace-id <ID>] [--limit <N>]` | 查询工作负载资源采样 |
@@ -629,9 +621,9 @@ actrail_ctl launch --name <NAME> \
 
 | 用法 | 说明 |
 | --- | --- |
-| `actrailweb [--config <PATH>] [--addr <ADDR>] [--port <PORT>] [--request-read-timeout-ms <MS\|disabled>]` | 读取配置文件启动 Web 控制台；默认配置文件 `/etc/actrail/actraild.conf`，默认监听 `127.0.0.1:18080` |
+| `actrailweb [--config <PATH>] [--storage-path <PATH>] [--addr <ADDR>] [--port <PORT>] [--request-read-timeout-ms <MS\|disabled>]` | 读取配置文件启动 Web 控制台；默认配置文件 `/etc/actrail/actraild.conf`，默认监听 `127.0.0.1:18080`；提供 `--config` 时可单独用 `--storage-path` 覆盖存储路径 |
 | `actrailweb --storage-path <PATH> --addr <ADDR> --port <PORT> --request-read-timeout-ms <MS\|disabled>` | 无配置文件的纯存储只读模式，四项参数均须提供 |
-| `actrailweb help` | 打印帮助信息 |
+| `actrailweb -h \| --help` | 查看 Web 启动选项 |
 
 ## 环境诊断与常见问题
 
@@ -651,15 +643,10 @@ sudo actrailctl probe
 sudo actrailctl probe --skip-daemon
 ```
 
-预检目标命令的 TLS 捕获方案：
+排查一次模型调用时，通过 `actrailctl launch` 启动已配置模型和认证的 Agent，完成一次真实请求并记下轨迹编号。用该编号查看采集诊断和已记录的 TLS 流控异常。
 
 ```bash
-sudo actrailctl tls-plan query -- <COMMAND>
-```
-
-排查单条轨迹的 TLS 捕获与流控状态：
-
-```bash
+sudo actrailviewer diagnostics --trace-id <TRACE_ID>
 sudo actrailviewer tls-flow --trace-id <TRACE_ID>
 ```
 
@@ -669,6 +656,6 @@ sudo actrailviewer tls-flow --trace-id <TRACE_ID>
 | --- | --- | --- |
 | 执行命令报 `Permission denied` | 未使用提权身份执行 | 使用 `sudo` 执行命令 |
 | `sudo actraild start` 失败或超时 | 端口或套接字冲突、配置文件有无效值或运行环境未就绪 | 查看 `/var/log/actrail/actraild.log`，并执行 `sudo actrailctl probe --skip-daemon` 排查 |
-| 轨迹中缺少进程、载荷或 `llm.call`、`llm.request` 动作 | 目标进程的 TLS 库未命中探针、采集受限或内容保留开关未启用 | 运行 `actrailctl tls-plan query`、`actrailviewer diagnostics` 与 `actrailviewer tls-flow` 检查诊断记录，按层级定位见[采集结果缺失](../../operations/troubleshooting/capture.md) |
+| 轨迹中缺少进程、载荷或 `llm.call`、`llm.request` 动作 | 目标进程未执行预期请求、TLS 采集失败或数据保留策略限制 | 对同一轨迹依次查询 `processes`、`payloads` 和 `actions`，再用 `diagnostics` 与 `tls-flow` 查看采集端记录的异常 |
 | 插件未被发现、加载报授权不匹配或运行无输出 | 目录优先级遮蔽、缺少或多余 `--grant`、配置未重新加载或下游交付异常 | 核对 `*.plugin.toml` 中 `[host].capabilities` 与传入的 `--grant`，完整排查步骤见[插件故障排查](../../operations/troubleshooting/plugins.md) |
 | 需要清空本地历史轨迹与运行文件 | 本地测试后需要重置数据 | 先执行 `sudo actraild stop`，再执行 `sudo actrailctl clean` |

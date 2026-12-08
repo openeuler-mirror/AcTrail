@@ -11,6 +11,8 @@
     │   ├── [x] struct CtlInvocation # 保存 operator 配置位置、控制 socket 与所选命令
     │   ├── [x] enum CtlCommand # 区分 launch、track、doctor、配置生成与清理操作
     │   └── [x] enum InitMode # 选择生成配置的范围和预设
+    ├── [x] args/ # 命令行参数解析
+    │   └── [x] init.rs # 解析 init 的目标文件、覆盖选项、预设和有序补丁
     ├── [x] entry.rs # 加载配置、创建客户端并执行一次命令
     ├── [x] entry/ # 默认配置与初始化文件写入
     │   ├── [x] init.rs # 合并初始化选项并生成 operator/profile 配置

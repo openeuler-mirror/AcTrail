@@ -3,17 +3,21 @@
 ```text
 [x] crates/core/ # 领域状态与运行协调；应用组合具体采集器、存储和传输端口。
 ├── [x] config/ # 组合 operator 配置，生成默认文档并校验采集能力及模块配置。
-├── [x] config_export_filter/ # 选择交付配置与 Web 编辑字段；调用方提供所属模块模板并执行领域配置校验。
-│   ├── [x] Cargo.toml # 声明 serde 与保留键顺序的 TOML 依赖。
-│   ├── [x] allowlist.toml # 编译内嵌的选择策略，定义默认模式及独立校验的白名单、黑名单。
-│   ├── [x] build.rs # 内嵌策略文本或读取错误，跟踪策略文件及目录变更。
-│   │   └── [x] struct PolicyBundle # 将读取结果写入 OUT_DIR/policy.rs，策略缺失时仍允许构建。
-│   └── [x] src/ # 策略校验、选定字段查询与配置投影。
-│       ├── [x] lib.rs # 导出 ConfigExportFilter。
+├── [x] config_export_filter/ # 选择初始化与 Web 编辑使用的配置字段，控制发布版公开的子命令和命名选项。
+│   ├── [x] Cargo.toml # 声明 clap、serde 和保留键顺序的 TOML 依赖。
+│   ├── [x] whitelist.toml # 定义发布版开关、各程序的 CLI 清单和 daemon 配置字段清单。
+│   ├── [x] build.rs # 构建时校验内嵌策略的结构和受管程序名。
+│   └── [x] src/ # 策略校验、CLI 子命令和选项筛选、选定配置字段的查询与投影。
+│       ├── [x] lib.rs # 导出配置字段筛选和 CLI 注册、解析接口。
+│       ├── [x] policy.rs # 读取编译内嵌的策略并在进程内共享。
+│       ├── [x] cli.rs # 默认按 clap 原生定义解析参数，发布版使用 CLI 白名单。
+│       ├── [x] cli_selection.rs # 校验 CliCommands 注册的子命令组，按发布版清单选取命令。
+│       ├── [x] cli_options.rs # 在发布版按声明位置选取命名选项，校验必填选项和参数组。
 │       └── [x] filter.rs # 数组整体选择，按输入文档顺序投影叶子字段。
-│           └── [x] struct ConfigExportFilter # 保存当前模式及唯一的不可变选定路径集合。
-│               ├── [x] bundled # 读取内嵌策略并以所属模块模板校验两份名单，明确返回缺失、非法或未知路径错误。
-│               ├── [x] project # 复制选中叶子；白名单裁剪空父表，黑名单保留空表。
+│           └── [x] struct ConfigExportFilter # 保存经所属模块模板校验的白名单路径集合。
+│               ├── [x] for_web # 按 actraild.config 选择 Web 可读写的字段。
+│               ├── [x] project_defaults # 校验全部白名单路径后按 default.enabled 返回完整模板或白名单字段。
+│               ├── [x] project # 按文档顺序复制白名单字段及其父表。
 │               ├── [x] paths # 按路径顺序迭代选定字段，供调用方构建编辑字段目录。
 │               └── [x] allows # 查询字段是否属于当前选定集合。
 ├── [x] model/ # 定义跨采集、语义、控制和存储边界传递的领域值。
