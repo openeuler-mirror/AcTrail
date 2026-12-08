@@ -117,7 +117,7 @@ first, then the deployment runs unattended:
 | root | Installs into `/usr/local/bin`, `/etc/actrail` and `/etc/systemd/system`. | No — run with `sudo -E` |
 
 Kernel-side requirements for eBPF, BTF, tracefs, seccomp and fanotify are a
-separate matter; see [../../docs/reference/platform-support.md](../../docs/reference/platform-support.md).
+separate matter; see [../../docs/zh/reference/platform_support.md](../../docs/zh/reference/platform_support.md).
 The two permission axes degrade explicitly when the kernel cannot provide them,
 so a host that fails those checks still deploys and still reports what it lost.
 
@@ -312,10 +312,10 @@ seccomp listener for, or inject a TLS event into container A's trace.
 Run the real-agent container acceptance case:
 
 ```bash
-sudo -E python3.11 tests/v2/regression/test_all.py --case container_agent_xiaoo
+sudo -E python3.11 tests/e2e/regression/test_all.py --case container_agent_xiaoo
 ```
 
-See the [test guide](../../tests/v2/regression/container_agent_xiaoo/README.zh.md).
+See the [test guide](../../tests/e2e/regression/container_agent_xiaoo/README.zh.md).
 
 On Debian/Ubuntu ARM64 builders, the eBPF build automatically adds
 `/usr/include/aarch64-linux-gnu` when it contains the target `asm` headers.

@@ -1,3 +1,5 @@
+//! Plugin manifest structure and role-specific configuration declarations.
+
 use std::collections::BTreeMap;
 
 use alert_contract::AlertSeverity;
@@ -5,9 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     PluginCapability, PluginHostcallLimits, PluginObservationDelivery, PluginPostTraceTrigger,
-    PluginPurpose, PluginRuntimeKind,
 };
 use crate::ObservationEventFamily;
+use plugin_system_contracts::{PluginHttpDeclaration, PluginPurpose, PluginRuntimeKind};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,6 +44,7 @@ pub struct PluginGeneralDeclaration {
 pub struct PluginHostDeclaration {
     #[serde(default)]
     pub capabilities: Vec<PluginCapability>,
+    pub http: Option<PluginHttpDeclaration>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]

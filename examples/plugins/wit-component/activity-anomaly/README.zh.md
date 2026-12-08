@@ -8,7 +8,7 @@
 | `llm.response.growth` | LLM 响应达到固定阈值，或相对历史基线异常增长 |
 | `command.duration.exceeded` | Agent 顶层命令耗时超过阈值 |
 
-配置、加载、更新和验证步骤见[插件使用手册](../../../../docs/operations/plugins/activity-anomaly.md)。
+配置、加载、更新和验证步骤见[插件使用手册](../../../../docs/zh/operations/plugins/activity_anomaly.md)。
 
 ## 检测规则
 
@@ -77,7 +77,7 @@ scripts/install-release.sh
 
 ## 验证
 
-真实 xiaoO 告警验证见[端到端测试说明](../../../../tests/v2/regression/activity_anomaly/README.zh.md)。
+真实 xiaoO 告警验证见[端到端测试说明](../../../../tests/e2e/regression/activity_anomaly/README.zh.md)。
 
 仓库同时提供可直接运行的长命令示例：
 

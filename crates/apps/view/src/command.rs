@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 use config_core::daemon::DEFAULT_OPERATOR_CONFIG_PATH;
+use config_export_filter::{CliCommands, CliParser};
 use model_core::ids::TraceId;
 use model_core::payload::{PayloadDirection, PayloadSegmentId};
 
@@ -69,7 +70,8 @@ pub enum OutputFormat {
 }
 
 pub fn parse_invocation(args: impl IntoIterator<Item = String>) -> Result<ViewRequest, String> {
-    let cli = ViewerCli::try_parse_from(std::iter::once("actrailviewer".to_string()).chain(args))
+    let argv = std::iter::once("actrailviewer".to_owned()).chain(args);
+    let cli = CliParser::parse_from::<ViewerCli>(argv, Some("summary"))
         .unwrap_or_else(|error| error.exit());
     cli.into_invocation()
 }
@@ -100,24 +102,22 @@ struct ViewerCli {
     output_format: OutputFormat,
 
     #[command(subcommand)]
-    command: Option<ViewerCommandArgs>,
+    command: Option<CliCommands<ViewerCommandArgs>>,
 }
 
 impl ViewerCli {
     fn into_invocation(self) -> Result<ViewRequest, String> {
-        let command = match self.command {
-            Some(ViewerCommandArgs::Fsm(args)) => {
-                return Ok(ViewRequest::Fsm(FsmInvocation {
-                    command: args.command,
-                    fsm_db: args.fsm_db,
-                    config_path: self.config_path,
-                    storage_path: self.storage_path,
-                    storage_config_path: self.storage_config_path,
-                    output_format: self.output_format,
-                }));
-            }
-            other => other,
-        };
+        let command = self.command.map(|command| command.0);
+        if let Some(ViewerCommandArgs::Fsm(args)) = &command {
+            return Ok(ViewRequest::Fsm(FsmInvocation {
+                command: args.command.0.clone(),
+                fsm_db: args.fsm_db.clone(),
+                config_path: self.config_path,
+                storage_path: self.storage_path,
+                storage_config_path: self.storage_config_path,
+                output_format: self.output_format,
+            }));
+        }
         Ok(ViewRequest::Storage(ViewInvocation {
             resource_query: match &command {
                 Some(ViewerCommandArgs::HostResources(args)) => Some(args.query()?),

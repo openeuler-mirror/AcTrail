@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Install the AcTrail guest service into an unpacked or mounted Kata rootfs.
+# Deployment installs once into a copy of a clean image; the rm branches below
+# keep an in-place reinstall with other options consistent.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,9 +21,13 @@ OTEL_ENDPOINT=""
 OTEL_EXPORT_ENABLED=0
 OTEL_ENDPOINT_CONFIGURED="false"
 EGRESS_MODE="network"
+OTEL_ATTRIBUTE_MODE="metadata-only"
+VSOCK_PORT=""
 STARTUP_DEPENDENCY="optional"
 WITH_VIEWER=0
 WITH_SANDBOX_OBSERVER=0
+SECCOMP_NOTIFY="disabled"
+SECCOMP_NOTIFY_PATCH="$SCRIPT_DIR/seccomp-notify.toml"
 SOCKET_GID=39000
 MIN_FREE_BYTES=$((32 * 1024 * 1024))
 
@@ -34,9 +40,12 @@ Options:
   --unit FILE                  Guest systemd unit (default: guest/actraild.service)
   --otel-endpoint URL          Enable OTLP/HTTP export to this Guest-reachable URL
   --egress-mode MODE           Export path: network or vsock-bridge (default: network)
+  --otel-attribute-mode MODE   otel-http attribute_mode: metadata-only or full (default: metadata-only)
+  --vsock-port PORT            Host AF_VSOCK port for vsock-bridge egress (default: 43180)
   --startup-dependency POLICY  optional or required (default: optional)
   --with-viewer                Also install actrailviewer (omitted by default)
   --with-sandbox-observer      Install actrail-sb as a Guest system service
+  --seccomp-notify MODE        AcTrail seccomp user-notify: disabled, auto or required (default: disabled)
   --socket-gid GID             Numeric GID shared with workloads (default: 39000)
   --min-free-mib N             Free-space reserve after installation (default: 32)
   -h, --help                   Show this help
@@ -95,6 +104,16 @@ while [[ "$#" -gt 0 ]]; do
       EGRESS_MODE="$2"
       shift 2
       ;;
+    --otel-attribute-mode)
+      [[ "$#" -ge 2 ]] || fail "--otel-attribute-mode requires a value"
+      OTEL_ATTRIBUTE_MODE="$2"
+      shift 2
+      ;;
+    --vsock-port)
+      [[ "$#" -ge 2 ]] || fail "--vsock-port requires a value"
+      VSOCK_PORT="$2"
+      shift 2
+      ;;
     --startup-dependency)
       [[ "$#" -ge 2 ]] || fail "--startup-dependency requires a value"
       STARTUP_DEPENDENCY="$2"
@@ -107,6 +126,11 @@ while [[ "$#" -gt 0 ]]; do
     --with-sandbox-observer)
       WITH_SANDBOX_OBSERVER=1
       shift
+      ;;
+    --seccomp-notify)
+      [[ "$#" -ge 2 ]] || fail "--seccomp-notify requires a value"
+      SECCOMP_NOTIFY="$2"
+      shift 2
       ;;
     --socket-gid)
       [[ "$#" -ge 2 ]] || fail "--socket-gid requires a value"
@@ -138,6 +162,11 @@ done
 [[ -n "$BUNDLE" ]] || fail "--bundle is required"
 actrail_validate_guest_otel_selection "$OTEL_ENDPOINT" "$EGRESS_MODE" \
   || fail "$ACTRAIL_GUEST_OTEL_ENDPOINT_ERROR"
+actrail_validate_guest_otel_attribute_mode "$OTEL_ATTRIBUTE_MODE" "$OTEL_ENDPOINT" \
+  || fail "$ACTRAIL_GUEST_OTEL_ENDPOINT_ERROR"
+actrail_resolve_guest_vsock_port "$VSOCK_PORT" "$EGRESS_MODE" \
+  || fail "$ACTRAIL_GUEST_OTEL_ENDPOINT_ERROR"
+VSOCK_PORT="$ACTRAIL_GUEST_VSOCK_PORT"
 if [[ -n "$OTEL_ENDPOINT" ]]; then
   OTEL_EXPORT_ENABLED=1
   OTEL_ENDPOINT_CONFIGURED="true"
@@ -158,6 +187,14 @@ fi
 case "$STARTUP_DEPENDENCY" in
   optional|required) ;;
   *) fail "--startup-dependency must be optional or required" ;;
+esac
+case "$SECCOMP_NOTIFY" in
+  disabled) ;;
+  auto|required)
+    [[ -f "$SECCOMP_NOTIFY_PATCH" ]] \
+      || fail "seccomp-notify config not found: $SECCOMP_NOTIFY_PATCH"
+    ;;
+  *) fail "--seccomp-notify must be disabled, auto or required" ;;
 esac
 (( SOCKET_GID > 0 && SOCKET_GID <= 2147483647 )) \
   || fail "--socket-gid must be between 1 and 2147483647"
@@ -325,45 +362,8 @@ if (( install_bytes + MIN_FREE_BYTES > available_bytes )); then
   fail "insufficient rootfs space: need $install_bytes bytes plus $MIN_FREE_BYTES reserve, have $available_bytes"
 fi
 
-grep -Fqx 'sync_runtime_library_path = "/usr/local/lib/actrail/libactrail_tls_payload_probe_sync.so"' "$CONFIG" \
-  || fail "config must point sync_runtime_library_path at the guest installation path"
-grep -Fqx 'socket_path = "/dev/actrail/control.sock"' "$CONFIG" \
-  || fail "config must place the control socket in the workload interface directory"
-grep -Fqx 'sync_event_socket_path = "/dev/actrail/tls-sync.sock"' "$CONFIG" \
-  || fail "config must place the TLS socket in the workload interface directory"
-if grep -Fq 'kata-guest.otel-http' "$CONFIG"; then
-  fail "base config must not load otel-http; pass --otel-endpoint to enable it"
-fi
 if [[ -n "$OTEL_ENDPOINT" ]]; then
   [[ -f "$OTEL_STARTUP" ]] || fail "otel-http startup fragment not found: $OTEL_STARTUP"
-fi
-grep -Fq 'ExecStart=/usr/local/bin/actraild ' "$UNIT" \
-  || fail "unit does not use the guest actraild installation path"
-grep -Fqx \
-  'ExecStartPre=/usr/bin/systemd-tmpfiles --create --prefix=/dev/actrail' \
-  "$UNIT" \
-  || fail "unit does not materialize its own workload interface"
-grep -Fq '/usr/bin/touch /run/actrail/ready' "$UNIT" \
-  || fail "unit does not publish the guest readiness marker"
-grep -Fqx 'WantedBy=multi-user.target kata-containers.target' "$UNIT" \
-  || fail "unit is not enabled for both VM and Kata targets"
-grep -Fqx 'Group=actrail' "$UNIT" \
-  || fail "unit must use the dedicated actrail socket group"
-grep -Fqx 'd /dev/actrail 0750 root actrail -' "$TMPFILES" \
-  || fail "tmpfiles config must create the workload interface before kata-agent"
-grep -Fqx \
-  'ExecStartPre=/usr/bin/systemd-tmpfiles --create --prefix=/dev/actrail' \
-  "$INTERFACE_DROP_IN" \
-  || fail "kata-agent drop-in must materialize the workload interface"
-if [[ "$WITH_SANDBOX_OBSERVER" == "1" ]]; then
-  grep -Fqx \
-    "ExecStart=/bin/sh -ec 'exec /usr/local/bin/actrail-sb daemon --config /etc/actrail/sandbox-observer.toml >>/dev/actrail/sandbox-observer.log 2>&1'" \
-    "$SB_UNIT" \
-    || fail "sandbox observer unit does not use the Guest installation"
-  grep -Fqx \
-    'ExecStart=/usr/local/bin/actrail-sb connect --control-socket /dev/actrail/sandbox-observer-control.sock --host-cid 2 --port 43182 --request-timeout-ms 5000' \
-    "$SB_CONNECT_UNIT" \
-    || fail "sandbox observer activation unit does not use the local control socket"
 fi
 
 bin_dir="$(rootfs_target /usr/local/bin)"
@@ -423,6 +423,9 @@ while IFS= read -r library; do
   install -m 0644 "$library" "$private_lib_dir/$(basename "$library")"
 done < <(find "$BUNDLE/lib" -maxdepth 1 -type f -print | LC_ALL=C sort)
 operator_patches=(--patch "$CONFIG")
+if [[ "$SECCOMP_NOTIFY" != "disabled" ]]; then
+  operator_patches+=(--patch "$SECCOMP_NOTIFY_PATCH")
+fi
 if [[ -n "$OTEL_ENDPOINT" ]]; then
   install -d -m 0755 "$plugin_config_dir" "$plugin_manifest_dir"
   actrail_write_guest_otel_endpoint_config \
@@ -430,6 +433,7 @@ if [[ -n "$OTEL_ENDPOINT" ]]; then
     "$plugin_config_dir/otel-http.config.toml" \
     "$OTEL_ENDPOINT" \
     "$EGRESS_MODE" \
+    "$OTEL_ATTRIBUTE_MODE" \
     || fail "$ACTRAIL_GUEST_OTEL_ENDPOINT_ERROR"
   operator_patches+=(--patch "$OTEL_STARTUP")
   install -m 0644 \
@@ -462,10 +466,6 @@ dependency_dir="$unit_dir/kata-agent.service.d"
 interface_target="$dependency_dir/10-actrail-workload-interface.conf"
 install -d -m 0755 "$dependency_dir"
 install -m 0644 "$INTERFACE_DROP_IN" "$interface_target"
-# Older observer images coupled kata-agent startup to actrail-sb. Remove that
-# drop-in on every install: Kata must remain reachable even when observation
-# cannot initialize, while execution tests gate independently on the ready file.
-rm -f "$dependency_dir/30-actrail-sandbox-observer.conf"
 if [[ "$WITH_SANDBOX_OBSERVER" == "1" ]]; then
   for target in kata-containers.target multi-user.target; do
     wants_dir="$unit_dir/$target.wants"
@@ -505,9 +505,9 @@ if [[ -n "$OTEL_ENDPOINT" && "$EGRESS_MODE" == "vsock-bridge" ]]; then
   [[ -f "$bridge_unit_source" ]] \
     || fail "guest bridge unit not found: $bridge_unit_source"
   bridge_unit_temp="$(mktemp "${bridge_unit_target}.tmp.XXXXXX")"
-  awk -v port="$bridge_listen_port" '
+  awk -v port="$bridge_listen_port" -v vsock_port="$VSOCK_PORT" '
       /^ExecStart=/ {
-        printf "ExecStart=/usr/local/libexec/actrail-vsock-egress/guest-bridge.sh --listen-port %s\n", port
+        printf "ExecStart=/usr/local/libexec/actrail-vsock-egress/guest-bridge.sh --listen-port %s --vsock-port %s\n", port, vsock_port
         rendered++
         next
       }
@@ -546,6 +546,7 @@ install_info="$share_dir/guest-install-info"
   printf 'format=1\n'
   printf 'guest_startup_dependency=%s\n' "$STARTUP_DEPENDENCY"
   printf 'guest_egress_mode=%s\n' "$EGRESS_MODE"
+  printf 'guest_vsock_port=%s\n' "${VSOCK_PORT:-none}"
   printf 'otel_export_enabled=%s\n' "$OTEL_EXPORT_ENABLED"
   printf 'workload_socket_group=actrail\n'
   printf 'workload_socket_gid=%s\n' "$SOCKET_GID"
@@ -554,6 +555,7 @@ install_info="$share_dir/guest-install-info"
   printf 'rootfs_glibc=%s\n' "$target_glibc"
   printf 'viewer_installed=%s\n' "$WITH_VIEWER"
   printf 'sandbox_observer_installed=%s\n' "$WITH_SANDBOX_OBSERVER"
+  printf 'seccomp_notify=%s\n' "$SECCOMP_NOTIFY"
 } >"$install_info"
 chmod 0644 "$install_info"
 

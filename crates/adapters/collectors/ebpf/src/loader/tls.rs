@@ -47,9 +47,9 @@ use targets::{
     OPENSSL_UPROBE_TARGETS, RUSTLS_UPROBE_TARGETS, TlsUprobeTarget,
 };
 
+pub use collector_binding::DynamicTlsProbePlan;
 pub(super) use diagnostics::read_tls_payload_diagnostics;
 pub use diagnostics::{TlsPayloadDiagnosticCounter, TlsPayloadDiagnostics};
-pub use dynamic::DynamicTlsProbePlan;
 pub(super) use dynamic::attach_programs as attach_dynamic_tls_programs;
 pub(super) use go_dynamic::{GoTlsAttachOutcome, attach_programs as attach_go_tls_programs};
 pub use pending::PendingTlsPayloadOp;

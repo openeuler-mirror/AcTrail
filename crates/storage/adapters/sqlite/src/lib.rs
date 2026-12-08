@@ -1,10 +1,12 @@
 //! SQLite-backed storage adapter.
 
+#[path = "process/allocation.rs"]
+mod process_allocation;
+
 mod action_content;
 pub mod alerts;
 pub mod backend;
-pub mod config;
-mod external_cgroups;
+mod cgroup_v2_binding;
 mod payload;
 pub mod query;
 pub mod records;
@@ -26,17 +28,15 @@ use model_core::process::{
     ProcessRecord, ProcessResolutionState,
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row};
-
-pub use config::{
-    EventRecordLayout, SQLITE_DEFAULT_BUSY_TIMEOUT_MS,
-    SQLITE_DEFAULT_EVENT_PATH_DICTIONARY_CACHE_BYTES,
+use storage_contracts::{
+    EventRecordLayout, SQLITE_DEFAULT_EVENT_PATH_DICTIONARY_CACHE_BYTES,
     SQLITE_DEFAULT_EVENT_PAYLOAD_DICTIONARY_CACHE_BYTES,
     SQLITE_DEFAULT_EVENT_RECORD_BLOCK_MAX_EVENTS,
     SQLITE_DEFAULT_EVENT_RECORD_BLOCK_MAX_UNCOMPRESSED_BYTES,
     SQLITE_DEFAULT_EVENT_RECORD_BLOCK_ZSTD_LEVEL, SQLITE_MAX_EVENT_RECORD_BLOCK_EVENTS,
-    SQLITE_MAX_EVENT_RECORD_BLOCK_UNCOMPRESSED_BYTES, SQLITE_STORAGE_CONFIG_PREFIX,
-    SqliteStorageConfig,
+    SQLITE_MAX_EVENT_RECORD_BLOCK_UNCOMPRESSED_BYTES,
 };
+
 pub use semantic_actions::storage_meta::ColdFieldCompression;
 
 #[derive(Clone)]
@@ -107,6 +107,14 @@ impl SqliteStorage {
             event_record_block_max_uncompressed_bytes,
             event_record_block_zstd_level,
         )?;
+        file_permissions::FilePermissions
+            .prepare_database(path)
+            .map_err(|error| {
+                rusqlite::Error::InvalidParameterName(format!(
+                    "prepare SQLite {}: {error}",
+                    path.display()
+                ))
+            })?;
         let connection = Connection::open(path)?;
         configure_file_connection(&connection, busy_timeout)?;
         schema::initialize(&connection)?;
@@ -476,4 +484,4 @@ fn next_id_seed(
         .ok_or(rusqlite::Error::InvalidQuery)
 }
 
-mod cgroup_v1;
+mod cgroup_v1_binding;

@@ -38,7 +38,8 @@ pub const fn category_of_kind(kind: SemanticActionKind) -> &'static str {
         | SemanticActionKind::ProcessForkAttempt => "process",
         SemanticActionKind::AgentIdentity
         | SemanticActionKind::AgentExit
-        | SemanticActionKind::AgentInvocation => "agent",
+        | SemanticActionKind::AgentInvocation
+        | SemanticActionKind::AgentContextCompact => "agent",
         SemanticActionKind::FileModify
         | SemanticActionKind::FileRead
         | SemanticActionKind::FileWrite

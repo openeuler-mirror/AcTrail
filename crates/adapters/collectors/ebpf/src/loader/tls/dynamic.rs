@@ -8,23 +8,18 @@ mod rustls;
 mod ssl;
 
 use crate::loader::LoaderError;
+use collector_binding::DynamicTlsProbePlan;
 use libbpf_rs::{Link, Object, UprobeOpts};
 use model_core::binary_identity::BinaryIdentity;
 use points::AttachmentPlan;
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DynamicTlsProbePlan {
-    pub target: PathBuf,
-    pub target_identity: BinaryIdentity,
-    pub binary: PathBuf,
-    pub binary_identity: BinaryIdentity,
-    pub provider: String,
-    pub points: String,
+struct DynamicTlsAttachment<'a> {
+    plan: &'a DynamicTlsProbePlan,
 }
 
-impl DynamicTlsProbePlan {
+impl DynamicTlsAttachment<'_> {
     fn validate_identity(
         path: &Path,
         expected: &BinaryIdentity,
@@ -49,9 +44,13 @@ impl DynamicTlsProbePlan {
     }
 
     fn attach(&self, object: &mut Object) -> Result<Vec<(Link, String)>, LoaderError> {
-        Self::validate_identity(&self.target, &self.target_identity, "target")?;
-        Self::validate_identity(&self.binary, &self.binary_identity, "probe binary")?;
-        let attachment = AttachmentPlan::resolve(&self.provider, &self.points)?;
+        Self::validate_identity(&self.plan.target, &self.plan.target_identity, "target")?;
+        Self::validate_identity(
+            &self.plan.binary,
+            &self.plan.binary_identity,
+            "probe binary",
+        )?;
+        let attachment = AttachmentPlan::resolve(&self.plan.provider, &self.plan.points)?;
         let mut links = Vec::with_capacity(attachment.points.len());
         for point in attachment.points {
             let program = object
@@ -72,7 +71,7 @@ impl DynamicTlsProbePlan {
             let link = program
                 .attach_uprobe_with_opts(
                     -1,
-                    &self.binary,
+                    &self.plan.binary,
                     offset,
                     UprobeOpts {
                         retprobe: point.retprobe,
@@ -86,7 +85,7 @@ impl DynamicTlsProbePlan {
                         format!(
                             "attach {} at {}+{:#x}: {error}",
                             point.program,
-                            self.binary.display(),
+                            self.plan.binary.display(),
                             point.offset
                         ),
                     )
@@ -97,7 +96,7 @@ impl DynamicTlsProbePlan {
                     "{}:{}:{}+{:#x}",
                     point.program,
                     point.symbol,
-                    self.binary.display(),
+                    self.plan.binary.display(),
                     point.offset
                 ),
             ));
@@ -110,5 +109,5 @@ pub(in crate::loader) fn attach_programs(
     object: &mut Object,
     plan: &DynamicTlsProbePlan,
 ) -> Result<Vec<(Link, String)>, LoaderError> {
-    plan.attach(object)
+    DynamicTlsAttachment { plan }.attach(object)
 }

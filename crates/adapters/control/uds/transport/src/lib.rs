@@ -1,5 +1,7 @@
 //! Shared Unix-socket framing and socket-path support for control transport.
 
+mod checkpoint;
+mod optional;
 mod permission;
 mod plugin;
 mod reply;
@@ -17,7 +19,7 @@ use control_contract::command::{
     PluginListCommand, PluginLoadCommand, PluginStatusCommand, PluginUnloadCommand, ProcessRef,
     RegisterSeccompListenerCommand, ReportSessionClosedCommand, ReportTurnLifecycleCommand,
     ReportUserInteractionCommand, ReportWorkLifecycleCommand, ResolveLaunchTlsPlanCommand,
-    TrackRemoveCommand,
+    TrackRemoveCommand, TrackRemoveSettle,
 };
 use control_contract::selector::TraceSelector;
 use model_core::binary_identity::{BinaryIdentity, BinaryIdentityTypeCode};
@@ -58,11 +60,19 @@ pub fn encode_command(command: &ControlCommand) -> Vec<u8> {
             fields.push(command.trace_id.get().to_string());
             encode_process_ref(&mut fields, &command.target);
         }
-        ControlCommand::TrackRemove(command) => {
-            fields.push("track_remove".to_string());
-            fields.push(command.request_id.get().to_string());
-            encode_selector(&mut fields, &command.selector);
-        }
+        ControlCommand::TrackRemove(command) => match command.settle {
+            None => {
+                fields.push("track_remove".to_string());
+                fields.push(command.request_id.get().to_string());
+                encode_selector(&mut fields, &command.selector);
+            }
+            Some(settle) => {
+                fields.push("track_remove_v2".to_string());
+                fields.push(command.request_id.get().to_string());
+                fields.push(settle.deadline_ms.to_string());
+                encode_selector(&mut fields, &command.selector);
+            }
+        },
         ControlCommand::ListTraces(command) => {
             fields.push("list_traces".to_string());
             fields.push(command.request_id.get().to_string());
@@ -169,6 +179,7 @@ pub fn encode_command(command: &ControlCommand) -> Vec<u8> {
             fields.push(command.instance_id.clone());
             fields.push(command.config_json.clone());
         }
+        ControlCommand::Checkpoint(command) => checkpoint::encode_command(&mut fields, command),
     }
     encode_fields(&fields)
 }
@@ -184,8 +195,8 @@ pub fn decode_command(bytes: &[u8]) -> Result<ControlCommand, ControlCodecError>
                 binary: PathBuf::from(field(&fields, 2)?),
             },
         )),
-        "track_add" | "track_add_v2" | "track_add_v3" | "track_add_v4" | "track_add_v5"
-        | "track_add_v6" | "track_add_v7" => track::TrackCodec::decode(&fields),
+        "track_add_v10" => track::TrackCodec::decode(&fields),
+        checkpoint::COMMAND_OPCODE => checkpoint::decode_command(&fields),
         "register_seccomp_listener" => Ok(ControlCommand::RegisterSeccompListener(
             RegisterSeccompListenerCommand {
                 request_id: RequestId::new(parse_u64(field(&fields, 1)?, "request_id")?),
@@ -205,6 +216,14 @@ pub fn decode_command(bytes: &[u8]) -> Result<ControlCommand, ControlCodecError>
         "track_remove" => Ok(ControlCommand::TrackRemove(TrackRemoveCommand {
             request_id: RequestId::new(parse_u64(field(&fields, 1)?, "request_id")?),
             selector: decode_selector(&fields, 2)?,
+            settle: None,
+        })),
+        "track_remove_v2" => Ok(ControlCommand::TrackRemove(TrackRemoveCommand {
+            request_id: RequestId::new(parse_u64(field(&fields, 1)?, "request_id")?),
+            settle: Some(TrackRemoveSettle {
+                deadline_ms: parse_u32(field(&fields, 2)?, "settle_deadline_ms")?,
+            }),
+            selector: decode_selector(&fields, 3)?,
         })),
         "list_traces" => {
             let has_selector = field(&fields, 2)? == "1";
@@ -456,7 +475,8 @@ fn decode_fields(bytes: &[u8]) -> Result<Vec<String>, ControlCodecError> {
         let length = length
             .parse::<usize>()
             .map_err(|_| ControlCodecError::new("decode", "invalid field length"))?;
-        if cursor + length > bytes.len() {
+        // Written so that a huge declared length cannot overflow the sum.
+        if length > bytes.len() - cursor {
             return Err(ControlCodecError::new(
                 "decode",
                 "field exceeds frame length",

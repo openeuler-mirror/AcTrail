@@ -1,8 +1,12 @@
 //! Lifecycle contracts for live collector instances.
 
-use collector_binding::{
-    CoverageGuardHandle, CoverageGuardRequest, TraceBindingHandle, TraceBindingRequest,
+mod preparation;
+pub use preparation::{
+    PendingPreparation, PreparationProgress, PreparedTlsProbes, TlsPreparation,
+    TlsPreparationInput, TlsPreparationRequest,
 };
+
+use collector_binding::{PreparedTraceBinding, TraceBindingHandle, TraceBindingRequest};
 use collector_capability::CollectorDescriptor;
 use collector_event::RawCollectorEvent;
 use collector_stats::CollectorStats;
@@ -26,19 +30,21 @@ impl CollectorError {
 
 pub trait CollectorInstance {
     fn descriptor(&self) -> &CollectorDescriptor;
-    fn install_coverage_guard(
-        &mut self,
-        request: &CoverageGuardRequest,
-    ) -> Result<CoverageGuardHandle, CollectorError>;
     fn bind_trace(
         &mut self,
         request: &TraceBindingRequest,
     ) -> Result<TraceBindingHandle, CollectorError>;
+    /// Removes bindings and retains completed tail observations for normal polling.
+    /// Admission cleanup uses this when no caller can process a stop result yet.
     fn unbind_trace(&mut self, trace_id: TraceId) -> Result<(), CollectorError>;
-    fn poll_events(&mut self) -> Result<Vec<RawCollectorEvent>, CollectorError> {
-        Ok(self.poll_batch()?.observations)
-    }
+    /// Stops this trace and transfers its already-collected, undelivered tail batch.
+    /// Other traces' queued events remain available to normal polling. On failure,
+    /// completed tails stay queued for polling or a later stop attempt.
+    /// Callers drain current transport work first; this is not a kernel-event barrier.
+    fn stop_trace(&mut self, trace_id: TraceId) -> Result<CollectorPollBatch, CollectorError>;
     fn poll_batch(&mut self) -> Result<CollectorPollBatch, CollectorError>;
+    /// True when userspace queues contain events that need polling even without bindings.
+    fn has_pending_events(&self) -> bool;
     /// Drain the kernel transport buffer into userspace without decoding.
     ///
     /// Best-effort: call after expensive processing to shrink the ring-buffer
@@ -53,6 +59,17 @@ pub trait CollectorInstance {
     fn active_binding_trace_count(&self) -> usize {
         self.stats().active_bindings
     }
+}
+
+/// Complete prepared binding operations used by admission orchestration.
+pub trait PreparedTraceCollector: CollectorInstance {
+    /// Binds the target, installs probes and seeds members. Later internal failure
+    /// releases the newly created binding; rejection must not remove an existing one.
+    /// The caller keeps probe files pinned until this operation returns.
+    fn bind_prepared_trace(
+        &mut self,
+        request: PreparedTraceBinding<'_>,
+    ) -> Result<TraceBindingHandle, CollectorError>;
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

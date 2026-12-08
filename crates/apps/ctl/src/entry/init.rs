@@ -1,9 +1,12 @@
 use std::path::{Path, PathBuf};
 
 use config_core::daemon::{OperatorConfig, OperatorConfigInitStatus};
-use model_core::capability::Capability;
 
 use crate::args::InitMode;
+
+mod document;
+
+use document::DeliveryConfigDocument;
 
 pub(super) struct OperatorConfigInitializer;
 
@@ -24,41 +27,25 @@ impl OperatorConfigInitializer {
             }
             OperatorConfig::load(path)
                 .map_err(|error| format!("validate config {}: {error}", path.display()))?;
+            OperatorConfig::restrict_runtime_file(path)?;
             return Ok(OperatorConfigInitStatus::ExistingValid);
         }
-        let mut config = Self::configuration(mode.unwrap_or_default())?;
-        if !patch_paths.is_empty() {
-            config = config.patch_files(patch_paths)?;
+        let mut document = DeliveryConfigDocument::defaults()?;
+        if let Some(mode) = mode {
+            document.apply_mode(mode)?;
         }
-        config.dump_to_path(path, force)?;
+        document.patch_files(patch_paths).map_err(|error| format!(
+            "initialize configuration {} with --patch {patch_paths:?} failed: {error}; check each --patch path and read permissions, then correct the patch files",
+            path.display()
+        ))?;
+        document.write(path, force).map_err(|error| format!(
+            "write configuration {} failed: {error}; check the configuration values and patch contents, destination path and write permissions",
+            path.display()
+        ))?;
         Ok(if existed {
             OperatorConfigInitStatus::Overwritten
         } else {
             OperatorConfigInitStatus::Created
         })
-    }
-
-    fn configuration(mode: InitMode) -> Result<OperatorConfig, String> {
-        let mut config = OperatorConfig::init()?;
-        match mode {
-            InitMode::Complete => config = config.patch(include_str!("complete.toml"))?,
-            InitMode::Profile => {
-                config.capture_profile.capabilities.retain(|request| {
-                    !matches!(
-                        request.capability,
-                        Capability::EnforcementFilePermissionFanotify
-                            | Capability::EnforcementFileMkdirSeccomp
-                            | Capability::EnforcementFileRmdirSeccomp
-                            | Capability::EnforcementCommandExecutionSeccomp
-                            | Capability::EnforcementNetworkConnectSeccomp
-                            | Capability::EnforcementFilePermissionLsm
-                            | Capability::EnforcementCommandExecutionLsm
-                            | Capability::EnforcementNetworkConnectLsm
-                    )
-                });
-                config = config.patch(include_str!("profile.toml"))?;
-            }
-        }
-        Ok(config)
     }
 }

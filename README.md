@@ -27,6 +27,7 @@ A general-purpose foundation for AI agent governance, scheduling, and management
 | **Controlled execution** | Managed agent launch and live process tracking |
 | **Flexible customization** | Policy and analysis plugins loaded or unloaded at runtime |
 | **Visual investigation** | Easier diagnosis through Web UI, CLI, and trace exports |
+| **Supported agents** | xiaoO, Pi, Claude Code, Codex CLI, OpenCode, Grok, deepagents-code, Qoder CLI, zcode, and openclaw |
 
 ## 2 Why you will need AcTrail
 
@@ -56,7 +57,7 @@ Checked = required, unchecked = optional
 - [ ] Policy and analysis plugins
 - [ ] `actrail-sb`, `actrail-vsock-gateway`: isolated execution
 
-[Platform and build requirements](docs/reference/platform-support.md)
+[Platform and build requirements](docs/zh/reference/platform_support.md)
 
 ## 4 Installation
 
@@ -118,10 +119,10 @@ sudo actraild start
 
 Example: [xiaoO](https://atomgit.com/openEuler/xiaoO) (installed and configured)
 
-Other agents: replace `xiaoO` below with `pi`, `claude`, `codex`, or `opencode`
+For other [supported agents](#1-highlights), replace `xiaoo` below with the agent's launch command.
 
 ```bash
-sudo --preserve-env=HOME,PATH actrailctl launch -- xiaoO
+sudo --preserve-env=HOME,PATH actrailctl launch -- xiaoo
 ```
 
 ### 5.4 Run a Task
@@ -158,7 +159,7 @@ Press `Ctrl-C` to stop the Web UI, then stop the daemon:
 sudo actraild stop
 ```
 
-[CLI and troubleshooting](docs/getting-started/quickstart.md)
+[CLI and troubleshooting](docs/zh/getting-started/quickstart.md)
 
 ## 6 Deployment View
 
@@ -167,18 +168,18 @@ sudo actraild stop
 | Local development and host, VM, or container workloads | Remote workloads requiring an isolated sandbox |
 | ![Local deployment](images/readme-deployment-local.svg) | ![Remote deployment](images/readme-deployment-hand-brain.svg) |
 
-[Deployment guide](docs/operations/deployment/choose-a-mode.md)
+[Deployment guide](docs/zh/operations/deployment/choose_a_mode.md)
 
 ## 7 Documentation
 
 | Topic | Links |
 | --- | --- |
-| Capabilities | [Overview](docs/concepts/capabilities.md), [Coverage](docs/concepts/collection-observation-checklist.md) |
-| Configuration | [Collection](docs/reference/configuration/collection.md) |
-| Operations | [Guide](docs/operations/README.md) |
-| Development | [Architecture](docs/architecture/README.md) |
+| Capabilities | [Overview](docs/zh/concepts/capabilities.md), [Coverage](docs/zh/concepts/collection_observation_checklist.md) |
+| Configuration | [Collection](docs/zh/reference/configuration/collection.md) |
+| Operations | [Guide](docs/zh/operations/README.md) |
+| Development | [Architecture](docs/zh/architecture/README.md) |
 
-[All documentation](docs/README.md)
+[All documentation](docs/zh/README.md)
 
 ## 8 Contributing
 

@@ -8,8 +8,10 @@ use control_contract::command::PluginLoadCommand;
 use control_contract::reply::ControlError;
 use export_core::ExportPublishReport;
 use plugin_system::{
-    ControlDecider, PluginCapability, PluginHostGrant, PluginHostGrants, PluginInstanceStatus,
-    PluginLifecycleState, PluginManifest, PluginPurpose, PluginRuntimeKind,
+    ControlDecider, PluginCapability, PluginHostGrant, PluginHostGrants, PluginManifest,
+};
+use plugin_system_contracts::{
+    PluginInstanceStatus, PluginLifecycleState, PluginPurpose, PluginRuntimeKind,
 };
 use recording_runtime::{RecordingError, RecordingWriter};
 
@@ -221,6 +223,7 @@ impl StorageAttachService {
                     Some(file_policy_host),
                     Some(command_policy_host),
                     Some(network_policy_host),
+                    self.storage_config.path(),
                 )?;
                 self.control_plugins.add_decider(decider, manifest_warnings)
             }
@@ -362,6 +365,9 @@ impl StorageAttachService {
                 .export_runtime
                 .remove_observation_consumer(instance_id)
                 .map_err(|error| ControlError::new(error.code, error.message))?;
+            if !self.export_runtime.has_semantic_consumers() {
+                self.recording.clear_deliveries();
+            }
             self.post_trace_broker.unregister_plugin(instance_id);
             self.persist_export_drop_report(removal.drop_report)?;
             if alert_registered {
@@ -468,6 +474,10 @@ fn validate_plugin_capability_grants(
     let mut ungranted = Vec::new();
     for capability in manifest.capabilities() {
         match capability {
+            PluginCapability::HttpRequest if !host_grants.can_request_http() => {
+                ungranted.push(capability.as_str());
+            }
+            PluginCapability::HttpRequest => {}
             PluginCapability::PayloadRead if !host_grants.can_read_payload() => {
                 ungranted.push(capability.as_str());
             }
@@ -614,6 +624,7 @@ fn build_control_decider_from_manifest(
     file_policy_host: Option<std::sync::Arc<dyn plugin_system::FilePolicyHost>>,
     command_policy_host: Option<std::sync::Arc<dyn plugin_system::CommandPolicyHost>>,
     network_policy_host: Option<std::sync::Arc<dyn plugin_system::NetworkPolicyHost>>,
+    storage_path: Option<&Path>,
 ) -> Result<Box<dyn ControlDecider>, ControlError> {
     match manifest.runtime_kind() {
         PluginRuntimeKind::Wasm => {
@@ -625,6 +636,7 @@ fn build_control_decider_from_manifest(
                 file_policy_host,
                 command_policy_host,
                 network_policy_host,
+                storage_path,
             )
             .map_err(|error| ControlError::new(error.code, error.message))?;
             Ok(Box::new(decider))

@@ -11,8 +11,6 @@ use model_core::ids::TraceId;
 use model_core::payload::PayloadSegment;
 use model_core::process::{ProcessIdentity, ProcessMembership, ProcessRecord};
 use model_core::trace::{TraceAlertToken, TraceHealth, TraceLifecycleState, TraceRecord};
-use resource_profiling::model::external_cgroup::ExternalBindingStaleReason;
-use resource_profiling::model::external_cgroup::ExternalCgroupBinding;
 use resource_profiling::model::resource_scope::ResourceScopeLifecycleState;
 use resource_profiling::model::resource_scope::TraceResourceScope;
 use semantic_action::{
@@ -74,6 +72,12 @@ impl StorageBackend for NoOpStorage {
             ..Default::default()
         })
     }
+    fn recent_action_ids(
+        &self,
+        _query: &storage_core::RecentActionsQuery,
+    ) -> Result<Vec<String>, StorageError> {
+        Ok(Vec::new())
+    }
     fn timeline_page(
         &self,
         _query: &storage_core::TimelineQuery,
@@ -106,19 +110,14 @@ impl StorageBackend for NoOpStorage {
         Ok(1)
     }
 
-    fn reserve_process_id_block(&mut self, count: u64) -> Result<(u64, u64), StorageError> {
-        if count == 0 {
-            return Err(StorageError::new(
-                "process_id_range",
-                "range must not be empty",
-            ));
-        }
-        let start = self.next_process_id;
-        let end = start.checked_add(count).ok_or_else(|| {
-            StorageError::new("process_id_range", "process identity range exhausted")
-        })?;
-        self.next_process_id = end;
-        Ok((start, end))
+    fn process_id_allocator(
+        &self,
+        block_size: u64,
+    ) -> Box<dyn process_identity_contracts::ProcessIdAllocator<Error = StorageError>> {
+        Box::new(crate::process_allocation::NoOpProcessIdAllocator {
+            next_process_id: self.next_process_id.clone(),
+            block_size,
+        })
     }
 
     fn upsert_process_record(&mut self, _record: ProcessRecord) -> Result<(), StorageError> {
@@ -203,64 +202,6 @@ impl StorageBackend for NoOpStorage {
         time: SystemTime,
     ) -> Result<(), StorageError> {
         self.resources.borrow_mut().update_scope(id, state, time)
-    }
-
-    fn create_external_cgroup_binding(
-        &mut self,
-        binding: ExternalCgroupBinding,
-    ) -> Result<(), StorageError> {
-        self.resources.borrow_mut().create_binding(binding)
-    }
-
-    fn get_external_cgroup_binding(
-        &self,
-        id: TraceId,
-    ) -> Result<Option<ExternalCgroupBinding>, StorageError> {
-        Ok(self.resources.borrow().binding(id))
-    }
-
-    fn list_live_external_cgroup_bindings(
-        &self,
-    ) -> Result<Vec<ExternalCgroupBinding>, StorageError> {
-        Ok(self.resources.borrow().live_bindings())
-    }
-
-    fn record_external_cgroup_success(
-        &mut self,
-        id: TraceId,
-        time: SystemTime,
-    ) -> Result<(), StorageError> {
-        self.resources.borrow_mut().success(id, time)
-    }
-
-    fn record_external_cgroup_failure(
-        &mut self,
-        id: TraceId,
-        time: SystemTime,
-    ) -> Result<u32, StorageError> {
-        self.resources.borrow_mut().failure(id, time)
-    }
-
-    fn mark_external_cgroup_stale(
-        &mut self,
-        id: TraceId,
-        reason: ExternalBindingStaleReason,
-        time: SystemTime,
-    ) -> Result<(), StorageError> {
-        self.resources.borrow_mut().stale(id, reason, time)
-    }
-
-    fn discard_orphan_external_binding(&mut self, id: TraceId) -> Result<(), StorageError> {
-        self.resources.borrow_mut().discard_orphan(id);
-        Ok(())
-    }
-
-    fn close_external_cgroup_binding(
-        &mut self,
-        id: TraceId,
-        time: SystemTime,
-    ) -> Result<(), StorageError> {
-        self.resources.borrow_mut().close(id, time)
     }
 
     fn list_events(&self, _trace_id: TraceId) -> Result<Vec<DomainEvent>, StorageError> {
@@ -519,6 +460,14 @@ impl StorageBackend for NoOpStorage {
         Ok(Vec::new())
     }
 
+    fn semantic_actions_by_ids_lite(
+        &self,
+        _trace_id: TraceId,
+        _action_ids: &[&str],
+    ) -> Result<Vec<SemanticAction>, StorageError> {
+        Ok(Vec::new())
+    }
+
     fn semantic_action_summary(
         &self,
         _trace_id: TraceId,
@@ -579,6 +528,7 @@ impl StorageBackend for NoOpStorage {
         _trace_id: TraceId,
         _parent_roles: &[&str],
         _root_roles: &[&str],
+        _excluded_fallback_kinds: &[&str],
         _page: SemanticActionChildPageQuery,
     ) -> Result<SemanticActionDisplayRootChildPage, StorageError> {
         Ok(SemanticActionDisplayRootChildPage {
@@ -595,12 +545,32 @@ impl StorageBackend for NoOpStorage {
         Ok(0)
     }
 
+    fn semantic_action_display_root_offset(
+        &self,
+        _trace_id: TraceId,
+        _display_parent_roles: &[&str],
+        _action_id: &str,
+    ) -> Result<Option<usize>, StorageError> {
+        Ok(None)
+    }
+
     fn semantic_action_display_path_to_kind(
         &self,
         _trace_id: TraceId,
         _parent_roles: &[&str],
+        _selected_parent_roles: &[&str],
         _target: &str,
         _after: Option<&str>,
+    ) -> Result<Option<Vec<SemanticActionDisplayPathEntry>>, StorageError> {
+        Ok(None)
+    }
+
+    fn semantic_action_display_path_to_action(
+        &self,
+        _trace_id: TraceId,
+        _parent_roles: &[&str],
+        _selected_parent_roles: &[&str],
+        _action_id: &str,
     ) -> Result<Option<Vec<SemanticActionDisplayPathEntry>>, StorageError> {
         Ok(None)
     }

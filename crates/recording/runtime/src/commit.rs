@@ -12,16 +12,19 @@ use crate::{DeliveryFailureKind, DeliveryReport};
 pub(crate) struct ObservedRecordCommitCoordinator<'a> {
     storage: &'a mut dyn StorageBackend,
     export_runtime: &'a ExportRuntime,
+    recording: &'a mut crate::RecordingRuntime,
 }
 
 impl<'a> ObservedRecordCommitCoordinator<'a> {
     pub(crate) fn new(
         storage: &'a mut dyn StorageBackend,
         export_runtime: &'a ExportRuntime,
+        recording: &'a mut crate::RecordingRuntime,
     ) -> Self {
         Self {
             storage,
             export_runtime,
+            recording,
         }
     }
 
@@ -49,22 +52,24 @@ impl<'a> ObservedRecordCommitCoordinator<'a> {
                 let write_result = ObservedRecordRecorder::new(self.storage).persist_batch(batch);
                 transaction
                     .commit_or_rollback(write_result, |error| error)
-                    .map(|_| ())
+                    .map(|commit| commit.into_delivery())
             }
             Err(error) => Err(error),
         };
         let mut delivery = DeliveryReport::default();
-        delivery.record(DeliveryFailureKind::Storage, persist_result);
+        match persist_result {
+            Ok(report) => delivery.extend(report),
+            Err(error) => delivery.record(DeliveryFailureKind::Storage, Err(error)),
+        }
         if let Some(export_batch) = export_batch {
-            delivery.extend(
-                crate::RecordingWriter::new(self.storage).export_semantic_action_batches(
-                    self.export_runtime,
-                    traces,
-                    export_batch,
-                    emitted_at,
-                    next_diagnostic_id,
-                ),
-            );
+            delivery.extend(self.recording.export_semantic_action_batches(
+                self.storage,
+                self.export_runtime,
+                traces,
+                export_batch,
+                emitted_at,
+                next_diagnostic_id,
+            ));
         }
         delivery
     }
@@ -93,26 +98,26 @@ impl<'a> ObservedRecordCommitCoordinator<'a> {
                         }
                     };
                     (
-                        transaction
-                            .commit_or_rollback(write_result, |error| error)
-                            .map(|_| ()),
+                        transaction.commit_or_rollback(write_result, |error| error),
                         semantic_flush_elapsed,
                     )
                 }
                 Err(error) => (Err(error), None),
             };
         let mut delivery = DeliveryReport::default();
-        delivery.record(DeliveryFailureKind::Storage, persist_result);
+        match persist_result {
+            Ok(report) => delivery.extend(report),
+            Err(error) => delivery.record(DeliveryFailureKind::Storage, Err(error)),
+        }
         if self.export_runtime.has_semantic_consumers() {
-            delivery.extend(
-                crate::RecordingWriter::new(self.storage).export_semantic_action_batches(
-                    self.export_runtime,
-                    traces,
-                    export_batch,
-                    emitted_at,
-                    next_diagnostic_id,
-                ),
-            );
+            delivery.extend(self.recording.export_semantic_action_batches(
+                self.storage,
+                self.export_runtime,
+                traces,
+                export_batch,
+                emitted_at,
+                next_diagnostic_id,
+            ));
         }
         if let Some(elapsed) = semantic_flush_elapsed {
             observe_semantic_flush(elapsed);
@@ -130,7 +135,8 @@ impl<'a> ObservedRecordCommitCoordinator<'a> {
         if !self.export_runtime.has_semantic_consumers() {
             return DeliveryReport::default();
         }
-        crate::RecordingWriter::new(self.storage).export_semantic_action_batches(
+        self.recording.export_semantic_action_batches(
+            self.storage,
             self.export_runtime,
             traces,
             batch,

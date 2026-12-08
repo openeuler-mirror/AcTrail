@@ -4,6 +4,7 @@ use control_contract::reply::{ControlReply, LaunchTlsPlanStatus};
 
 pub fn format_reply(reply: &ControlReply) -> String {
     match reply {
+        ControlReply::Checkpoint(reply) => crate::checkpoint::format_reply(reply),
         ControlReply::LaunchPermissions(reply) => format!(
             "launch permissions profile={} host_ebpf={} seccomp_notify={} degraded={}",
             reply.selected_profile_name,
@@ -40,6 +41,17 @@ pub fn format_reply(reply: &ControlReply) -> String {
         }
         ControlReply::SeccompListenerRegistered => "seccomp listener registered".to_string(),
         ControlReply::TrackRemoved => "root capture removed".to_string(),
+        ControlReply::TrackSettled(reply) => format!(
+            "root capture removed; finalized={} export={} flushed_records={}{}",
+            reply.finalized,
+            reply.export_state,
+            reply.flushed_records,
+            if reply.detail.is_empty() {
+                String::new()
+            } else {
+                format!(" detail={}", reply.detail)
+            }
+        ),
         ControlReply::TraceList(items) => items
             .iter()
             .map(|item| {

@@ -12,7 +12,7 @@ use model_core::payload::{
 };
 use model_core::process::ProcessObservation;
 use payload_event::RawPayloadSegment;
-use process_identity::ProcessIdentityManager;
+use process_identity::ProcessIdentityLookup;
 use trace_runtime::registry::TraceRuntime;
 
 use super::identity::SocketCaptureKey;
@@ -44,7 +44,7 @@ impl SeccompSocketService {
         &mut self,
         collector: &EbpfCollector,
         trace_runtime: &TraceRuntime,
-        process_registry: &ProcessIdentityManager,
+        processes: &dyn ProcessIdentityLookup,
         notification: &libc::seccomp_notif,
     ) -> Result<(), ControlError> {
         if !self.enabled {
@@ -66,7 +66,7 @@ impl SeccompSocketService {
         let Some(tgid) = tgid_from_status(notification.pid)? else {
             return Ok(());
         };
-        let Some(identity) = process_registry.active_host_pid(tgid) else {
+        let Some(identity) = processes.active_host_pid(tgid) else {
             return Ok(());
         };
         let Some((trace_id, membership)) = trace_runtime.find_membership(&identity) else {
@@ -120,7 +120,7 @@ impl SeccompSocketService {
             capture_key,
             CapturedSocketOperation {
                 trace_id,
-                process: process_registry
+                process: processes
                     .record(membership.identity)
                     .ok_or_else(|| {
                         ControlError::new("seccomp_socket", "process record is missing")

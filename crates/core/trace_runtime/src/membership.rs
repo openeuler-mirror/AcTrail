@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use model_core::process::{MembershipState, ProcessIdentity, ProcessMembership};
+use model_core::process::{ProcessIdentity, ProcessMembership};
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct MembershipIndex {
@@ -36,13 +36,14 @@ impl MembershipIndex {
     }
 
     pub(super) fn has_capturable_members(&self) -> bool {
-        self.by_identity.values().any(|membership| {
-            membership.capture_enabled
-                && matches!(
-                    membership.state,
-                    MembershipState::Starting | MembershipState::Active
-                )
-        })
+        self.capturable_processes().next().is_some()
+    }
+
+    pub(super) fn capturable_processes(&self) -> impl Iterator<Item = ProcessIdentity> + '_ {
+        self.by_identity
+            .values()
+            .filter(|membership| membership.is_capturable())
+            .map(|membership| membership.identity)
     }
 
     pub fn memberships(&self) -> impl Iterator<Item = &ProcessMembership> {

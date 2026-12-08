@@ -17,8 +17,9 @@ use fsm_monitor::{
 use fsm_sqlite::{FsmBuildState, FsmBuildStatus, FsmSqliteStore};
 use model_core::ids::TraceName;
 use model_core::trace::TraceRecord;
+use storage_contracts::StorageConfig;
 use storage_core::{ActionSummary, StorageBackend, StorageOpenMode, TraceFilter};
-use storage_factory::{StorageConfig, open_storage_backend};
+use storage_factory::open_storage_backend;
 
 pub struct FsmService {
     config: FsmConfig,

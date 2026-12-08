@@ -7,8 +7,9 @@ use std::path::PathBuf;
 use agent_lifecycle_contract::{TurnLifecycleKind, UserInteractionState, WorkKind, WorkState};
 use model_core::binary_identity::BinaryIdentity;
 use model_core::ids::{ProfileName, RequestId, TraceId, TraceName};
-use model_core::process::{InitialSuppressedFd, NamespaceIdentity};
+use model_core::process::NamespaceIdentity;
 
+use crate::checkpoint::{CheckpointCommand, LaunchCheckpointConfig};
 use crate::selector::TraceSelector;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -86,8 +87,9 @@ pub struct TrackAddCommand {
     pub tags: BTreeSet<String>,
     pub launch_mode: bool,
     pub launch_target: Option<LaunchTarget>,
-    pub initial_suppressed_fds: Vec<InitialSuppressedFd>,
     pub tls_probe_plans: Vec<LaunchTlsProbePlan>,
+    /// Present when the launch protects files with checkpoints.
+    pub checkpoint: Option<LaunchCheckpointConfig>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -98,10 +100,20 @@ pub struct RegisterSeccompListenerCommand {
     pub listener_fd: Option<RawFd>,
 }
 
+/// Exit handshake requested by a launcher: the daemon holds the `TrackRemove`
+/// reply until the trace has been finalized and the records published so far have
+/// been sent by the export consumers, or until the deadline passed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TrackRemoveSettle {
+    pub deadline_ms: u32,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TrackRemoveCommand {
     pub request_id: RequestId,
     pub selector: TraceSelector,
+    /// `None` answers as soon as the root is removed.
+    pub settle: Option<TrackRemoveSettle>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -237,4 +249,5 @@ pub enum ControlCommand {
     PluginConfigGet(PluginConfigGetCommand),
     PluginConfigValidate(PluginConfigValidateCommand),
     PluginConfigUpdate(PluginConfigUpdateCommand),
+    Checkpoint(CheckpointCommand),
 }

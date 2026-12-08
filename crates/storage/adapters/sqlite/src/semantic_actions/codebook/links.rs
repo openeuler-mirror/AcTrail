@@ -6,6 +6,7 @@ pub(crate) struct LinkRoleCodes {
     pub(crate) llm_request_websocket_message: i16,
     pub(crate) llm_response_websocket_message: i16,
     pub(crate) agent_performed_action: i16,
+    pub(crate) agent_context_compact_implementation_llm_call: i16,
     pub(crate) command_contains_file_access: i16,
     pub(crate) command_contains_process_fork_attempt: i16,
     pub(crate) command_contains_process_exec: i16,
@@ -22,7 +23,6 @@ pub(crate) struct LinkRoleCodes {
     pub(crate) llm_call_http_response: i16,
     pub(crate) llm_request_tool_result: i16,
     pub(crate) llm_response_tool_call: i16,
-    pub(crate) llm_tool_call_result: i16,
     pub(crate) llm_tool_call_agent_invocation: i16,
     pub(crate) http_request_http_response: i16,
     pub(crate) llm_request_http_message: i16,
@@ -46,6 +46,9 @@ impl LinkRoleCodes {
                 self.llm_request_websocket_message
             }
             SemanticActionLinkRole::AgentPerformedAction => self.agent_performed_action,
+            SemanticActionLinkRole::AgentContextCompactImplementationLlmCall => {
+                self.agent_context_compact_implementation_llm_call
+            }
             SemanticActionLinkRole::CommandContainsFileAccess => self.command_contains_file_access,
             SemanticActionLinkRole::CommandContainsProcessForkAttempt => {
                 self.command_contains_process_fork_attempt
@@ -76,7 +79,6 @@ impl LinkRoleCodes {
             SemanticActionLinkRole::LlmCallHttpResponse => self.llm_call_http_response,
             SemanticActionLinkRole::LlmRequestToolResult => self.llm_request_tool_result,
             SemanticActionLinkRole::LlmResponseToolCall => self.llm_response_tool_call,
-            SemanticActionLinkRole::LlmToolCallResult => self.llm_tool_call_result,
             SemanticActionLinkRole::LlmToolCallAgentInvocation => {
                 self.llm_tool_call_agent_invocation
             }
@@ -111,6 +113,9 @@ impl LinkRoleCodes {
             }
             value if value == self.agent_performed_action => {
                 Ok(SemanticActionLinkRole::AgentPerformedAction)
+            }
+            value if value == self.agent_context_compact_implementation_llm_call => {
+                Ok(SemanticActionLinkRole::AgentContextCompactImplementationLlmCall)
             }
             value if value == self.command_contains_file_access => {
                 Ok(SemanticActionLinkRole::CommandContainsFileAccess)
@@ -155,9 +160,6 @@ impl LinkRoleCodes {
             }
             value if value == self.llm_response_tool_call => {
                 Ok(SemanticActionLinkRole::LlmResponseToolCall)
-            }
-            value if value == self.llm_tool_call_result => {
-                Ok(SemanticActionLinkRole::LlmToolCallResult)
             }
             value if value == self.llm_tool_call_agent_invocation => {
                 Ok(SemanticActionLinkRole::LlmToolCallAgentInvocation)
@@ -210,6 +212,10 @@ impl LinkRoleCodes {
             (
                 SemanticActionLinkRole::AgentPerformedAction.as_str(),
                 self.agent_performed_action,
+            ),
+            (
+                SemanticActionLinkRole::AgentContextCompactImplementationLlmCall.as_str(),
+                self.agent_context_compact_implementation_llm_call,
             ),
             (
                 SemanticActionLinkRole::CommandContainsFileAccess.as_str(),
@@ -274,10 +280,6 @@ impl LinkRoleCodes {
             (
                 SemanticActionLinkRole::LlmResponseToolCall.as_str(),
                 self.llm_response_tool_call,
-            ),
-            (
-                SemanticActionLinkRole::LlmToolCallResult.as_str(),
-                self.llm_tool_call_result,
             ),
             (
                 SemanticActionLinkRole::LlmToolCallAgentInvocation.as_str(),

@@ -18,8 +18,9 @@ use model_core::ids::TraceId;
 use model_core::trace::{TraceHealth, TraceRecord};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use storage_contracts::{StorageBackendKind, StorageConfig};
 use storage_core::{StorageBackend, StorageOpenMode, TraceFilter};
-use storage_factory::{StorageBackendKind, StorageConfig, open_storage_backend};
+use storage_factory::open_storage_backend;
 
 const BUNDLE_MAGIC_V1: &[u8] = b"ACTRAIL-BUNDLE-V1\n";
 const BUNDLE_MAGIC_V2: &[u8] = b"ACTRAIL-BUNDLE-V2\n";
@@ -35,7 +36,7 @@ struct Cli {
     config_path: PathBuf,
 
     #[command(subcommand)]
-    command: Command,
+    command: config_export_filter::CliCommands<Command>,
 }
 
 #[derive(Clone, Debug, Subcommand)]
@@ -66,8 +67,9 @@ enum Command {
 }
 
 pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
-    let cli = Cli::try_parse_from(args).unwrap_or_else(|error| error.exit());
-    match cli.command {
+    let cli = config_export_filter::CliParser::parse_from::<Cli>(args, None)
+        .unwrap_or_else(|error| error.exit());
+    match cli.command.0 {
         Command::Pack {
             trace_id,
             output,

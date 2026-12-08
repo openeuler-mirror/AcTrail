@@ -2,7 +2,10 @@
 
 #[path = "view/action_content.rs"]
 mod action_content;
+#[path = "view/action_path.rs"]
+mod action_path;
 pub(crate) use action_content::ActionContentView;
+pub(crate) use action_path::{action_tree_path_json, llm_call_of_request};
 #[path = "view/action_tree_roles.rs"]
 mod action_tree_roles;
 #[path = "view/actions.rs"]
@@ -47,11 +50,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use model_core::ids::{RequestId, TraceId};
 use model_core::payload::PayloadSegmentId;
+use storage_contracts::StorageConfig;
 use storage_core::{
     PayloadSegmentQuery, SemanticActionChildPageQuery, SnapshotView, StorageBackend,
     StorageOpenMode, TraceLeasePurpose,
 };
-use storage_factory::{StorageConfig, open_storage_backend};
+use storage_factory::open_storage_backend;
 
 use crate::json;
 
@@ -103,8 +107,9 @@ impl LlmNavMode {
 pub fn current_config_json(
     config_path: Option<&std::path::Path>,
     operator_config: Option<&config_core::daemon::OperatorConfig>,
+    operator_config_text: Option<&str>,
 ) -> Result<String, String> {
-    runtime_config::current_config_json(config_path, operator_config)
+    runtime_config::current_config_json(config_path, operator_config, operator_config_text)
 }
 
 pub fn plugin_enablement_json(
@@ -228,12 +233,12 @@ pub fn trace_json(storage_config: &StorageConfig, trace_id: u64) -> Result<Strin
     let events = snapshot
         .events
         .iter()
-        .map(events::event_json)
+        .map(|event| events::event_json(event, &process_display))
         .collect::<Vec<_>>();
     let processes = snapshot
         .memberships
         .iter()
-        .map(events::process_json)
+        .map(|process| events::process_json(process, &process_display))
         .collect::<Vec<_>>();
     let diagnostics = snapshot
         .diagnostics
@@ -244,7 +249,8 @@ pub fn trace_json(storage_config: &StorageConfig, trace_id: u64) -> Result<Strin
         .iter()
         .map(payloads::payload_json_row)
         .collect::<Vec<_>>();
-    let process_tree = topology::process_tree_json(&snapshot.memberships, &process_display);
+    let process_tree =
+        topology::process_tree_json(&snapshot.memberships, &process_display, &snapshot.events);
     let timeline = topology::timeline_json(&snapshot.events, &payloads);
 
     let mut output = String::from("{");
@@ -343,11 +349,15 @@ pub fn trace_time_attribution_json(
 
 pub fn trace_events_json(storage_config: &StorageConfig, trace_id: u64) -> Result<String, String> {
     let storage = open_storage(storage_config)?;
+    let process_display = traces::ProcessDisplayIndex::load(storage.as_ref())?;
     let trace_id = TraceId::new(trace_id);
     let events = storage
         .list_events(trace_id)
         .map_err(|error| format!("list events failed: {}: {}", error.stage, error.message))?;
-    let rows = events.iter().map(events::event_json).collect::<Vec<_>>();
+    let rows = events
+        .iter()
+        .map(|event| events::event_json(event, &process_display))
+        .collect::<Vec<_>>();
     Ok(format!("{{\"events\":[{}]}}", rows.join(",")))
 }
 
@@ -397,9 +407,10 @@ pub fn trace_processes_json(
     let processes = snapshot
         .memberships
         .iter()
-        .map(events::process_json)
+        .map(|process| events::process_json(process, &process_display))
         .collect::<Vec<_>>();
-    let process_tree = topology::process_tree_json(&snapshot.memberships, &process_display);
+    let process_tree =
+        topology::process_tree_json(&snapshot.memberships, &process_display, &snapshot.events);
     Ok(format!(
         "{{\"processes\":[{}],\"process_tree\":{}}}",
         processes.join(","),

@@ -1,38 +1,33 @@
+//! Projects public trace decisions and process coordinates into resource targets.
+
 use ebpf_collector::procfs::ProcfsIdentityReader;
 use model_core::{
     capability::Capability,
     ids::TraceId,
-    process::{HostProcessCoordinates, MembershipState, ProcessIdentity},
-    trace::TraceLifecycleState,
+    process::{HostProcessCoordinates, ProcessIdentity},
 };
-use process_identity::ProcessIdentityManager;
+use process_identity::ProcessIdentityLookup;
 use resource_profiling::{ProfilingError, VerifiedProcessTarget, WorkloadTarget, WorkloadTargets};
-use trace_runtime::{TraceRuntime, registry::TraceEntry};
+use trace_runtime::TraceRuntime;
 
 pub(super) struct WorkloadTargetAdapter<'a> {
     traces: &'a TraceRuntime,
-    identities: Option<&'a ProcessIdentityManager>,
+    identities: Option<&'a dyn ProcessIdentityLookup>,
 }
 impl<'a> WorkloadTargetAdapter<'a> {
     pub(super) fn new(
         traces: &'a TraceRuntime,
-        identities: Option<&'a ProcessIdentityManager>,
+        identities: Option<&'a dyn ProcessIdentityLookup>,
     ) -> Self {
         Self { traces, identities }
     }
-    pub(super) fn target(entry: &TraceEntry) -> WorkloadTarget {
-        WorkloadTarget {
-            trace_id: entry.trace.trace_id,
-            root: entry.trace.root_process_identity,
-            is_container: entry.trace.root_container_id.is_some(),
-            requests_resources: entry.sensor_plan.collectors.iter().any(|collector| {
-                collector
-                    .capabilities
-                    .contains(&Capability::ResourceMetrics)
-            }),
-            draining: entry.trace.lifecycle_state == TraceLifecycleState::Draining,
-            terminal: entry.trace.lifecycle_state.is_terminal(),
-        }
+    /// Projects the current trace into the resource component's public input.
+    fn target(traces: &TraceRuntime, id: TraceId) -> Option<WorkloadTarget> {
+        let trace = traces.trace_record(id)?;
+        Some(WorkloadTarget::from_trace_record(
+            trace,
+            traces.has_capability(id, &Capability::ResourceMetrics),
+        ))
     }
 }
 impl WorkloadTargets for WorkloadTargetAdapter<'_> {
@@ -40,11 +35,11 @@ impl WorkloadTargets for WorkloadTargetAdapter<'_> {
         self.traces
             .list_trace_records()
             .into_iter()
-            .filter_map(|trace| self.traces.get_trace(trace.trace_id).map(Self::target))
+            .filter_map(|trace| Self::target(self.traces, trace.trace_id))
             .collect()
     }
     fn contains_trace(&self, id: TraceId) -> bool {
-        self.traces.get_trace(id).is_some()
+        self.traces.trace_record(id).is_some()
     }
     fn coordinates(
         &self,
@@ -73,17 +68,8 @@ impl WorkloadTargets for WorkloadTargetAdapter<'_> {
         include_children: bool,
     ) -> Vec<VerifiedProcessTarget> {
         let identities = if include_children {
-            let Some(entry) = self.traces.get_trace(target.trace_id) else {
-                return Vec::new();
-            };
-            entry
-                .memberships
-                .memberships()
-                .filter(|m| {
-                    m.capture_enabled
-                        && matches!(m.state, MembershipState::Starting | MembershipState::Active)
-                })
-                .map(|m| m.identity)
+            self.traces
+                .capturable_processes(target.trace_id)
                 .collect::<Vec<_>>()
         } else {
             vec![target.root]

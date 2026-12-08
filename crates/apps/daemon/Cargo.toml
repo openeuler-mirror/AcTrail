@@ -9,6 +9,10 @@ default = []
 perf-buffer = ["ebpf_collector/perf-buffer"]
 
 [dependencies]
+file_permissions = { path = "../../core/file_permissions" }
+storage_contracts = { path = "../../contracts/storage" }
+checkpoint_core_contracts = { path = "../../contracts/checkpoint_core" }
+plugin_system_contracts = { path = "../../contracts/plugin_system" }
 access_control = { path = "../../access_control" }
 idle_detector = { path = "../../core/idle_detector" }
 agent_host = { path = "../../adapters/agent_host" }
@@ -16,6 +20,9 @@ alert_contract = { path = "../../contracts/alert" }
 alert_delivery_contract = { package = "alert-delivery-contract", path = "../../contracts/alert_delivery" }
 alert_forwarding = { path = "../../plugins/alert_forwarding" }
 attach_runtime = { path = "../../core/attach_runtime" }
+checkpoint = { path = "../../contracts/checkpoint" }
+checkpoint_core = { path = "../../core/checkpoint" }
+checkpoint_sqlite = { path = "../../adapters/storage/checkpoint" }
 clap = { version = "4.6", features = ["derive"] }
 collector_binding = { path = "../../contracts/collector/binding" }
 collector_capability = { path = "../../contracts/collector/capability" }
@@ -23,6 +30,7 @@ collector_event = { path = "../../contracts/collector/event" }
 collector_instance = { path = "../../contracts/collector/instance" }
 control_contract = { path = "../../contracts/control_plane" }
 config_core = { path = "../../core/config" }
+config_export_filter = { path = "../../core/config_export_filter" }
 ebpf_collector = { path = "../../adapters/collectors/ebpf" }
 export_core = { path = "../../export/core" }
 export_factory = { path = "../../export/factory" }

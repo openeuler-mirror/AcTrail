@@ -7,7 +7,6 @@ use model_core::ids::CollectorName;
 pub struct CollectorDescriptor {
     pub name: CollectorName,
     pub capabilities: Vec<CapabilityDescriptor>,
-    pub supports_attach_coverage_guard: bool,
     pub supports_existing_pid_attach: bool,
 }
 

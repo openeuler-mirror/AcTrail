@@ -116,7 +116,6 @@ pub fn probe() -> EbpfProbeResult {
                     )],
                 ),
             ],
-            supports_attach_coverage_guard: false,
             supports_existing_pid_attach: true,
         },
         reason_unavailable,

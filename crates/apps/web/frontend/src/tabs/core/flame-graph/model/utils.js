@@ -19,7 +19,7 @@ const AGENT_GRAPH_ROLES = new Set([
   'llm.call.request',
   'llm.call.response',
   'llm.response.tool_call',
-  'llm.tool_call.result',
+  'llm.request.tool_result',
   'llm.tool_call.agent_invocation',
   'llm.request.llm_response',
   'llm.request.trajectory_parent',
@@ -32,7 +32,6 @@ const AGENT_GRAPH_ROLES = new Set([
 
 export const FLAME_GRAPH_ASSOCIATION_ROLES = new Set([
   'llm.response.tool_call',
-  'llm.tool_call.result',
   'agent.invocation.child_llm_request',
   'llm.tool_call.agent_invocation',
   'llm.request.trajectory_parent',
@@ -83,6 +82,10 @@ export const GROUP_DESCRIPTION_KEYS = Object.freeze({
 
 export function flameSummaryMarkerKind(kind) {
   return kind === 'file.tty_io';
+}
+
+export function commandEndUnknown(action, end = action.end_time_unix_nanos) {
+  return action.kind === 'command.invocation' && end == null && action.status === 'unknown';
 }
 
 export function observedInterval(action) {
@@ -229,17 +232,6 @@ export function validTimedAction(action) {
 
 export function compareActivities(left, right) {
   return left.startOffsetMs - right.startOffsetMs || String(left.id).localeCompare(String(right.id));
-}
-
-export function compareTimedActions(left, right) {
-  const byStart = parseNanos(left.start_time_unix_nanos) - parseNanos(right.start_time_unix_nanos);
-  if (byStart < 0n) {
-    return -1;
-  }
-  if (byStart > 0n) {
-    return 1;
-  }
-  return String(left.id).localeCompare(String(right.id));
 }
 
 export function parseNanos(value) {

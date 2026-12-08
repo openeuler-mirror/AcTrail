@@ -157,14 +157,6 @@ impl EbpfCollector {
         self.file_io_summaries.backlog.extend(events);
     }
 
-    pub fn take_pending_file_io_events(&mut self) -> Vec<RawCollectorEvent> {
-        std::mem::take(&mut self.file_io_summaries.backlog)
-    }
-
-    pub fn has_pending_file_io_events(&self) -> bool {
-        !self.file_io_summaries.backlog.is_empty()
-    }
-
     pub(super) fn finish_file_io_process(&mut self, process: FileIoProcess) {
         let mut events = Vec::new();
         self.collect_file_io_summaries(&HashSet::new(), Some(process), None, &mut events);

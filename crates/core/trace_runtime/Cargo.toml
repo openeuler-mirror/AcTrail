@@ -9,3 +9,4 @@ collector_capability = { path = "../../contracts/collector/capability" }
 config_core = { path = "../config" }
 getrandom = "0.3"
 model_core = { path = "../model" }
+process_tree_snapshot_contract = { path = "../../contracts/process/tree_snapshot" }

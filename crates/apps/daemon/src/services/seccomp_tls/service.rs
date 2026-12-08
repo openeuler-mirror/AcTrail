@@ -155,7 +155,7 @@ impl SeccompTlsService {
 
     pub(crate) fn complete_operations(
         &mut self,
-        identity_reader: &impl ProcessIdentityReader,
+        identity_reader: &dyn ProcessIdentityReader,
     ) -> Result<Vec<RawPayloadSegment>, ControlError> {
         let mut segments = Vec::new();
         let mut ready_operations = self
@@ -414,7 +414,7 @@ fn continue_stopped_process(pid: u32) -> Result<(), ControlError> {
 /// dropped rather than crashing the daemon. Only reachable when `pid_generation` is unset (0).
 fn tls_completion_identity(
     completion: &TlsPayloadCompletion,
-    identity_reader: &impl ProcessIdentityReader,
+    identity_reader: &dyn ProcessIdentityReader,
 ) -> Result<Option<ProcessObservation>, ControlError> {
     if completion.pid_generation != 0 {
         return Ok(Some(ProcessObservation::host(

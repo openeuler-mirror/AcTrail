@@ -1,5 +1,6 @@
 //! Construction for the storage-backed attach service.
 
+use crate::services::identity::ProcessErrorMapper;
 use config_core::daemon::{
     AccessControlConfig, AgentInvocationConfig, ApplicationProtocolConfig, CommandControlConfig,
     DiagnosticLogLevel, EbpfCollectorConfig, EnforcementConfig, FileObservationConfig,
@@ -10,7 +11,7 @@ use config_core::daemon::{
 use ebpf_collector::EbpfCollector;
 use ebpf_collector::procfs::{ProcfsIdentityReader, ProcfsTreeSnapshotter};
 use export_core::ExportRuntime;
-use process_identity::ProcessIdentityManager;
+use process_identity::ProcessService;
 use provider_label::ProviderClassifier;
 use semantic_action_runtime::LiveSemanticActionRuntime;
 use std::collections::BTreeMap;
@@ -42,8 +43,10 @@ impl StorageAttachService {
     pub(in crate::services) fn new(
         profiles: DaemonProfileRegistry,
         storage: Box<dyn StorageBackend>,
+        storage_config: storage_contracts::StorageConfig,
         ebpf_config: EbpfCollectorConfig,
         payload_config: PayloadConfig,
+        active_trace_max: u32,
         diagnostic_log_level: DiagnosticLogLevel,
         seccomp_notify: SeccompNotifyConfig,
         process_seccomp: ProcessSeccompConfig,
@@ -70,8 +73,10 @@ impl StorageAttachService {
         Self::new_with_provider_classifier(
             profiles,
             storage,
+            storage_config,
             ebpf_config,
             payload_config,
+            active_trace_max,
             diagnostic_log_level,
             seccomp_notify,
             process_seccomp,
@@ -102,8 +107,10 @@ impl StorageAttachService {
     pub(in crate::services) fn new_with_provider_classifier(
         mut profiles: DaemonProfileRegistry,
         mut storage: Box<dyn StorageBackend>,
+        storage_config: storage_contracts::StorageConfig,
         ebpf_config: EbpfCollectorConfig,
         mut payload_config: PayloadConfig,
+        active_trace_max: u32,
         diagnostic_log_level: DiagnosticLogLevel,
         seccomp_notify_config: SeccompNotifyConfig,
         process_seccomp_config: ProcessSeccompConfig,
@@ -130,30 +137,24 @@ impl StorageAttachService {
         provider_classification_enabled: bool,
     ) -> Result<Self, control_contract::reply::ControlError> {
         payload_config.resolve_stdio_capture(&semantic_retention);
-        let mut file_collection = file_observation.collection;
-        if !file_observation.enabled || !semantic_retention.projection_enabled {
-            file_collection.writable_open = false;
-            file_collection.path_mutations = false;
-            file_collection.fd_mutations = false;
-            file_collection.read = Default::default();
-            file_collection.write = Default::default();
-        }
         if !payload_config.stdio.enabled {
             profiles.disable_stdio_capture();
         }
         let process_records = storage.list_process_records().map_err(storage_error)?;
         let block_size = process_id_block_size()?;
-        let (block_start, block_end) = storage
-            .reserve_process_id_block(block_size)
-            .map_err(storage_error)?;
-        let process_registry =
-            ProcessIdentityManager::with_reserved_block(block_start, block_end, process_records)
-                .map_err(|error| {
-                    control_contract::reply::ControlError::new(
-                        "process_registry_init",
-                        format!("{error:?}"),
-                    )
-                })?;
+        let processes = ProcessService::restore(
+            ProcfsIdentityReader,
+            ProcfsTreeSnapshotter,
+            storage.process_id_allocator(block_size),
+            process_records,
+        )
+        .map_err(|error| {
+            ProcessErrorMapper::registration_error(
+                error,
+                "process_registry_init",
+                "process_registry_init",
+            )
+        })?;
         let payload_tls_enabled = payload_config.tls.enabled;
         let payload_tls_redaction_policy = payload_config.tls.redaction_policy;
         let payload_stdio_enabled = payload_config.stdio.enabled;
@@ -186,7 +187,7 @@ impl StorageAttachService {
             })?;
         let seccomp_notify = SeccompNotifyService::new(&seccomp_notify_config);
         let seccomp_tls = SeccompTlsService::new(&payload_config.tls, diagnostic_log_level);
-        let tls_sync = TlsSyncService::new(&payload_config.tls)?;
+        let tls_sync = TlsSyncService::new(&payload_config.tls, active_trace_max)?;
         let seccomp_socket = SeccompSocketService::new(&payload_config.socket);
         let process_seccomp = ProcessSeccompService::new(
             &process_seccomp_config,
@@ -194,6 +195,7 @@ impl StorageAttachService {
                 && payload_config.tls.enabled
                 && payload_config.tls.capture_backend.is_sync(),
         );
+        let control_plugins = ControlPluginRuntime::new();
         let lsm_access_control = if access_control_config.uses_lsm() {
             if !ebpf_config.enabled {
                 return Err(control_contract::reply::ControlError::new(
@@ -216,6 +218,10 @@ impl StorageAttachService {
                     } else {
                         NetworkControlConfig::disabled()
                     },
+                    std::sync::Arc::new(crate::services::access_control::LsmPluginDecider(
+                        control_plugins.downgrade(),
+                        processes.host_lookup(),
+                    )),
                 )
                 .map_err(|message| {
                     control_contract::reply::ControlError::new("lsm_policy", message)
@@ -235,6 +241,8 @@ impl StorageAttachService {
             } else {
                 command_control_config
             })?;
+        let network_boundary_alerts =
+            crate::services::network_control::NetworkBoundaryAlerts::new(&network_control_config);
         let network_control =
             NetworkControlService::new(&if !access_control_config.network.connect.is_seccomp() {
                 NetworkControlConfig::disabled()
@@ -266,15 +274,8 @@ impl StorageAttachService {
             ebpf_config,
             payload_config,
             process_seccomp_config.clone(),
-            file_observation.summary.clone(),
+            &file_observation,
             semantic_retention.projection_enabled,
-            file_collection,
-            file_observation.enabled
-                && semantic_retention.projection_enabled
-                && file_observation.enumerate.enabled,
-            file_observation.enabled
-                && semantic_retention.projection_enabled
-                && file_observation.tty.enabled,
         );
         if let Some(controller) = &lsm_access_control {
             collector.set_lsm_controller(controller.clone());
@@ -284,16 +285,14 @@ impl StorageAttachService {
             host_id: crate::host_id::get(),
             launch_seccomp_requirements,
             storage,
-            process_registry,
-            process_id_block_size: block_size,
+            storage_config,
+            processes,
             collector,
             lsm_access_control,
             lsm_boundary_alerts: crate::services::access_control::LsmBoundaryAlerts::new(
                 &access_control_config.backends.lsm,
             ),
             host_ebpf_preflight: Default::default(),
-            identity_reader: ProcfsIdentityReader,
-            snapshotter: ProcfsTreeSnapshotter,
             next_event_id: 0,
             next_diagnostic_id: 0,
             next_payload_segment_id: 0,
@@ -318,6 +317,7 @@ impl StorageAttachService {
             process_seccomp,
             command_control,
             network_control,
+            network_boundary_alerts,
             pending_process_seccomp_observations: Vec::new(),
             semantic_retention: semantic_retention.clone(),
             file_observation: file_observation.clone(),
@@ -328,8 +328,26 @@ impl StorageAttachService {
             resource_metrics,
             storage_retention: StorageRetentionService::new(storage_retention_config),
             enforcement,
-            control_plugins: ControlPluginRuntime::new(),
+            control_plugins,
             plugin_configs: Default::default(),
+            recording: recording_runtime::RecordingRuntime::new(
+                recording_runtime::CommandDeliveryLimits::new(
+                    semantic_retention
+                        .command_delivery
+                        .max_pending_commands_per_trace as usize,
+                    semantic_retention.command_delivery.max_pending_commands as usize,
+                    usize::try_from(semantic_retention.command_delivery.max_accounted_bytes)
+                        .map_err(|_| {
+                            control_contract::reply::ControlError::new(
+                                "command_delivery_config",
+                                "command delivery byte limit exceeds addressable memory",
+                            )
+                        })?,
+                )
+                .map_err(|error| {
+                    control_contract::reply::ControlError::new(error.stage, error.message)
+                })?,
+            ),
             semantic_actions: LiveSemanticActionRuntime::new(
                 agent_invocation,
                 process_seccomp_config.pending_max_entries,
@@ -350,6 +368,7 @@ impl StorageAttachService {
             finalized_terminal_traces: Default::default(),
             pending_terminal_finalizations: Default::default(),
             terminal_finalization_queued_at: Default::default(),
+            exit_settles: Default::default(),
             finalization_traces_per_cycle,
             finalization_poll_interval: std::time::Duration::from_millis(
                 trace_finalization.poll_interval_ms,
@@ -365,6 +384,7 @@ impl StorageAttachService {
             provider_classifier,
             provider_classification_enabled,
             pending_tool_names: BTreeMap::new(),
+            watched: Default::default(),
         })
     }
 }

@@ -1,3 +1,5 @@
+//! Applies file mutation policy to seccomp tasks using their owning process identity.
+
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -8,7 +10,7 @@ use linux_platform::file_seccomp::KernelFileSeccompSyscall;
 use model_core::ids::TraceId;
 use model_core::process::ProcessIdentity;
 use plugin_system::{ControlDecisionBudget, ControlVerdict, DecisionScope, FilePolicyOperation};
-use process_identity::{ProcessIdentityManager, ProcessIdentityReader};
+use process_identity::{ProcessIdentityLookup, ProcessIdentityReader, TaskLookupError};
 use trace_runtime::registry::TraceRuntime;
 
 use super::FileBackend;
@@ -28,8 +30,8 @@ impl FileBackend {
     pub(super) fn handle_seccomp_notification(
         &mut self,
         trace_runtime: &TraceRuntime,
-        process_registry: &ProcessIdentityManager,
-        identity_reader: &impl ProcessIdentityReader,
+        processes: &dyn ProcessIdentityLookup,
+        identity_reader: &dyn ProcessIdentityReader,
         control_plugins: &ControlPluginRuntime,
         notification: &libc::seccomp_notif,
         continuation: &mut NotificationContinuation,
@@ -57,12 +59,8 @@ impl FileBackend {
                 return Ok(None);
             }
         };
-        let Some((trace_id, process)) = traced_process(
-            trace_runtime,
-            process_registry,
-            identity_reader,
-            notification.pid,
-        )?
+        let Some((trace_id, process)) =
+            traced_process(trace_runtime, processes, identity_reader, notification.pid)?
         else {
             return Ok(None);
         };
@@ -88,7 +86,7 @@ impl FileBackend {
         let decision = self.decide_mutation(
             trace_id,
             process,
-            process_registry,
+            processes,
             control_plugins,
             request.operation,
             &path,
@@ -116,7 +114,7 @@ impl FileBackend {
         &mut self,
         trace_id: TraceId,
         process: ProcessIdentity,
-        process_registry: &ProcessIdentityManager,
+        processes: &dyn ProcessIdentityLookup,
         control_plugins: &ControlPluginRuntime,
         operation: FilePolicyOperation,
         path: &Path,
@@ -143,7 +141,7 @@ impl FileBackend {
             } => self.decide_mutation_with_plugin(
                 trace_id,
                 process,
-                process_registry,
+                processes,
                 control_plugins,
                 operation,
                 path,
@@ -161,7 +159,7 @@ impl FileBackend {
         &mut self,
         trace_id: TraceId,
         process: ProcessIdentity,
-        process_registry: &ProcessIdentityManager,
+        processes: &dyn ProcessIdentityLookup,
         control_plugins: &ControlPluginRuntime,
         operation: FilePolicyOperation,
         path: &Path,
@@ -236,7 +234,7 @@ impl FileBackend {
         let request = control_decision_request(
             trace_id,
             &process,
-            process_registry,
+            processes,
             rule,
             operation,
             path.to_str(),
@@ -394,12 +392,28 @@ impl MutationRequest {
 
 fn traced_process(
     trace_runtime: &TraceRuntime,
-    process_registry: &ProcessIdentityManager,
-    identity_reader: &impl ProcessIdentityReader,
-    pid: u32,
+    processes: &dyn ProcessIdentityLookup,
+    identity_reader: &dyn ProcessIdentityReader,
+    task_id: u32,
 ) -> Result<Option<(TraceId, ProcessIdentity)>, ControlError> {
-    Ok(TraceIdentityResolver::new(trace_runtime, process_registry)
-        .read_and_match_pid(identity_reader, pid, "file_enforcement_identity")?
+    // Membership belongs to the thread group; path and fd lookup retain the original TID.
+    let task = match identity_reader.read_task_process(task_id) {
+        Ok(task) => task,
+        // A notifying thread can exit before its procfs status is opened.
+        Err(TaskLookupError::NotFound { .. }) => return Ok(None),
+        Err(error) => {
+            return Err(ControlError::new(
+                "file_enforcement_identity",
+                format!("{error:?}"),
+            ));
+        }
+    };
+    Ok(TraceIdentityResolver::new(trace_runtime, processes)
+        .read_and_match_pid(
+            identity_reader,
+            task.process_pid,
+            "file_enforcement_identity",
+        )?
         .filter(|resolved| resolved.is_capturable())
         .map(|resolved| (resolved.trace_id, resolved.process)))
 }

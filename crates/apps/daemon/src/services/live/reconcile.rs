@@ -1,5 +1,6 @@
 //! Reconcile draining traces against procfs when lifecycle exit events were missed.
 
+use process_identity::ProcessIdentityLookup;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::SystemTime;
 
@@ -10,7 +11,7 @@ use model_core::event::{
 };
 use model_core::ids::CollectorName;
 use model_core::ids::TraceId;
-use model_core::process::{ExitObservationSource, ExitStatus, MembershipState, ProcessIdentity};
+use model_core::process::{ExitObservationSource, ExitStatus, ProcessIdentity};
 use model_core::trace::TraceLifecycleState;
 use recording_runtime::RecordingWriter;
 use trace_runtime::registry::TraceRuntime;
@@ -40,22 +41,8 @@ impl StorageAttachService {
 
         for trace_id in trace_ids {
             let candidates = trace_runtime
-                .get_trace(trace_id)
-                .map(|entry| {
-                    entry
-                        .memberships
-                        .memberships()
-                        .filter(|membership| {
-                            membership.capture_enabled
-                                && matches!(
-                                    membership.state,
-                                    MembershipState::Starting | MembershipState::Active
-                                )
-                        })
-                        .map(|membership| membership.identity.clone())
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
+                .capturable_processes(trace_id)
+                .collect::<Vec<_>>();
             for identity in candidates {
                 if !self.process_membership_is_gone(&identity) {
                     if terminal_trace(trace_runtime, trace_id) {
@@ -140,7 +127,7 @@ impl StorageAttachService {
         .with_process(*identity)
         .with_metadata("process_id", identity.get().to_string());
         let diagnostic = match self
-            .process_registry
+            .processes
             .record(*identity)
             .and_then(|record| record.host.as_ref())
         {
@@ -189,13 +176,13 @@ impl StorageAttachService {
     }
 
     fn process_membership_is_gone(&self, identity: &ProcessIdentity) -> bool {
-        let Some(record) = self.process_registry.record(*identity) else {
+        let Some(record) = self.processes.record(*identity) else {
             return false;
         };
         let Some(host) = record.host.as_ref() else {
             return false;
         };
-        self.identity_reader.process_is_gone(host)
+        self.processes.process_is_gone(host)
     }
 }
 

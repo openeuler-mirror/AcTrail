@@ -1,3 +1,5 @@
+//! Render runtime configuration and plugin status as JSON.
+
 use std::path::Path;
 
 use config_core::daemon::{OperatorConfig, StartupPluginLoadConfig};
@@ -11,11 +13,12 @@ use crate::json;
 pub(crate) fn current_config_json(
     config_path: Option<&Path>,
     operator_config: Option<&OperatorConfig>,
+    operator_config_text: Option<&str>,
 ) -> Result<String, String> {
     let Some(config) = operator_config else {
         return Ok(unavailable_json());
     };
-    let text = config.to_hierarchical_toml()?;
+    let text = operator_config_text.ok_or("startup configuration document is unavailable")?;
     let plugin_count = config.startup_plugins.load.len();
     let plugin_enabled_count = config
         .startup_plugins
@@ -71,7 +74,7 @@ pub(crate) fn current_config_json(
     output.push(',');
     json::field(&mut output, "summary", &summary);
     output.push(',');
-    json::field(&mut output, "text", &json::string(&text));
+    json::field(&mut output, "text", &json::string(text));
     output.push('}');
     Ok(output)
 }
@@ -227,7 +230,7 @@ fn plugin_json(config: &OperatorConfig, plugin: &StartupPluginLoadConfig) -> Str
     output
 }
 
-fn runtime_plugin_json(item: &plugin_system::PluginInstanceStatus) -> String {
+fn runtime_plugin_json(item: &plugin_system_contracts::PluginInstanceStatus) -> String {
     let mut output = String::from("{");
     json::field(&mut output, "instance_id", &json::string(&item.instance_id));
     output.push(',');
@@ -296,7 +299,7 @@ fn runtime_plugin_json(item: &plugin_system::PluginInstanceStatus) -> String {
     output
 }
 
-fn hostcall_metrics_json(metrics: &plugin_system::PluginHostcallMetrics) -> String {
+fn hostcall_metrics_json(metrics: &plugin_system_contracts::PluginHostcallMetrics) -> String {
     let payload_read = metrics.payload_read;
     let mut output = String::from("{");
     json::field(
@@ -308,7 +311,9 @@ fn hostcall_metrics_json(metrics: &plugin_system::PluginHostcallMetrics) -> Stri
     output
 }
 
-fn payload_read_metrics_json(metrics: &plugin_system::PluginPayloadReadMetrics) -> String {
+fn payload_read_metrics_json(
+    metrics: &plugin_system_contracts::PluginPayloadReadMetrics,
+) -> String {
     let mut output = String::from("{");
     json::field(&mut output, "calls", &json::number(metrics.calls));
     output.push(',');

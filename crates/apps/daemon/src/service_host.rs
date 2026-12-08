@@ -12,113 +12,25 @@ use control_contract::reply::{
 };
 use control_contract::selector::TraceSelector;
 use model_core::ids::{ProfileName, RequestId};
-use model_core::process::ProcessIdentity;
-use plugin_system::PluginInstanceStatus;
+use model_core::process::{ProcessIdentity, ProcessRecord};
+use plugin_system_contracts::PluginInstanceStatus;
 use process_identity::ProcessIdentityReader;
 use sandbox_alert_store::SandboxAlertWritePort;
 use sandbox_evidence_store::SandboxEvidenceWritePort;
-use uds_control_server::{ControlService, PeerCredentials};
+use uds_control_server::{ControlOutcome, ControlService, PeerCredentials, ReplyTicket};
 
 use crate::peer_identity::{PeerIdentity, peer_error};
 use crate::runtime_wiring::DaemonRuntimeWiring;
+use crate::services::checkpoint::CheckpointService;
 use crate::services::sandbox_plugins::{SandboxPluginManager, SandboxPluginRouteSink};
 
-pub trait AttachService {
-    fn host_pid_for_process(&self, process: ProcessIdentity) -> Result<u32, ControlError>;
-    fn fsm(&self) -> Option<std::sync::Arc<crate::services::fsm::FsmService>>;
-    fn resolve_launch_permissions(
-        &mut self,
-        command: &control_contract::command::ResolveLaunchPermissionsCommand,
-        host_ebpf_available: bool,
-    ) -> Result<control_contract::reply::LaunchPermissionsReply, ControlError>;
-    fn host_ebpf_available_for_profile(&self, profile_name: &ProfileName) -> bool;
-    fn resolve_launch_tls_plan(
-        &mut self,
-        command: &control_contract::command::ResolveLaunchTlsPlanCommand,
-        path_view_pid: u32,
-    ) -> Result<LaunchTlsPlanReply, ControlError>;
-    fn attach_existing(
-        &mut self,
-        trace_runtime: &mut trace_runtime::TraceRuntime,
-        command: &control_contract::command::TrackAddCommand,
-    ) -> Result<TrackAddReply, ControlError>;
-    fn attach_launch(
-        &mut self,
-        _trace_runtime: &mut trace_runtime::TraceRuntime,
-        _command: &control_contract::command::TrackAddCommand,
-        _pidfd: OwnedFd,
-    ) -> Result<TrackAddReply, ControlError> {
-        Err(ControlError::new(
-            "launch_pidfd",
-            "attach service does not implement pidfd launch registration",
-        ))
-    }
-    fn drain_live_events(
-        &mut self,
-        trace_runtime: &mut trace_runtime::TraceRuntime,
-    ) -> Result<(), ControlError>;
-    fn event_poll_fds(&self) -> Result<Vec<RawFd>, ControlError>;
-    fn background_poll_timeout(&self) -> Result<Option<Duration>, ControlError>;
-    fn shutdown(
-        &mut self,
-        trace_runtime: &mut trace_runtime::TraceRuntime,
-    ) -> Result<(), ControlError>;
-    fn remove_root(
-        &mut self,
-        trace_runtime: &mut trace_runtime::TraceRuntime,
-        trace_id: model_core::ids::TraceId,
-        removed_at: SystemTime,
-    ) -> Result<(), ControlError>;
-    fn register_seccomp_listener(
-        &mut self,
-        trace_runtime: &mut trace_runtime::TraceRuntime,
-        command: control_contract::command::RegisterSeccompListenerCommand,
-    ) -> Result<(), ControlError>;
-    fn report_turn_lifecycle(
-        &mut self,
-        event: agent_lifecycle_contract::TurnLifecycleEvent,
-    ) -> Result<(), ControlError>;
-    fn report_work_lifecycle(
-        &mut self,
-        event: agent_lifecycle_contract::WorkLifecycleEvent,
-    ) -> Result<(), ControlError>;
-    fn report_session_closed(
-        &mut self,
-        event: agent_lifecycle_contract::SessionClosedEvent,
-    ) -> Result<(), ControlError>;
-    fn report_user_interaction(
-        &mut self,
-        event: agent_lifecycle_contract::UserInteractionEvent,
-    ) -> Result<(), ControlError>;
-    fn plugin_statuses(&self) -> Vec<PluginInstanceStatus>;
-    fn load_plugin(
-        &mut self,
-        command: control_contract::command::PluginLoadCommand,
-    ) -> Result<PluginInstanceStatus, ControlError>;
-    fn unload_plugin(&mut self, instance_id: &str) -> Result<PluginInstanceStatus, ControlError>;
-    fn handle_plugin_command(
-        &mut self,
-        command: control_contract::command::PluginCommandCommand,
-    ) -> Result<PluginCommandReply, ControlError>;
-    fn plugin_config(&self, instance_id: &str) -> Result<PluginConfigReply, ControlError>;
-    fn validate_plugin_config(
-        &self,
-        instance_id: &str,
-        config_json: &str,
-    ) -> Result<PluginConfigValidationReply, ControlError>;
-    fn update_plugin_config(
-        &mut self,
-        instance_id: &str,
-        config_json: &str,
-    ) -> Result<PluginConfigReply, ControlError>;
-}
+mod authorization;
+mod checkpoint;
+mod launch;
+use launch::PendingLaunch;
 
-pub trait AttachDebugService {
-    fn ebpf_debug_snapshot(
-        &self,
-        pid: u32,
-    ) -> Result<ebpf_collector::EbpfCollectorDebugSnapshot, ControlError>;
-}
+mod contracts;
+pub use contracts::{AttachDebugService, AttachService, LaunchAttachmentStep};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct LaunchAdmission {
@@ -126,13 +38,17 @@ struct LaunchAdmission {
     selected_profile_name: ProfileName,
 }
 
-pub struct DaemonServiceHost<A> {
+pub struct DaemonServiceHost<A: AttachService> {
     wiring: DaemonRuntimeWiring<A>,
     sandbox_plugins: SandboxPluginManager,
     pending_launch_admissions: BTreeMap<model_core::process::ProcessObservation, LaunchAdmission>,
+    checkpoint: Option<CheckpointService>,
+    pending_launches: Vec<PendingLaunch<A::LaunchOperation>>,
+    finished_launches: Vec<(ReplyTicket, Result<ControlReply, ControlError>)>,
+    next_reply_ticket: u64,
 }
 
-impl<A> DaemonServiceHost<A> {
+impl<A: AttachService> DaemonServiceHost<A> {
     pub fn new(
         wiring: DaemonRuntimeWiring<A>,
         sandbox_alerts: Option<std::sync::Arc<dyn SandboxAlertWritePort>>,
@@ -141,6 +57,10 @@ impl<A> DaemonServiceHost<A> {
             wiring,
             sandbox_plugins: SandboxPluginManager::new(sandbox_alerts),
             pending_launch_admissions: BTreeMap::new(),
+            checkpoint: None,
+            pending_launches: Vec::new(),
+            finished_launches: Vec::new(),
+            next_reply_ticket: 0,
         }
     }
 
@@ -155,16 +75,29 @@ impl<A> DaemonServiceHost<A> {
     where
         A: AttachService,
     {
-        self.wiring
+        let result = self
+            .wiring
             .attach_service
-            .drain_live_events(&mut self.wiring.trace_runtime)
+            .drain_live_events(&mut self.wiring.trace_runtime);
+        self.drain_launches();
+        self.drain_checkpoint();
+        result
     }
 
     pub fn event_poll_fds(&self) -> Result<Vec<RawFd>, ControlError>
     where
         A: AttachService,
     {
-        self.wiring.attach_service.event_poll_fds()
+        let mut fds = self.wiring.attach_service.event_poll_fds()?;
+        fds.extend(
+            self.pending_launches
+                .iter()
+                .map(|pending| A::launch_poll_fd(&pending.operation)),
+        );
+        if let Some(checkpoint) = &self.checkpoint {
+            fds.push(checkpoint.poll_fd());
+        }
+        Ok(fds)
     }
 
     pub fn background_poll_timeout(&self) -> Result<Option<Duration>, ControlError>
@@ -191,6 +124,9 @@ impl<A> DaemonServiceHost<A> {
     where
         A: AttachService,
     {
+        if let Some(checkpoint) = &self.checkpoint {
+            checkpoint.shutdown();
+        }
         self.wiring
             .attach_service
             .shutdown(&mut self.wiring.trace_runtime)
@@ -371,6 +307,80 @@ where
         self.dispatch_with_launch_pidfd(command, None, std::process::id())
     }
 
+    /// Launch preparation yields to the socket loop. A checkpoint-enabled launch
+    /// keeps the same reply ticket until its initial checkpoint finishes.
+    fn handle_request(
+        &mut self,
+        peer: Option<PeerCredentials>,
+        command: ControlCommand,
+        launch_pidfd: Option<OwnedFd>,
+    ) -> ControlOutcome {
+        let command = match command {
+            ControlCommand::TrackAdd(add) if add.launch_mode => {
+                return self.handle_launch_request(peer, add, launch_pidfd);
+            }
+            command => command,
+        };
+        let checkpoint = match &command {
+            ControlCommand::TrackAdd(track_add) => track_add.checkpoint.clone(),
+            _ => None,
+        };
+        // Resolved before the removal, while the selector still names a live trace.
+        let exit_settle = match &command {
+            ControlCommand::TrackRemove(remove) => remove.settle.and_then(|settle| {
+                resolve_trace_id(&self.wiring.trace_runtime, &remove.selector)
+                    .ok()
+                    .map(|trace_id| (trace_id, settle))
+            }),
+            _ => None,
+        };
+        let reply = match peer {
+            Some(peer) => self.handle_from_peer_with_launch_pidfd(peer, command, launch_pidfd),
+            None => self.handle_with_launch_pidfd(command, launch_pidfd),
+        };
+        match (checkpoint, exit_settle, reply) {
+            (Some(config), _, Ok(ControlReply::TrackAdded(added))) => {
+                self.start_checkpoint_launch(added, config)
+            }
+            (_, Some((trace_id, settle)), Ok(ControlReply::TrackRemoved)) => {
+                let ticket = match self.allocate_reply_ticket() {
+                    Ok(ticket) => ticket,
+                    Err(error) => return ControlOutcome::Reply(Err(error)),
+                };
+                if self
+                    .wiring
+                    .attach_service
+                    .begin_exit_settle(trace_id, ticket.get(), settle)
+                {
+                    ControlOutcome::Later(ticket)
+                } else {
+                    ControlOutcome::Reply(Ok(ControlReply::TrackRemoved))
+                }
+            }
+            (_, _, reply) => ControlOutcome::Reply(reply),
+        }
+    }
+
+    fn finished_replies(&mut self) -> Vec<(ReplyTicket, Result<ControlReply, ControlError>)> {
+        let mut finished = std::mem::take(&mut self.finished_launches);
+        if let Some(checkpoint) = &mut self.checkpoint {
+            finished.extend(checkpoint.take_finished_replies());
+        }
+        finished.extend(
+            self.wiring
+                .attach_service
+                .take_exit_settle_replies()
+                .into_iter()
+                .map(|(ticket, reply)| {
+                    (
+                        ReplyTicket::new(ticket),
+                        Ok(ControlReply::TrackSettled(reply)),
+                    )
+                }),
+        );
+        finished
+    }
+
     fn handle_with_launch_pidfd(
         &mut self,
         command: ControlCommand,
@@ -417,29 +427,17 @@ where
                 .attach_service
                 .resolve_launch_tls_plan(&command, path_view_pid)
                 .map(ControlReply::LaunchTlsPlan),
+            ControlCommand::TrackAdd(command)
+                if command.checkpoint.is_some() && self.checkpoint.is_none() =>
+            {
+                Err(checkpoint::checkpoint_disabled())
+            }
+            ControlCommand::Checkpoint(command) => self
+                .checkpoint_service()?
+                .handle(command.action)
+                .map(ControlReply::Checkpoint),
             ControlCommand::TrackAdd(command) => {
-                let active_trace_count = self
-                    .wiring
-                    .trace_runtime
-                    .list_trace_records()
-                    .into_iter()
-                    .filter(|trace| !trace.lifecycle_state.is_terminal())
-                    .count();
-                let active_trace_max =
-                    usize::try_from(self.wiring.active_trace_max).map_err(|error| {
-                        ControlError::new(
-                            "active_trace_limit",
-                            format!("active_trace_max overflow: {error}"),
-                        )
-                    })?;
-                if active_trace_count >= active_trace_max {
-                    return Err(ControlError::new(
-                        "active_trace_limit",
-                        format!(
-                            "active trace limit reached: {active_trace_count}/{active_trace_max}"
-                        ),
-                    ));
-                }
+                self.ensure_admission_capacity()?;
                 if command.launch_mode {
                     let pidfd = launch_pidfd.take().ok_or_else(|| {
                         ControlError::new(
@@ -474,35 +472,36 @@ where
                 Ok(ControlReply::TrackRemoved)
             }
             ControlCommand::ListTraces(command) => {
-                let items = self
-                    .wiring
-                    .trace_runtime
-                    .list_trace_records()
-                    .into_iter()
-                    .filter(|trace| {
-                        command
-                            .selector
-                            .as_ref()
-                            .map(|selector| selector.matches(trace, None))
-                            .unwrap_or(true)
-                    })
-                    .map(|trace| {
-                        Ok(TraceListItem {
-                            trace_id: trace.trace_id,
-                            display_name: trace.display_name.clone(),
-                            root_pid: self
-                                .wiring
-                                .attach_service
-                                .host_pid_for_process(trace.root_process_identity)?,
-                            root_pid_namespace: trace.root_pid_namespace.clone(),
-                            root_container_id: trace.root_container_id.clone(),
-                            lifecycle_state: trace.lifecycle_state,
-                            health: trace.health,
-                            tags: trace.tags.clone(),
-                            created_at: trace.timings.created_at,
-                        })
-                    })
-                    .collect::<Result<Vec<_>, ControlError>>()?;
+                let mut items = Vec::new();
+                for trace in self.wiring.trace_runtime.list_trace_records() {
+                    // Apply selectors that do not need a host PID before resolving it.
+                    if let Some(selector) = &command.selector
+                        && !matches!(selector, TraceSelector::RootPid(_))
+                        && !selector.matches(trace, None)
+                    {
+                        continue;
+                    }
+                    let root_pid = self
+                        .wiring
+                        .attach_service
+                        .host_pid_for_process(trace.root_process_identity)?;
+                    if let Some(selector @ TraceSelector::RootPid(_)) = &command.selector
+                        && !selector.matches(trace, Some(root_pid))
+                    {
+                        continue;
+                    }
+                    items.push(TraceListItem {
+                        trace_id: trace.trace_id,
+                        display_name: trace.display_name.clone(),
+                        root_pid,
+                        root_pid_namespace: trace.root_pid_namespace.clone(),
+                        root_container_id: trace.root_container_id.clone(),
+                        lifecycle_state: trace.lifecycle_state,
+                        health: trace.health,
+                        tags: trace.tags.clone(),
+                        created_at: trace.timings.created_at,
+                    });
+                }
                 Ok(ControlReply::TraceList(items))
             }
             ControlCommand::Doctor(_) => Ok(ControlReply::Doctor(DoctorReply {
@@ -641,166 +640,6 @@ where
     }
 }
 
-impl<A> DaemonServiceHost<A>
-where
-    A: AttachService,
-{
-    fn consume_launch_admission(
-        &mut self,
-        peer: &PeerIdentity,
-        command: &TrackAddCommand,
-    ) -> Result<(), ControlError> {
-        if !command.launch_mode {
-            return Ok(());
-        }
-        let admission = self
-            .pending_launch_admissions
-            .remove(&peer.process)
-            .ok_or_else(|| {
-                ControlError::new(
-                    "launch_admission",
-                    "launch-mode track-add requires a matching daemon permission decision",
-                )
-            })?;
-        if admission.track_add_request_id != command.request_id {
-            return Err(ControlError::new(
-                "launch_admission",
-                format!(
-                    "track-add request {} does not match admitted request {}",
-                    command.request_id, admission.track_add_request_id
-                ),
-            ));
-        }
-        if admission.selected_profile_name != command.profile_name {
-            return Err(ControlError::new(
-                "launch_admission",
-                format!(
-                    "track-add profile {} does not match daemon-selected profile {}",
-                    command.profile_name, admission.selected_profile_name
-                ),
-            ));
-        }
-        Ok(())
-    }
-
-    fn prune_stale_launch_admissions(&mut self) {
-        let identity_reader = ebpf_collector::procfs::ProcfsIdentityReader;
-        self.pending_launch_admissions.retain(|process, _| {
-            let Some(host) = process.host.as_ref() else {
-                return false;
-            };
-            identity_reader
-                .read_identity(host.pid)
-                .is_ok_and(|current| {
-                    current.host.as_ref().is_some_and(|current_host| {
-                        current_host.start_time_ticks == host.start_time_ticks
-                    })
-                })
-        });
-    }
-
-    fn authorize_peer_command(
-        &self,
-        peer: &PeerIdentity,
-        command: &ControlCommand,
-        removed_trace: Option<model_core::ids::TraceId>,
-    ) -> Result<(), ControlError> {
-        match command {
-            ControlCommand::ResolveLaunchPermissions(_)
-            | ControlCommand::ResolveLaunchTlsPlan(_) => Ok(()),
-            ControlCommand::TrackAdd(command) => peer.authorize_process_ref(&command.root),
-            ControlCommand::RegisterSeccompListener(command) => {
-                peer.authorize_process_ref(&command.target)?;
-                self.authorize_trace_owner(peer, command.trace_id)
-            }
-            ControlCommand::TrackRemove(_) => self.authorize_trace_owner(
-                peer,
-                removed_trace.ok_or_else(|| peer_error("track remove trace was not resolved"))?,
-            ),
-            ControlCommand::ReportTurnLifecycle(command) => {
-                self.authorize_trace_owner(peer, command.trace_id)
-            }
-            ControlCommand::ReportUserInteraction(command) => {
-                self.authorize_trace_owner(peer, command.trace_id)
-            }
-            ControlCommand::ReportWorkLifecycle(command) => {
-                self.authorize_trace_owner(peer, command.trace_id)
-            }
-            ControlCommand::ReportSessionClosed(command) => {
-                self.authorize_trace_owner(peer, command.trace_id)
-            }
-            ControlCommand::ListTraces(_) | ControlCommand::Doctor(_) => Ok(()),
-            ControlCommand::FsmRebuild(_) => {
-                if peer.is_trusted_host_root() {
-                    Ok(())
-                } else {
-                    Err(peer_error("fsm administration requires a host root peer"))
-                }
-            }
-            ControlCommand::PluginList(_)
-            | ControlCommand::PluginStatus(_)
-            | ControlCommand::PluginLoad(_)
-            | ControlCommand::PluginUnload(_)
-            | ControlCommand::PluginCommand(_)
-            | ControlCommand::PluginConfigGet(_)
-            | ControlCommand::PluginConfigValidate(_)
-            | ControlCommand::PluginConfigUpdate(_) => {
-                if peer.is_trusted_host_root() {
-                    Ok(())
-                } else {
-                    Err(peer_error(
-                        "plugin administration requires a host root peer",
-                    ))
-                }
-            }
-        }
-    }
-
-    fn resolve_remove_trace_id(
-        &self,
-        peer: &PeerIdentity,
-        selector: &TraceSelector,
-    ) -> Result<model_core::ids::TraceId, ControlError> {
-        if peer.is_trusted_host_root() {
-            return resolve_trace_id(&self.wiring.trace_runtime, selector);
-        }
-        self.wiring
-            .trace_runtime
-            .list_trace_records()
-            .into_iter()
-            .filter(|trace| selector.matches(trace, None))
-            .find_map(|trace| {
-                let owner = self
-                    .wiring
-                    .trace_runtime
-                    .get_trace(trace.trace_id)?
-                    .owner
-                    .as_ref()?;
-                peer.authorize_trace_owner(trace.trace_id, owner)
-                    .ok()
-                    .map(|_| trace.trace_id)
-            })
-            .ok_or_else(|| peer_error("trace is not available to this peer"))
-    }
-
-    fn authorize_trace_owner(
-        &self,
-        peer: &PeerIdentity,
-        trace_id: model_core::ids::TraceId,
-    ) -> Result<(), ControlError> {
-        if peer.is_trusted_host_root() {
-            return Ok(());
-        }
-        let owner = self
-            .wiring
-            .trace_runtime
-            .get_trace(trace_id)
-            .and_then(|entry| entry.owner.as_ref())
-            .ok_or_else(|| peer_error(format!("trace {trace_id} has no live peer binding")))?;
-        peer.authorize_trace_owner(trace_id, owner)
-    }
-}
-
 fn next_request_id(request_id: RequestId) -> Result<RequestId, ControlError> {
     request_id
         .get()
@@ -831,6 +670,7 @@ fn control_command_name(command: &ControlCommand) -> &'static str {
         ControlCommand::PluginConfigGet(_) => "plugin_config_get",
         ControlCommand::PluginConfigValidate(_) => "plugin_config_validate",
         ControlCommand::PluginConfigUpdate(_) => "plugin_config_update",
+        ControlCommand::Checkpoint(_) => "checkpoint",
     }
 }
 

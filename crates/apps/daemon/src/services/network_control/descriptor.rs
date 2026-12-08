@@ -28,7 +28,6 @@ impl NetworkControlService {
                     ),
                 ],
             )],
-            supports_attach_coverage_guard: false,
             supports_existing_pid_attach: false,
         }
     }

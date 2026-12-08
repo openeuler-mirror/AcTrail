@@ -11,10 +11,14 @@ mod collector_dynamic_tls;
 mod collector_events;
 #[path = "collector/file_io/collector.rs"]
 mod collector_file_io;
-#[path = "collector/instance.rs"]
+#[path = "collector/lifecycle/instance.rs"]
 mod collector_instance_impl;
 #[path = "collector/net_aggregation.rs"]
 mod collector_net_aggregation;
+#[path = "collector/runtime/preparation.rs"]
+mod collector_preparation;
+#[path = "collector/trace_binding/prepared.rs"]
+mod collector_prepared_binding;
 #[path = "collector/process_exec.rs"]
 mod collector_process_exec;
 #[path = "collector/process_fork.rs"]
@@ -37,22 +41,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
-use collector_binding::{
-    CoverageGuardHandle, CoverageGuardRequest, TraceBindingHandle, TraceBindingRequest,
-};
+use collector_binding::{TraceBindingHandle, TraceBindingRequest};
 use collector_event::RawCollectorEvent;
 use collector_instance::{CollectorError, CollectorInstance, CollectorPollBatch};
 use collector_stats::{CollectorStats, DropCounter};
 use config_core::daemon::{
-    EbpfCollectorConfig, FileCollectionConfig, FileIoSummaryConfig, PayloadConfig,
-    ProcessSeccompConfig,
+    EbpfCollectorConfig, FileObservationConfig, PayloadConfig, ProcessSeccompConfig,
 };
 use model_core::capability::{Capability, CapabilityRequest, RequestMode};
 use model_core::ids::{CollectorName, TraceId};
-use model_core::process::{
-    InitialSuppressedFd, KernelProcessCoordinates, ProcessIdentity, ProcessObservation,
-    ProcessRecord, ProcessSuppressedFd,
-};
+use model_core::process::{ProcessIdentity, ProcessObservation, ProcessRecord};
 
 use crate::capability_probe::{EbpfProbeResult, probe};
 use crate::decode::FileTracker;
@@ -72,6 +70,7 @@ use crate::maps::BindingStateMap;
 use collector_dynamic_go_tls::DynamicGoTlsAttacher;
 use collector_dynamic_tls::DynamicTlsAttacher;
 use collector_net_aggregation::NetAggregator;
+use collector_preparation::RuntimePreparation;
 use collector_process_exec::ProcessExecAssembler;
 use collector_process_fork::ProcessForkAssembler;
 use collector_stdio_payload::StdioPayloadAssembler;
@@ -80,7 +79,7 @@ pub struct EbpfCollector {
     probe_result: EbpfProbeResult,
     loader: EbpfProgramLoader,
     bindings: BindingStateMap,
-    runtime: Option<EbpfRuntime>,
+    runtime: RuntimePreparation,
     file_tracker: FileTracker,
     semantic_projection_enabled: bool,
     dynamic_go_tls: DynamicGoTlsAttacher,
@@ -99,7 +98,6 @@ pub struct EbpfCollector {
     net_aggregator: NetAggregator,
     net_aggregation_enabled: Arc<AtomicBool>,
     net_aggregation_backlog: Vec<RawCollectorEvent>,
-    suppressed_fds: Vec<TraceSuppressedFd>,
     pending_launches: BTreeMap<TraceId, PendingLaunchBinding>,
     binding_gap_drops: u64,
     binding_gap_lifecycle_skips: u64,
@@ -109,20 +107,10 @@ pub struct EbpfCollector {
     clock_ticks_per_second: Option<u64>,
 }
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct EbpfPreflightKey(Vec<(Capability, RequestMode)>);
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct TraceSuppressedFd {
-    trace_id: TraceId,
-    fd: ProcessSuppressedFd,
-}
-
 struct PendingLaunchBinding {
     root_identity: ProcessIdentity,
     root_observation: ProcessObservation,
     generation: u64,
-    initial_suppressed_fds: Vec<InitialSuppressedFd>,
     root_working_directory: Option<String>,
     armed_binding: ArmedLaunchBinding,
 }
@@ -209,16 +197,25 @@ impl KernelForkTraceBinding {
 }
 
 impl EbpfCollector {
+    /// Constructs the collector from complete module configurations.
+    /// File collection requires both file observation and semantic projection.
+    /// Projection remains independent for consumers such as MCP stdio capture.
     pub fn new(
         config: EbpfCollectorConfig,
         payload_config: PayloadConfig,
         process_config: ProcessSeccompConfig,
-        file_io_summary_config: FileIoSummaryConfig,
+        file_observation: &FileObservationConfig,
         semantic_projection_enabled: bool,
-        file_collection: FileCollectionConfig,
-        file_directory_observation: bool,
-        file_tty_observation: bool,
     ) -> Self {
+        let file_observation_enabled = file_observation.enabled && semantic_projection_enabled;
+        let mut file_collection = file_observation.collection;
+        if !file_observation_enabled {
+            file_collection.writable_open = false;
+            file_collection.path_mutations = false;
+            file_collection.fd_mutations = false;
+            file_collection.read = Default::default();
+            file_collection.write = Default::default();
+        }
         let mut probe_result = probe();
         if !config.enabled {
             probe_result.reason_unavailable =
@@ -234,13 +231,13 @@ impl EbpfCollector {
                 config,
                 payload_config.clone(),
                 process_config,
-                file_io_summary_config.clone(),
+                file_observation.summary.clone(),
                 file_collection,
-                file_directory_observation,
-                file_tty_observation,
+                file_observation_enabled && file_observation.enumerate.enabled,
+                file_observation_enabled && file_observation.tty.enabled,
             ),
             bindings: BindingStateMap::default(),
-            runtime: None,
+            runtime: RuntimePreparation::default(),
             file_tracker,
             semantic_projection_enabled,
             dynamic_go_tls: DynamicGoTlsAttacher::new(&payload_config.tls),
@@ -261,7 +258,6 @@ impl EbpfCollector {
             net_aggregator: NetAggregator::new(net_aggregation_enabled.clone()),
             net_aggregation_enabled,
             net_aggregation_backlog: Vec::new(),
-            suppressed_fds: Vec::new(),
             pending_launches: BTreeMap::new(),
             binding_gap_drops: 0,
             binding_gap_lifecycle_skips: 0,

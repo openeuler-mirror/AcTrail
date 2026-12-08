@@ -53,8 +53,8 @@ pub use manifest::{
     PluginNativeDylibDeclaration, PluginNetworkPolicyHostcallLimits,
     PluginObservationConsumerDeclaration, PluginObservationConsumerResources,
     PluginObservationDelivery, PluginOutputsDeclaration, PluginPayloadHostcallLimits,
-    PluginPostTraceDeclaration, PluginPostTraceTrigger, PluginPurpose, PluginRoleDeclaration,
-    PluginRuntimeDeclaration, PluginRuntimeKind, PluginSandboxObservationConsumerDeclaration,
+    PluginPostTraceDeclaration, PluginPostTraceTrigger, PluginRoleDeclaration,
+    PluginRuntimeDeclaration, PluginSandboxObservationConsumerDeclaration,
     PluginSandboxObservationKind, PluginSandboxSubscriptionDeclaration,
     PluginSubscriptionDeclaration, PluginTraceActivityHostcallLimits,
     PluginTraceAnalysisHostcallLimits, PluginTraceFileStateHostcallLimits,
@@ -63,20 +63,21 @@ pub use manifest::{
 };
 pub use network_policy::{
     NetworkActionContext, NetworkPolicyApplyError, NetworkPolicyApplyRequest,
-    NetworkPolicyApplyResult, NetworkPolicyApplyStatus, NetworkPolicyDecision, NetworkPolicyHost,
+    NetworkPolicyApplyResult, NetworkPolicyApplyStatus, NetworkPolicyDecision,
+    NetworkPolicyEndpointGrantScope, NetworkPolicyEndpointSelector, NetworkPolicyHost,
     NetworkPolicyListFilter, NetworkPolicyListResult, NetworkPolicyMatchDryRunRequest,
-    NetworkPolicyMatchDryRunResult, NetworkPolicyPatchItem, NetworkPolicyPatchOp,
-    NetworkPolicyRemoteGrantScope, NetworkPolicyRemoteSelector, NetworkPolicyRuleDraft,
-    NetworkPolicyRuleView, NETWORK_ACTION_CONTEXT_QUERY, NETWORK_ACTION_CURRENT_CONTEXT_TOKEN,
+    NetworkPolicyMatchDryRunResult, NetworkPolicyOperation, NetworkPolicyPatchItem,
+    NetworkPolicyPatchOp, NetworkPolicyProtocol, NetworkPolicyRuleDraft, NetworkPolicyRuleView,
+    NETWORK_ACTION_CONTEXT_QUERY, NETWORK_ACTION_CURRENT_CONTEXT_TOKEN,
 };
 pub use observation::{
     ObservationBatch, ObservationConsumeReport, ObservationConsumer, ObservationEventFamily,
-    PayloadReadResult, PayloadReference, PayloadReferenceMetadata, PostTraceAnalyzer,
-    PostTraceHost, PostTraceTask, TraceActivityContext, TraceAnalysisAction,
-    TraceAnalysisActionPage, TraceAnalysisContext, TraceAnalysisFileChange, TraceCommandExecution,
-    TraceCommandExecutionPage, TraceFileState, TraceFileStateStatus, TraceLlmExchange,
-    TraceLlmExchangePage, TraceLlmResponseStatus, DEFAULT_OBSERVATION_EVENT_FAMILIES,
-    DEFAULT_OBSERVATION_QUEUE_CAPACITY,
+    ObservationFlush, ObservationFlushOutcome, PayloadReadResult, PayloadReference,
+    PayloadReferenceMetadata, PostTraceAnalyzer, PostTraceHost, PostTraceTask,
+    TraceActivityContext, TraceAnalysisAction, TraceAnalysisActionPage, TraceAnalysisContext,
+    TraceAnalysisFileChange, TraceCommandExecution, TraceCommandExecutionPage, TraceFileState,
+    TraceFileStateStatus, TraceLlmExchange, TraceLlmExchangePage, TraceLlmResponseStatus,
+    DEFAULT_OBSERVATION_EVENT_FAMILIES, DEFAULT_OBSERVATION_QUEUE_CAPACITY,
 };
 pub use runtime::{BuiltinPluginInstance, PluginInstanceId};
 pub use sandbox_observation::{
@@ -84,6 +85,5 @@ pub use sandbox_observation::{
     SandboxPluginRegistrationError, SandboxPluginUnregisterResult,
 };
 pub use status::{
-    PluginHostcallMetrics, PluginHostcallMetricsSource, PluginInstanceStatus, PluginLifecycleState,
-    PluginOperationalMetrics, PluginOperationalMetricsSource, PluginPayloadReadMetrics,
+    PluginHostcallMetricsSource, PluginOperationalMetrics, PluginOperationalMetricsSource,
 };

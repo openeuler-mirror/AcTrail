@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
+use config_export_filter::CliCommands;
 
 use crate::command::OutputFormat;
 
@@ -19,7 +20,7 @@ pub struct FsmCommandArgs {
     pub fsm_db: PathBuf,
 
     #[command(subcommand)]
-    pub command: FsmCommand,
+    pub command: CliCommands<FsmCommand>,
 }
 
 #[derive(Clone, Debug, Subcommand)]

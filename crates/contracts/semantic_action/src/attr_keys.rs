@@ -13,6 +13,12 @@ pub mod agent {
     pub const IDENTITY_STATUS: &str = "agent.identity.status";
     pub const IDENTITY_STATUS_OBSERVED_MARKER: &str = "agent.identity.status=observed";
     pub const PERFORMED_ACTION_SEQUENCE: &str = "agent.performed_action.sequence";
+    /// Agent product resolved from the observed executable. An inference, not
+    /// an observation: always read together with [`TYPE_SOURCE`].
+    pub const TYPE: &str = "actrail.agent.type";
+    /// How [`TYPE`] was resolved: `known_product` for a match against the
+    /// known agent products, `executable` for the program-name fallback.
+    pub const TYPE_SOURCE: &str = "actrail.agent.type.source";
 }
 
 pub mod agent_exit {
@@ -28,11 +34,34 @@ pub mod agent_child {
 pub mod agent_invocation {
     pub const AGENT_TYPE: &str = "agent.invocation.agent_type";
     pub const EVIDENCE_ACTION_ID: &str = "agent.invocation.evidence_action_id";
-    pub const PROMPT_HASH: &str = "agent.invocation.prompt_hash";
     pub const TOOL_CALL_ACTION_ID: &str = "agent.invocation.tool_call_action_id";
     pub const TOOL_CALL_ID: &str = "agent.invocation.tool_call_id";
     pub const TOOL_NAME: &str = "agent.invocation.tool_name";
     pub const TRIGGER: &str = "agent.invocation.trigger";
+}
+
+pub mod agent_context_compact {
+    pub const CONTEXT_ITEM_UNIT: &str = "agent.context_compaction.context_item_unit";
+    pub const DETECTOR_ID: &str = "agent.context_compaction.detector_id";
+    pub const EVIDENCE_MODE: &str = "agent.context_compaction.evidence_mode";
+    pub const EVIDENCE_MODE_PROTOCOL_EXPLICIT_COMPACTION: &str = "protocol_explicit_compaction";
+    pub const EVIDENCE_MODE_ARTIFACT_FLOW: &str = "artifact_flow";
+    pub const EVIDENCE_MODE_ARTIFACT_FLOW_PARTIAL_SUMMARY: &str = "artifact_flow_partial_summary";
+    pub const IMPLEMENTATION_LLM_CALL_ACTION_ID: &str =
+        "agent.context_compaction.implementation_llm_call_action_id";
+    pub const OPAQUE_ARTIFACT_BYTES: &str = "agent.context_compaction.opaque_artifact_bytes";
+    pub const POST_CONTEXT_ARTIFACT_PATH: &str =
+        "agent.context_compaction.post_context_artifact_path";
+    pub const POST_CONTEXT_ITEM_COUNT: &str = "agent.context_compaction.post_context_item_count";
+    pub const POST_CONTEXT_REQUEST_ACTION_ID: &str =
+        "agent.context_compaction.post_context_request_action_id";
+    pub const PRE_CONTEXT_ITEM_COUNT: &str = "agent.context_compaction.pre_context_item_count";
+    pub const PRE_CONTEXT_REQUEST_ACTION_ID: &str =
+        "agent.context_compaction.pre_context_request_action_id";
+    pub const SOURCE: &str = "agent.context_compaction.source";
+    pub const SUMMARY_BYTES: &str = "agent.context_compaction.summary_bytes";
+    pub const SUMMARY_CHARS: &str = "agent.context_compaction.summary_chars";
+    pub const SUMMARY_CONTENT_STATE: &str = "agent.context_compaction.summary_content_state";
 }
 
 pub mod command {
@@ -220,21 +249,18 @@ pub mod llm_response {
 
 pub mod llm_tool_call {
     pub const ARGUMENTS_BYTES: &str = "llm.tool_call.arguments_bytes";
-    pub const ARGUMENTS_HASH: &str = "llm.tool_call.arguments_hash";
     pub const ID: &str = "llm.tool_call.id";
     pub const NAME: &str = "llm.tool_call.name";
     pub const ORDINAL: &str = "llm.tool_call.ordinal";
+    pub const PROTOCOL_ID: &str = "llm.tool_call.protocol_id";
     pub const RESPONSE_ACTION_ID: &str = "llm.tool_call.response_action_id";
 }
 
 pub mod llm_tool_result {
-    pub const BINDING_STATE: &str = "llm.tool_result.binding_state";
     pub const CONTENT_BYTES: &str = "llm.tool_result.content_bytes";
     pub const CONTENT_JSON: &str = "llm.tool_result.content_json";
     pub const CONTENT_EXPORT_STATE: &str = "llm.tool_result.content_export_state";
-    pub const ID: &str = "llm.tool_result.id";
     pub const IS_ERROR: &str = "llm.tool_result.is_error";
-    pub const ORDINAL: &str = "llm.tool_result.ordinal";
     pub const REQUEST_ACTION_ID: &str = "llm.tool_result.request_action_id";
 }
 

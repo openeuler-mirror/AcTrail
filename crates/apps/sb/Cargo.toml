@@ -5,6 +5,7 @@ edition = "2024"
 license = "MulanPSL-2.0"
 
 [dependencies]
+config_export_filter = { path = "../../core/config_export_filter" }
 clap = { version = "4.6", features = ["derive"] }
 libc = "0.2"
 sandbox_agent_runtime = { path = "../../core/sandbox_agent_runtime" }

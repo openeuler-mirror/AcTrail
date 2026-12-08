@@ -10,13 +10,12 @@ mod java_agent;
 pub(crate) mod permission_policy;
 #[path = "launch/seccomp.rs"]
 pub(crate) mod seccomp;
-#[path = "launch/suppress.rs"]
-mod suppress;
 #[path = "launch/target.rs"]
 mod target;
 #[path = "launch/timing.rs"]
 mod timing;
 
+use control_contract::checkpoint::LaunchCheckpointConfig;
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -30,10 +29,12 @@ use config_core::daemon::{
 };
 use control_contract::command::{
     ControlCommand, ResolveLaunchPermissionsCommand, TrackAddCommand, TrackRemoveCommand,
+    TrackRemoveSettle,
 };
-use control_contract::reply::{ControlError, ControlReply};
+use control_contract::reply::{ControlError, ControlReply, TrackAddReply};
 use control_contract::selector::TraceSelector;
 use model_core::ids::{RequestId, TraceId, TraceName};
+use model_core::trace::TlsEventToken;
 
 use crate::output::format_reply;
 use crate::process_ref::process_ref;
@@ -45,7 +46,6 @@ use permission_policy::{
     contract_permission_mode, permission_decision_from_reply,
 };
 use seccomp::{SeccompSetup, register_listener};
-use suppress::InheritableSuppressedFd;
 use target::LaunchTargetResolver;
 use timing::LaunchTiming;
 
@@ -72,6 +72,9 @@ pub(crate) struct LaunchRequest {
     pub supervision_poll_interval_ms: u64,
     pub ebpf_seccomp_policy: DeploymentPermissionPolicy,
     pub agent_integration: AgentLaunchIntegration,
+    pub checkpoint: Option<LaunchCheckpointConfig>,
+    /// Exit handshake requested with `--exit-settle`.
+    pub exit_settle: Option<TrackRemoveSettle>,
     pub argv: Vec<String>,
 }
 
@@ -195,6 +198,7 @@ pub(crate) fn run_launch(
     timing.mark("resolve_child_process_ref");
 
     let track_add_request_id = next_request_id(request_id)?;
+    let checkpoint_enabled = request.checkpoint.is_some();
     let track_add = TrackAddCommand {
         request_id: track_add_request_id,
         root: child_ref.clone(),
@@ -203,13 +207,8 @@ pub(crate) fn run_launch(
         tags: request.tags,
         launch_mode: true,
         launch_target: Some(launch_target),
-        initial_suppressed_fds: resources
-            .event_fd
-            .as_ref()
-            .map(InheritableSuppressedFd::initial_suppressed_fd)
-            .into_iter()
-            .collect(),
         tls_probe_plans: std::mem::take(&mut resources.direct_probe_plans),
+        checkpoint: request.checkpoint,
     };
     let reply = match client.send_launch_track_add(track_add, child.pidfd()) {
         Ok(reply) => reply,
@@ -219,13 +218,14 @@ pub(crate) fn run_launch(
         }
     };
     timing.mark("track_add");
-    let trace_id = match track_added_trace_id(&reply) {
-        Ok(trace_id) => trace_id,
+    let added = match track_added_reply(&reply) {
+        Ok(added) => added,
         Err(error) => {
             child.terminate();
             return Err(error);
         }
     };
+    let trace_id = added.trace_id;
     println!("{}", format_reply(&reply));
     timing.mark_detail("track_added", format_args!("trace_id={trace_id}"));
 
@@ -258,12 +258,12 @@ pub(crate) fn run_launch(
     );
     let envs = match launch_envs(
         trace_id,
+        &added.tls_event_token,
         &request.control_socket_path,
         &request.agent_integration,
         &request.payload_tls_config,
-        request.payload_socket_max_segment_bytes,
         injection.as_ref(),
-        resources.event_fd.as_ref(),
+        checkpoint_enabled,
         &mut timing,
     ) {
         Ok(envs) => envs,
@@ -278,8 +278,6 @@ pub(crate) fn run_launch(
         }
     };
     timing.mark_detail("launch_envs", format_args!("count={}", envs.len()));
-    drop(resources.event_fd.take());
-    timing.mark("release_injection_resources");
     if let Err(error) = child.continue_with_envs(envs) {
         child.terminate();
         remove_launch_root_best_effort(
@@ -300,11 +298,19 @@ pub(crate) fn run_launch(
         child.wait()
     };
     timing.mark("child_wait_finished");
-    let remove_result = remove_launch_root(
-        client,
-        launch_remove_request_id(track_add_request_id, seccomp_enabled)?,
-        trace_id,
-    );
+    let remove_request_id = launch_remove_request_id(track_add_request_id, seccomp_enabled)?;
+    let remove_result = match request.exit_settle {
+        None => remove_launch_root(client, remove_request_id, trace_id),
+        Some(settle) => {
+            settle_launch_root(
+                &request.control_socket_path,
+                remove_request_id,
+                trace_id,
+                settle,
+            );
+            Ok(())
+        }
+    };
     timing.mark("remove_launch_root");
     match (child_result, remove_result) {
         (Ok(status), Ok(())) => Ok(status),
@@ -425,28 +431,41 @@ fn register_seccomp_listener_if_needed(
 
 fn launch_envs(
     trace_id: TraceId,
+    tls_event_token: &TlsEventToken,
     control_socket_path: &Path,
     agent_integration: &AgentLaunchIntegration,
     payload_tls_config: &PayloadTlsConfig,
-    payload_socket_max_segment_bytes: u32,
     injection: &dyn LaunchInjection,
-    sync_event_fd: Option<&InheritableSuppressedFd>,
+    checkpoint_enabled: bool,
     timing: &mut LaunchTiming,
 ) -> Result<Vec<(OsString, OsString)>, String> {
     let mut envs = injection.envs(EnvironmentContext {
         trace_id,
         config: payload_tls_config,
-        socket_max_segment_bytes: payload_socket_max_segment_bytes,
-        event_fd: sync_event_fd,
         timing,
     })?;
+    let sync_runtime = envs
+        .iter()
+        .any(|(name, _)| name == tls_payload_sync::ENV_ENABLED);
+    if sync_runtime {
+        envs.push((
+            tls_payload_sync::ENV_EVENT_TOKEN.into(),
+            tls_event_token.to_hex().into(),
+        ));
+    }
     agent_integration.append_env(trace_id, control_socket_path, &mut envs)?;
+    // Each launch owns its response-holding policy, including when launched inside an Agent.
+    let hold_responses = checkpoint_enabled && sync_runtime;
+    envs.push((
+        tls_payload_sync::ENV_HOLD_RESPONSES.into(),
+        if hold_responses { "1" } else { "0" }.into(),
+    ));
     Ok(envs)
 }
 
-fn track_added_trace_id(reply: &ControlReply) -> Result<TraceId, String> {
+fn track_added_reply(reply: &ControlReply) -> Result<&TrackAddReply, String> {
     match reply {
-        ControlReply::TrackAdded(reply) => Ok(reply.trace_id),
+        ControlReply::TrackAdded(reply) => Ok(reply),
         _ => Err("track add returned unexpected reply".to_string()),
     }
 }
@@ -478,10 +497,62 @@ fn remove_launch_root(
     match client.send(ControlCommand::TrackRemove(TrackRemoveCommand {
         request_id,
         selector: TraceSelector::TraceId(trace_id),
+        settle: None,
     })) {
         Ok(_) => Ok(()),
         Err(error) if error.code == "not_found" => Ok(()),
         Err(error) => Err(format_control_error(error)),
+    }
+}
+
+/// How long the settled reply may trail the daemon's own deadline.
+const EXIT_SETTLE_REPLY_MARGIN: Duration = Duration::from_millis(1_000);
+
+/// Removes the root and waits for the daemon to settle the trace. Observation is a
+/// side channel: a failed or late handshake is reported and never changes the
+/// workload's exit status.
+fn settle_launch_root(
+    control_socket_path: &Path,
+    request_id: RequestId,
+    trace_id: TraceId,
+    settle: TrackRemoveSettle,
+) {
+    // The daemon holds this reply, so the wait is bounded here as well: a daemon that
+    // stopped answering must not keep the workload from exiting.
+    let timeout = Duration::from_millis(u64::from(settle.deadline_ms)) + EXIT_SETTLE_REPLY_MARGIN;
+    let mut client = uds_control_client::UdsControlClient::new(
+        uds_control_client::UdsSocketTransport::new(control_socket_path).with_timeout(timeout),
+    );
+    match client.send(ControlCommand::TrackRemove(TrackRemoveCommand {
+        request_id,
+        selector: TraceSelector::TraceId(trace_id),
+        settle: Some(settle),
+    })) {
+        Ok(ControlReply::TrackSettled(reply)) if !reply.timed_out && reply.detail.is_empty() => {
+            println!(
+                "trace {trace_id} settled finalized={} export={} flushed_records={}",
+                reply.finalized, reply.export_state, reply.flushed_records
+            );
+        }
+        Ok(ControlReply::TrackSettled(reply)) => {
+            eprintln!(
+                "warning: trace {trace_id} did not settle cleanly: finalized={} export={} \
+                 flushed_records={} timed_out={} detail={}",
+                reply.finalized,
+                reply.export_state,
+                reply.flushed_records,
+                reply.timed_out,
+                reply.detail
+            );
+        }
+        Ok(_) => {}
+        Err(error) if error.code == "not_found" => {}
+        Err(error) => {
+            eprintln!(
+                "warning: exit settle for trace {trace_id} failed: {}",
+                format_control_error(error)
+            );
+        }
     }
 }
 

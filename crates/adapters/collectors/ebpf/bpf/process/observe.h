@@ -393,14 +393,7 @@ static __always_inline int finalize_fork_trace_binding(__u32 child_kernel_pid) {
     identity = lookup_process_identity(child_kernel_pid);
     if (!identity || identity->start_boottime_ns != binding->child_generation) {
         bpf_map_delete_elem(&tracked_traces, &child_pid);
-        return 0;
     }
-    inherit_suppressed_fds_for_child(
-        binding->parent_pid,
-        binding->parent_generation,
-        child_pid,
-        binding->child_generation
-    );
     return 0;
 }
 
@@ -461,26 +454,15 @@ static __noinline int store_pending_exit_op(
     struct trace_event_raw_sys_enter *ctx,
     __u32 group_exit
 ) {
-    __u64 pid_tgid = current_pid_tgid();
-    __u32 pid = pid_tgid >> 32;
-    __u64 *trace_id = 0;
+    __u32 pid = 0;
+    __u32 tid = 0;
+    __u32 flags = 0;
+    __u64 *trace_id = lookup_current_trace(&pid, &tid, &flags);
+    __u64 pid_tgid = ((__u64)pid << 32) | tid;
     struct actrail_pending_exit_op op = {};
 
-    if (pid) {
-        trace_id = bpf_map_lookup_elem(&tracked_traces, &pid);
-    }
-    if (!trace_id) {
-        __u64 kernel_pid_tgid = current_kernel_pid_tgid();
-        __u32 kernel_pid = kernel_pid_tgid >> 32;
-
-        if (kernel_pid_tgid && kernel_pid_tgid != pid_tgid) {
-            trace_id = bpf_map_lookup_elem(&tracked_traces, &kernel_pid);
-            if (trace_id) {
-                pid_tgid = kernel_pid_tgid;
-                pid = kernel_pid;
-            }
-        }
-    }
+    // Fork-only children retain an inherited binding until exec. Use the same
+    // membership lookup and kernel PID coordinates as sched_process_exit.
     if (!pid || !trace_id) {
         return 0;
     }

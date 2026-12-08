@@ -17,8 +17,9 @@ use provider_label::ProviderClassifier;
 use rule_set_provider::classifier::RuleSetClassifier;
 use rule_set_provider::config::RuleSetAdapterConfig;
 use rule_set_provider::loader::load_rules;
+use storage_contracts::StorageConfig;
 use storage_core::StorageOpenMode;
-use storage_factory::{StorageConfig, open_storage_backend};
+use storage_factory::open_storage_backend;
 
 use crate::profiles::DaemonProfileRegistry;
 use crate::runtime_wiring::DaemonRuntimeWiring;
@@ -184,6 +185,7 @@ fn build_runtime_wiring_with_attach_service(
     network_control_config: NetworkControlConfig,
     provider_classifier: Option<Box<dyn ProviderClassifier>>,
 ) -> Result<DaemonRuntimeWiring<StorageAttachService>, ControlError> {
+    super::tls_sync::configure_fd_limit(&payload_config.tls, active_trace_max)?;
     let storage_config = storage_config.clone().with_payload_retention_limits(
         storage_core::PayloadRetentionLimits {
             tls: payload_config.tls.retention_max_bytes_per_trace,
@@ -221,8 +223,10 @@ fn build_runtime_wiring_with_attach_service(
         Some(provider_classifier) => StorageAttachService::new_with_provider_classifier(
             profiles.clone(),
             storage,
+            storage_config.clone(),
             ebpf_config.clone(),
             payload_config.clone(),
+            active_trace_max,
             diagnostic_log_level,
             seccomp_notify.clone(),
             process_seccomp.clone(),
@@ -251,8 +255,10 @@ fn build_runtime_wiring_with_attach_service(
         None => StorageAttachService::new(
             profiles.clone(),
             storage,
+            storage_config.clone(),
             ebpf_config.clone(),
             payload_config.clone(),
+            active_trace_max,
             diagnostic_log_level,
             seccomp_notify.clone(),
             process_seccomp.clone(),
@@ -407,7 +413,6 @@ fn process_seccomp_descriptor(
     CollectorDescriptor {
         name: CollectorName::new(PROCESS_SECCOMP_COLLECTOR_NAME),
         capabilities,
-        supports_attach_coverage_guard: false,
         supports_existing_pid_attach: false,
     }
 }
@@ -422,7 +427,6 @@ fn tls_sync_descriptor() -> CollectorDescriptor {
                 GuaranteeClass::RequiresPayloadCollector,
             )],
         )],
-        supports_attach_coverage_guard: false,
         supports_existing_pid_attach: false,
     }
 }
@@ -443,7 +447,6 @@ fn resource_metrics_descriptor() -> CollectorDescriptor {
                 ),
             ],
         )],
-        supports_attach_coverage_guard: false,
         supports_existing_pid_attach: true,
     }
 }
@@ -471,7 +474,6 @@ fn application_protocol_descriptor(config: &ApplicationProtocolConfig) -> Collec
     CollectorDescriptor {
         name: CollectorName::new(APPLICATION_PROTOCOL_COLLECTOR_NAME),
         capabilities,
-        supports_attach_coverage_guard: false,
         supports_existing_pid_attach: true,
     }
 }

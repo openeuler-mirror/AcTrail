@@ -1,5 +1,7 @@
+//! Observation-consumer and post-trace analysis interfaces.
+
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use model_core::payload::{PayloadRedactionState, PayloadSegmentId, PayloadTruncationState};
 use model_core::trace::TraceRecord;
@@ -11,8 +13,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     PluginDroppedRecord, PluginHostcallMetricsSource, PluginOperationalMetricsSource,
-    PluginRuntimeError, PluginRuntimeKind,
+    PluginRuntimeError,
 };
+use plugin_system_contracts::PluginRuntimeKind;
 
 pub const DEFAULT_OBSERVATION_QUEUE_CAPACITY: u32 = 4096;
 pub const DEFAULT_OBSERVATION_EVENT_FAMILIES: [ObservationEventFamily; 2] = [
@@ -108,6 +111,56 @@ pub trait ObservationConsumer: Send + Sync {
     fn finish(&self) -> Result<ObservationConsumeReport, PluginRuntimeError> {
         Ok(ObservationConsumeReport::empty())
     }
+
+    /// Asks the consumer to send what it has buffered so far without waiting for
+    /// its batch timer. The call returns at once; the handle reports the outcome.
+    /// `None` means the consumer keeps no buffer the host could flush.
+    fn flush(&self, _deadline: Instant) -> Option<ObservationFlush> {
+        None
+    }
+}
+
+/// Result of one `ObservationConsumer::flush`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ObservationFlushOutcome {
+    /// Records the consumer's sink sent while flushing.
+    pub flushed_records: u64,
+    pub error: Option<String>,
+}
+
+/// A consumer flush that may still be running on the consumer's own worker.
+pub struct ObservationFlush {
+    poll: Box<dyn FnMut() -> Option<ObservationFlushOutcome> + Send>,
+}
+
+impl ObservationFlush {
+    /// `poll` returns `None` while the flush is still running.
+    pub fn from_poll(
+        poll: impl FnMut() -> Option<ObservationFlushOutcome> + Send + 'static,
+    ) -> Self {
+        Self {
+            poll: Box::new(poll),
+        }
+    }
+
+    pub fn failed(error: impl Into<String>) -> Self {
+        let mut outcome = Some(ObservationFlushOutcome {
+            flushed_records: 0,
+            error: Some(error.into()),
+        });
+        Self::from_poll(move || {
+            outcome.take().or_else(|| {
+                Some(ObservationFlushOutcome {
+                    flushed_records: 0,
+                    error: Some("flush outcome already taken".to_string()),
+                })
+            })
+        })
+    }
+
+    pub fn try_outcome(&mut self) -> Option<ObservationFlushOutcome> {
+        (self.poll)()
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -200,13 +253,19 @@ pub struct TraceCommandExecution {
     pub process_id: String,
     pub executable: Option<String>,
     pub command_line: Option<String>,
-    /// Time the exec-backed invocation completed.
+    /// Start time recorded by the exec-backed command action, including an earlier
+    /// matching exec intent when captured.
     pub started_at: SystemTime,
-    /// Next completed exec for the same process, or its durable exit observation.
+    /// Observed end stored on the command action: a direct process exit or the next
+    /// successful exec for the same process. `None` while running or when no reliable
+    /// end was observed; finalization without one leaves the source action `CaptureLimited`.
     pub ended_at: Option<SystemTime>,
-    /// Success when replaced cleanly, otherwise the durable final process result.
+    /// Status stored on the command action. A successful exec initially records `Success`;
+    /// a direct process exit supplies its result. Exec replacement or finalization
+    /// without a reliable end records `Unknown`.
     pub status: SemanticActionStatus,
-    /// Available only for the last invocation associated with a durable process exit.
+    /// Exit code, when available, from an event-sourced exit for this process whose
+    /// observation timestamp matches `ended_at`.
     pub exit_code: Option<i32>,
     pub agent_action_id: Option<String>,
     pub parent_command_action_id: Option<String>,

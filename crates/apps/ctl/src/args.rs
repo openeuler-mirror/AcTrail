@@ -1,5 +1,11 @@
 //! Command-line input shapes for the control application.
 
+mod diagnostics;
+mod init;
+
+use crate::checkpoint::{CheckpointArgs, load_launch_config};
+use control_contract::checkpoint::{CheckpointAction, LaunchCheckpointConfig};
+use control_contract::command::TrackRemoveSettle;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -12,8 +18,11 @@ use config_core::daemon::{
     OperatorConfig, PayloadSocketSeccompSyscall, PayloadTlsConfig, PayloadTlsSeccompSyscall,
     ProcessSeccompSyscall,
 };
+use config_export_filter::{CliCommands, CliParser};
 use control_contract::command::ProcessRef;
 use control_contract::selector::TraceSelector;
+use diagnostics::ArgumentDiagnostics;
+use init::InitArgs;
 use model_core::ids::{ProfileName, RequestId, TraceId, TraceName};
 use tls_payload_sync::resolve_program_path;
 
@@ -58,6 +67,8 @@ pub enum CtlCommand {
         supervision_poll_interval_ms: u64,
         ebpf_seccomp_policy: DeploymentPermissionPolicy,
         agent_integration: AgentLaunchIntegration,
+        checkpoint: Option<LaunchCheckpointConfig>,
+        exit_settle: Option<TrackRemoveSettle>,
         argv: Vec<String>,
     },
     TrackRemove {
@@ -91,16 +102,23 @@ pub enum CtlCommand {
     TlsPlanQuery {
         binary: PathBuf,
     },
+    Checkpoint(CheckpointAction),
 }
 
 pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<CtlInvocation, String> {
-    let cli = CtlCli::try_parse_from(std::iter::once("actrailctl".to_string()).chain(args))
-        .unwrap_or_else(|error| error.exit());
+    let argv = std::iter::once(CTL_PROGRAM.to_owned()).chain(args);
+    let cli = CliParser::parse_from::<CtlCli>(argv, None)
+        .unwrap_or_else(|error| ArgumentDiagnostics::exit(error));
     cli.into_invocation()
 }
 
+const CTL_PROGRAM: &str = "actrailctl";
+
 #[derive(Clone, Debug, Parser)]
-#[command(name = "actrailctl", about = "Control a running AcTrail daemon")]
+#[command(
+    name = CTL_PROGRAM,
+    about = "Control a running AcTrail daemon"
+)]
 struct CtlCli {
     #[arg(long = "config", global = true, value_name = "PATH")]
     config_path: Option<PathBuf>,
@@ -108,21 +126,23 @@ struct CtlCli {
     #[arg(long = "socket-path", global = true, value_name = "PATH")]
     socket_path: Option<PathBuf>,
 
-    #[arg(long = "request-id", global = true, value_name = "ID")]
+    #[arg(long = "request-id", global = true, value_name = "ID",
+          allow_negative_numbers = true, value_parser = ArgumentDiagnostics::request_id)]
     request_id: Option<u64>,
 
     #[command(subcommand)]
-    command: CtlCommandArgs,
+    command: CliCommands<CtlCommandArgs>,
 }
 
 impl CtlCli {
     fn into_invocation(self) -> Result<CtlInvocation, String> {
+        let command = self.command.0;
         let explicit_config = self.config_path.is_some();
         let config_path = self.config_path.unwrap_or_else(default_config_path);
-        let local_config_command = self.command.is_local_config_command();
+        let local_config_command = command.is_local_config_command();
         let operator_config = if local_config_command {
             None
-        } else if self.command.is_probe_suggest_config() {
+        } else if command.is_probe_suggest_config() {
             // `probe --suggest-config` must work even before a config exists
             // (first deploy). A missing/invalid config degrades to None.
             load_operator_config(&config_path).ok()
@@ -131,7 +151,7 @@ impl CtlCli {
         };
         let socket_path = if local_config_command {
             None
-        } else if self.command.is_probe_suggest_config() && operator_config.is_none() {
+        } else if command.is_probe_suggest_config() && operator_config.is_none() {
             // `probe --suggest-config` with no config: socket path unknown,
             // daemon query becomes best-effort in entry.rs.
             self.socket_path
@@ -155,7 +175,7 @@ impl CtlCli {
         Ok(CtlInvocation {
             socket_path,
             request_id,
-            command: self.command.into_command(
+            command: command.into_command(
                 operator_config.as_ref(),
                 config_path,
                 explicit_config,
@@ -204,6 +224,11 @@ enum CtlCommandArgs {
     Probe(ProbeArgs),
     #[command(about = "Inspect daemon-side TLS launch plan resolution")]
     TlsPlan(TlsPlanArgs),
+    #[command(about = "Save, restore and inspect file checkpoints of a trace")]
+    Checkpoint {
+        #[command(subcommand)]
+        action: CliCommands<CheckpointArgs>,
+    },
 }
 
 impl CtlCommandArgs {
@@ -214,12 +239,7 @@ impl CtlCommandArgs {
         explicit_config: bool,
     ) -> Result<CtlCommand, String> {
         match self {
-            Self::Init(args) => Ok(CtlCommand::Init {
-                config_path: init_config_path(args.output_path, config_path, explicit_config)?,
-                force: args.force,
-                patch_paths: args.patch_paths,
-                mode: args.mode,
-            }),
+            Self::Init(args) => args.into_command(config_path, explicit_config),
             Self::TrackAdd(args) => {
                 let root_pid = args.root_pid;
                 Ok(CtlCommand::TrackAdd {
@@ -267,6 +287,14 @@ impl CtlCommandArgs {
                         },
                         &args.argv,
                     )?,
+                    checkpoint: args
+                        .checkpoint
+                        .as_deref()
+                        .map(load_launch_config)
+                        .transpose()?,
+                    exit_settle: args.exit_settle.then_some(TrackRemoveSettle {
+                        deadline_ms: args.exit_settle_deadline_ms,
+                    }),
                     argv: args.argv,
                 })
             }
@@ -282,6 +310,7 @@ impl CtlCommandArgs {
                 ),
             }),
             Self::Doctor => Ok(CtlCommand::Doctor),
+            Self::Checkpoint { action } => Ok(CtlCommand::Checkpoint(action.0.into_action())),
             Self::WorkLifecycle {
                 trace_id,
                 session_id,
@@ -339,30 +368,6 @@ impl CtlCommandArgs {
     }
 }
 
-#[derive(Clone, Debug, Args)]
-struct InitArgs {
-    #[arg(long = "output", value_name = "PATH")]
-    output_path: Option<PathBuf>,
-
-    #[arg(
-        long = "patch",
-        value_name = "PATH",
-        help = "Apply a TOML patch; repeat in order, with later values taking precedence"
-    )]
-    patch_paths: Vec<PathBuf>,
-
-    #[arg(short = 'f', long = "force")]
-    force: bool,
-
-    #[arg(
-        long,
-        value_enum,
-        ignore_case = true,
-        help = "Configuration preset: C/complete (default) or P/profile; --patch overrides it"
-    )]
-    mode: Option<InitMode>,
-}
-
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
 pub enum InitMode {
     #[default]
@@ -414,12 +419,12 @@ fn launch_seccomp_config(config: Option<&OperatorConfig>) -> Result<LaunchSeccom
 #[derive(Clone, Debug, Args)]
 struct TlsPlanArgs {
     #[command(subcommand)]
-    command: TlsPlanCommandArgs,
+    command: CliCommands<TlsPlanCommandArgs>,
 }
 
 impl TlsPlanArgs {
     fn into_command(self) -> Result<CtlCommand, String> {
-        match self.command {
+        match self.command.0 {
             TlsPlanCommandArgs::Query(args) => {
                 let Some(program) = args.argv.first() else {
                     return Err("tls-plan query requires a command after --".to_string());
@@ -444,12 +449,7 @@ enum TlsPlanCommandArgs {
 
 #[derive(Clone, Debug, Args)]
 struct TlsPlanQueryArgs {
-    #[arg(
-        value_name = "COMMAND",
-        required = true,
-        trailing_var_arg = true,
-        allow_hyphen_values = true
-    )]
+    #[arg(value_name = "COMMAND", required = true, trailing_var_arg = true)]
     argv: Vec<String>,
 }
 
@@ -537,11 +537,29 @@ struct LaunchArgs {
     seccomp_notify: Option<PermissionModeArg>,
 
     #[arg(
-        value_name = "COMMAND",
-        required = true,
-        trailing_var_arg = true,
-        allow_hyphen_values = true
+        long,
+        value_name = "PATH",
+        help = "Protect files with checkpoints; the TOML file lists [[scopes]]"
     )]
+    checkpoint: Option<PathBuf>,
+
+    #[arg(
+        long = "exit-settle",
+        help = "After the command exits, return only once the daemon finalized the trace \
+                and its export plugins sent the last records. For a launcher whose exit \
+                stops the sandbox. The command's exit status is kept"
+    )]
+    exit_settle: bool,
+
+    #[arg(
+        long = "exit-settle-deadline-ms",
+        value_name = "MS",
+        default_value_t = 5000,
+        help = "Longest time --exit-settle waits before returning anyway"
+    )]
+    exit_settle_deadline_ms: u32,
+
+    #[arg(value_name = "COMMAND", required = true, trailing_var_arg = true)]
     argv: Vec<String>,
 }
 
@@ -576,20 +594,10 @@ struct SelectorArgs {
 }
 
 fn load_operator_config(config_path: &PathBuf) -> Result<OperatorConfig, String> {
-    OperatorConfig::load(config_path)
-}
-
-fn init_config_path(
-    output_path: Option<PathBuf>,
-    config_path: PathBuf,
-    explicit_config: bool,
-) -> Result<PathBuf, String> {
-    match (output_path, explicit_config) {
-        (Some(_), true) => Err("init accepts either --output or --config, not both".to_string()),
-        (Some(path), false) => Ok(path),
-        (None, true) => Ok(config_path),
-        (None, false) => Ok(default_config_path()),
-    }
+    OperatorConfig::load(config_path).map_err(|error| format!(
+        "load control configuration {} failed: {error}; check --config and file permissions, or initialize a configuration with actrailctl --config <path> init",
+        config_path.display()
+    ))
 }
 
 fn default_config_path() -> PathBuf {

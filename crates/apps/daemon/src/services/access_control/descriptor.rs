@@ -33,7 +33,6 @@ impl LsmAccessControl {
         CollectorDescriptor {
             name: CollectorName::new(Self::COLLECTOR_NAME),
             capabilities,
-            supports_attach_coverage_guard: false,
             supports_existing_pid_attach: false,
         }
     }

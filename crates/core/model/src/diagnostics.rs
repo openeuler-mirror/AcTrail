@@ -53,6 +53,11 @@ pub enum LlmPipelineDiagnosticCode {
     ActionVersionCapacityEvicted,
     ActionVersionSequenceExhausted,
     LateHttpFailureBindingMissing,
+    ContextCompactStateCapacityEvicted,
+    ContextCompactArtifactLimitExceeded,
+    ContextCompactSequenceAmbiguous,
+    ContextCompactCandidateExpired,
+    ContextCompactMatchWorkLimitExceeded,
     Http1InvalidHead,
     Http1InvalidContentLength,
     Http1InvalidChunkSize,
@@ -81,9 +86,6 @@ pub enum LlmPipelineDiagnosticCode {
     ToolCallsJsonInvalid,
     ToolCallNameMissing,
     ToolResultRequestMissing,
-    ToolResultCallIdMissing,
-    ToolResultCallUnmatched,
-    ToolResultCallAmbiguous,
     ToolStateCapacityEvicted,
     WebSocketConnectionCapacityEvicted,
     WebSocketDecodeFailed,
@@ -109,6 +111,11 @@ impl LlmPipelineDiagnosticCode {
             Self::ActionVersionCapacityEvicted => 2018,
             Self::ActionVersionSequenceExhausted => 2019,
             Self::LateHttpFailureBindingMissing => 2020,
+            Self::ContextCompactStateCapacityEvicted => 2021,
+            Self::ContextCompactArtifactLimitExceeded => 2022,
+            Self::ContextCompactSequenceAmbiguous => 2023,
+            Self::ContextCompactCandidateExpired => 2024,
+            Self::ContextCompactMatchWorkLimitExceeded => 2025,
             Self::Http1InvalidHead => 3001,
             Self::Http1InvalidContentLength => 3002,
             Self::Http1InvalidChunkSize => 3003,
@@ -137,9 +144,6 @@ impl LlmPipelineDiagnosticCode {
             Self::ToolCallsJsonInvalid => 7001,
             Self::ToolCallNameMissing => 7002,
             Self::ToolResultRequestMissing => 7003,
-            Self::ToolResultCallIdMissing => 7004,
-            Self::ToolResultCallUnmatched => 7005,
-            Self::ToolResultCallAmbiguous => 7006,
             Self::ToolStateCapacityEvicted => 7010,
             Self::WebSocketConnectionCapacityEvicted => 8001,
             Self::WebSocketDecodeFailed => 8002,
@@ -165,6 +169,11 @@ impl LlmPipelineDiagnosticCode {
             2018 => Self::ActionVersionCapacityEvicted,
             2019 => Self::ActionVersionSequenceExhausted,
             2020 => Self::LateHttpFailureBindingMissing,
+            2021 => Self::ContextCompactStateCapacityEvicted,
+            2022 => Self::ContextCompactArtifactLimitExceeded,
+            2023 => Self::ContextCompactSequenceAmbiguous,
+            2024 => Self::ContextCompactCandidateExpired,
+            2025 => Self::ContextCompactMatchWorkLimitExceeded,
             3001 => Self::Http1InvalidHead,
             3002 => Self::Http1InvalidContentLength,
             3003 => Self::Http1InvalidChunkSize,
@@ -193,9 +202,6 @@ impl LlmPipelineDiagnosticCode {
             7001 => Self::ToolCallsJsonInvalid,
             7002 => Self::ToolCallNameMissing,
             7003 => Self::ToolResultRequestMissing,
-            7004 => Self::ToolResultCallIdMissing,
-            7005 => Self::ToolResultCallUnmatched,
-            7006 => Self::ToolResultCallAmbiguous,
             7010 => Self::ToolStateCapacityEvicted,
             8001 => Self::WebSocketConnectionCapacityEvicted,
             8002 => Self::WebSocketDecodeFailed,
@@ -230,6 +236,13 @@ impl LlmPipelineDiagnosticCode {
             Self::ActionVersionCapacityEvicted => "action_version_capacity_evicted",
             Self::ActionVersionSequenceExhausted => "action_version_sequence_exhausted",
             Self::LateHttpFailureBindingMissing => "late_http_failure_binding_missing",
+            Self::ContextCompactStateCapacityEvicted => "context_compact_state_capacity_evicted",
+            Self::ContextCompactArtifactLimitExceeded => "context_compact_artifact_limit_exceeded",
+            Self::ContextCompactSequenceAmbiguous => "context_compact_sequence_ambiguous",
+            Self::ContextCompactCandidateExpired => "context_compact_candidate_expired",
+            Self::ContextCompactMatchWorkLimitExceeded => {
+                "context_compact_match_work_limit_exceeded"
+            }
             Self::Http1InvalidHead => "http1_invalid_head",
             Self::Http1InvalidContentLength => "http1_invalid_content_length",
             Self::Http1InvalidChunkSize => "http1_invalid_chunk_size",
@@ -270,9 +283,6 @@ impl LlmPipelineDiagnosticCode {
             Self::ToolCallsJsonInvalid => "tool_calls_json_invalid",
             Self::ToolCallNameMissing => "tool_call_name_missing",
             Self::ToolResultRequestMissing => "tool_result_request_missing",
-            Self::ToolResultCallIdMissing => "tool_result_call_id_missing",
-            Self::ToolResultCallUnmatched => "tool_result_call_unmatched",
-            Self::ToolResultCallAmbiguous => "tool_result_call_ambiguous",
             Self::ToolStateCapacityEvicted => "tool_state_capacity_evicted",
             Self::WebSocketConnectionCapacityEvicted => "websocket_connection_capacity_evicted",
             Self::WebSocketDecodeFailed => "websocket_decode_failed",
@@ -303,9 +313,6 @@ impl LlmPipelineDiagnosticCode {
                 | Self::ToolCallsJsonInvalid
                 | Self::ToolCallNameMissing
                 | Self::ToolResultRequestMissing
-                | Self::ToolResultCallIdMissing
-                | Self::ToolResultCallUnmatched
-                | Self::ToolResultCallAmbiguous
                 | Self::WebSocketDecodeFailed
                 | Self::WebSocketLifecycleInterrupted
         )

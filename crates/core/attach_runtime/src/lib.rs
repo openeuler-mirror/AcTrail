@@ -1,8 +1,6 @@
-//! Attach-time orchestration skeleton for existing processes.
+//! Complete process admission through component-owned public capabilities.
 
-pub mod bootstrap;
-pub mod coverage_guard;
-pub mod identity_merge;
-pub mod snapshot_merge;
+pub mod contracts;
+mod runtime;
 
-pub use bootstrap::{AttachRequest, BootstrapCoordinator, BootstrapError, BootstrapResult};
+pub use runtime::AttachRuntime;

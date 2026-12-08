@@ -1,3 +1,5 @@
+//! Stores managed scopes and reconciles their persistent recovery records.
+
 use model_core::ids::TraceId;
 use resource_profiling::model::resource_scope::ResourceScopeLifecycleState;
 use resource_profiling::model::resource_scope::TraceResourceScope;
@@ -45,6 +47,11 @@ impl ManagedScopeStorage<'_> {
     }
 }
 impl ManagedScopePersistence for ManagedScopeStorage<'_> {
+    fn persist_scope(&mut self, scope: &TraceResourceScope) -> Result<(), ProfilingError> {
+        self.storage
+            .create_resource_scope(scope.clone())
+            .map_err(|error| ProfilingError::new(error.stage, error.message))
+    }
     fn prepare_recovery(&mut self) -> Result<Vec<ManagedRecoveryRecord>, ProfilingError> {
         let registered = self
             .storage

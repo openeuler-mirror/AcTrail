@@ -5,4 +5,6 @@ edition = "2024"
 license = "MulanPSL-2.0"
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
+model_core = { path = "../model" }
+process_identity_contracts = { path = "../../contracts/process/identity" }
+process_tree_snapshot_contract = { path = "../../contracts/process/tree_snapshot" }
