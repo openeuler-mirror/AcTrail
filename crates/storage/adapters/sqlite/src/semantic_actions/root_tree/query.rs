@@ -133,29 +133,15 @@ impl<'a> DisplayRootQuery<'a> {
             .transpose()
     }
 
+    // Time overlap with a command does not establish a display parent. Keep
+    // unlinked actions reachable here; children pages follow persisted roles.
     fn predicate(&self) -> String {
         let parent_filter = display_parent_link_absence_predicate(self.roles, "action");
         format!(
             "action.trace_id = ?
          AND action.action_valid_code = 1
          {}
-         {}
-         AND (
-           action.kind_code = ?
-           OR NOT EXISTS (
-             SELECT 1
-             FROM semantic_actions command
-             JOIN semantic_action_state command_state
-               ON command_state.action_key = command.action_key
-             WHERE command.trace_id = action.trace_id
-               AND command.kind_code = ?
-               AND command.action_key != action.action_key
-               AND command.process_id = action.process_id
-               AND command.start_time <= action.start_time
-               AND (command_state.end_time IS NULL OR action.start_time <= command_state.end_time)
-               AND command.action_valid_code = 1
-           )
-         )",
+         {}",
             parent_filter,
             self.compact_parent_predicate(),
         )
@@ -222,7 +208,7 @@ impl<'a> DisplayRootQuery<'a> {
             3 + display_parent_link_value_count(&compact_roles)
         };
         let mut values = Vec::with_capacity(
-            3 + display_parent_link_value_count(self.roles) + compact_value_count,
+            1 + display_parent_link_value_count(self.roles) + compact_value_count,
         );
         values.push(trace_id_value(self.trace_id)?);
         push_display_parent_link_values(&mut values, self.roles)?;
@@ -238,12 +224,6 @@ impl<'a> DisplayRootQuery<'a> {
             ]);
             push_display_parent_link_values(&mut values, &compact_roles)?;
         }
-        values.push(Value::Integer(i64::from(action_kind_code(
-            SemanticActionKind::CommandInvocation,
-        ))));
-        values.push(Value::Integer(i64::from(action_kind_code(
-            SemanticActionKind::CommandInvocation,
-        ))));
         Ok(values)
     }
 }

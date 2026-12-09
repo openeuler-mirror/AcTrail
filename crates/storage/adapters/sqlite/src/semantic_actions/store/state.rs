@@ -11,6 +11,7 @@ use semantic_action::{
     SemanticCommandKind, SemanticEvidence, attr_keys as attrs,
 };
 
+use super::write::{action_valid_code, process_parent_conflict};
 use crate::records::encode_time;
 use crate::semantic_actions::codebook::sqlite::{
     action_completeness_code, action_kind_code, action_status_code, decode_status,
@@ -125,13 +126,18 @@ impl<'a> ActionStateWriter<'a> {
         let key = match &update.change {
             SemanticActionChange::ActionSnapshot { title, attributes } => {
                 let key = self.assigned(
-                    assignment_sql!("UPDATE semantic_actions SET title = ?5"),
+                    assignment_sql!(
+                        "UPDATE semantic_actions SET title = ?5,
+                         action_valid_code = ?6, process_parent_conflict = ?7"
+                    ),
                     params![
                         update.action_id,
                         update.trace_id.get(),
                         kind,
                         update.process.get(),
-                        title
+                        title,
+                        action_valid_code(attributes),
+                        process_parent_conflict(attributes)
                     ],
                 )?;
                 if attributes.is_empty() {
@@ -322,6 +328,27 @@ impl<'a> ActionStateWriter<'a> {
         if changed {
             upsert_action_attributes(self.connection, key, &attributes, encoder)
                 .map_err(|error| Self::error("supplement_attributes", error))?;
+            if supplement
+                .attributes
+                .contains_key(attrs::actrail::ACTION_VALID)
+                || supplement
+                    .attributes
+                    .contains_key(attrs::process_parent::IDENTITY_STATE)
+            {
+                self.connection
+                    .prepare_cached(
+                        "UPDATE semantic_actions SET action_valid_code = ?2,
+                         process_parent_conflict = ?3 WHERE action_key = ?1",
+                    )
+                    .and_then(|mut statement| {
+                        statement.execute(params![
+                            key,
+                            action_valid_code(&attributes),
+                            process_parent_conflict(&attributes)
+                        ])
+                    })
+                    .map_err(|error| Self::error("supplement_action_filter_flags", error))?;
+            }
         }
         Ok(key)
     }

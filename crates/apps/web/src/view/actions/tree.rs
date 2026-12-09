@@ -42,13 +42,7 @@ pub(in crate::view) fn action_tree_children_json(
             .map(|role| role.as_str())
             .collect::<Vec<_>>();
         let result = storage
-            .semantic_action_display_root_children_page(
-                trace_id,
-                &display_roles,
-                &root_roles,
-                &ContextCompactDisplay::excluded_fallback_kinds(),
-                page,
-            )
+            .semantic_action_display_root_children_page(trace_id, &display_roles, &root_roles, page)
             .map_err(|error| storage_error("read action tree root children", error))?;
         let rows = result
             .rows

@@ -528,7 +528,6 @@ impl StorageBackend for NoOpStorage {
         _trace_id: TraceId,
         _parent_roles: &[&str],
         _root_roles: &[&str],
-        _excluded_fallback_kinds: &[&str],
         _page: SemanticActionChildPageQuery,
     ) -> Result<SemanticActionDisplayRootChildPage, StorageError> {
         Ok(SemanticActionDisplayRootChildPage {

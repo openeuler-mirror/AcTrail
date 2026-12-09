@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use rusqlite::params;
 use semantic_action::{SemanticAction, SemanticActionStoreError, attr_keys as attrs};
 
@@ -30,8 +32,8 @@ pub(super) fn write_action_row(
                 file_path_id,
                 encode_time(action.start_time),
                 action.process.get(),
-                action_valid_code(action),
-                process_parent_conflict(action),
+                action_valid_code(&action.attributes),
+                process_parent_conflict(&action.attributes),
             ])
         })
         .map_err(|error| {
@@ -69,9 +71,8 @@ pub(super) fn write_agent_identity(
     Ok(())
 }
 
-fn action_valid_code(action: &SemanticAction) -> i16 {
-    if action
-        .attributes
+pub(super) fn action_valid_code(attributes: &BTreeMap<String, String>) -> i16 {
+    if attributes
         .get(attrs::actrail::ACTION_VALID)
         .is_some_and(|value| value == "false")
     {
@@ -81,9 +82,8 @@ fn action_valid_code(action: &SemanticAction) -> i16 {
     }
 }
 
-fn process_parent_conflict(action: &SemanticAction) -> i16 {
-    if action
-        .attributes
+pub(super) fn process_parent_conflict(attributes: &BTreeMap<String, String>) -> i16 {
+    if attributes
         .get(attrs::process_parent::IDENTITY_STATE)
         .is_some_and(|value| value == "conflict")
     {

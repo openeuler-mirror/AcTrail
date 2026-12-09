@@ -338,14 +338,13 @@ pub trait StorageBackend: crate::CgroupV1BindingStore + crate::CgroupV2BindingSt
     ///
     /// This is a storage-level display query; web-only legacy LLM normalization and
     /// global cycle removal remain owned by the full projection path.
-    /// `excluded_fallback_kinds` are positioned by the caller's projection and
-    /// are omitted from command fallback child counts.
+    /// Actions without a persisted display parent remain roots even when their
+    /// timestamps overlap a command. Child counts follow persisted display roles.
     fn semantic_action_display_root_children_page(
         &self,
         trace_id: TraceId,
         display_parent_roles: &[&str],
         root_link_roles: &[&str],
-        excluded_fallback_kinds: &[&str],
         page: SemanticActionChildPageQuery,
     ) -> Result<SemanticActionDisplayRootChildPage, StorageError>;
     fn semantic_action_display_root_child_count(

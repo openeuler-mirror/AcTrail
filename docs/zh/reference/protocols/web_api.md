@@ -103,6 +103,22 @@ Cluster 列表、metadata 和路由使用持久化 `trace_uid`。UID 中的 `/` 
 
 该字段补充 Trace 根进程的一条前驱命令。浏览器合并、裁剪和快照失效规则见[根命令快照](../../architecture/components/web-frontend/timeline.md#根命令快照)。
 
+### 动作树
+
+`GET /api/traces/{id}/action-tree/root` 返回根入口与存储图摘要；
+`GET /api/traces/{id}/action-tree/children/{parent_id}?offset=0&limit=250` 按层分页展开。
+
+| 字段或规则 | 含义 |
+|---|---|
+| `root.id` | 合成展示根 `agent-process`，不计入真实动作数量 |
+| `root.child_count`、children 的 `total` | 当前展示层的子节点数量 |
+| `next_offset`、`has_more` | 当前层的后续页；递归展开时，每层均须取完 |
+| `child_state` | 当前页节点的可展开状态及子节点数量 |
+| 根入口 | 有效动作没有已存储的有效展示父边时，保留在根列表；仅与命令处于同进程、同时间范围不会使其从根列表消失 |
+| `summary.actions/links/roots` | 存储图的动作、关系及根数量，沿用存储查询口径；不是展示树的节点与边数量 |
+
+展示树使用指定的父子关系角色，并保留 context compact 的既有展示投影。`http.request.http_response` 等关联由 timeline 响应的 `links` 提供，不作为树的父子边；因此完整展开后不能用展示边数等同 `summary.links`。核对覆盖率应比较真实动作 ID 集合，并单独处理合成节点和展示投影。`observed_agent` 可合并同进程 identity 的属性到 process.exec，这不改变存储图摘要的计数口径。
+
 ### Idle 区间
 
 `GET /api/traces/{id}/idle-intervals` 查询已持久化的停滞区间（hang episode）。Local 与 Cluster 使用相同语义。
