@@ -12,6 +12,7 @@ use crate::SqliteStorage;
 use crate::semantic_actions::codebook::sqlite::{
     action_kind_code_from_str, decode_kind, link_role_code_from_str,
 };
+use crate::semantic_actions::tree_metadata::display_child_link_predicate;
 
 #[derive(Clone, Debug)]
 struct ActionPosition {
@@ -221,14 +222,16 @@ fn selected_parent(
         "SELECT parent.action_key, parent_ids.action_id, parent.start_time, parent.kind_code
          FROM semantic_action_links link
          JOIN semantic_actions parent ON parent.action_key = link.parent_action_key
+         JOIN semantic_actions child ON child.action_key = link.child_action_key
          JOIN semantic_action_ids parent_ids ON parent_ids.action_key = parent.action_key
          WHERE link.trace_id = ?1
            AND link.child_action_key = ?2
-           AND link.valid = 1
+           AND {}
            AND parent.action_valid_code = 1
            AND link.role_code IN ({})
          ORDER BY {} ASC, parent.start_time ASC, parent_ids.action_id ASC
          LIMIT 1",
+        display_child_link_predicate("link", "child"),
         sql_integers(&role_codes),
         role_rank_sql("link.role_code", &role_codes),
     );
@@ -265,11 +268,11 @@ fn sibling_offset(
              JOIN semantic_action_ids candidate_ids ON candidate_ids.action_key = candidate.action_key
              WHERE link.trace_id = ?1
                AND link.parent_action_key = ?2
-               AND link.valid = 1
-               AND candidate.action_valid_code = 1
+               AND {}
                AND link.role_code IN ({})
                AND (candidate.start_time < ?3
                     OR (candidate.start_time = ?3 AND candidate_ids.action_id < ?4))",
+            display_child_link_predicate("link", "candidate"),
             sql_integers(&role_codes),
         );
         connection.query_row(

@@ -1,7 +1,5 @@
 //! Query helpers for semantic action tree views.
 
-use std::collections::BTreeSet;
-
 use model_core::ids::TraceId;
 use model_core::process::ProcessIdentity;
 use rusqlite::types::Value;
@@ -25,8 +23,8 @@ use crate::semantic_actions::store::{
     link_cold_field_join,
 };
 use crate::semantic_actions::tree_metadata::{
-    child_count_for_parent, effective_incoming_link_absence_predicate, effective_link_value_count,
-    invalidated_action_attrs, invalidated_link_attrs, load_child_metadata,
+    child_count_for_parent, display_child_link_predicate,
+    effective_incoming_link_absence_predicate, effective_link_value_count, load_child_metadata,
     push_effective_link_values,
 };
 
@@ -318,8 +316,20 @@ impl SqliteStorage {
         let page_filter = page.map(|_| " LIMIT ? OFFSET ?").unwrap_or_default();
         let action_cold_join = action_cold_field_join();
         let link_cold_join = link_cold_field_join();
+        // Choose one eligible relation per child before applying the page.
+        // Hydrate cold fields only for the selected children.
         let query = format!(
-            "SELECT {ACTION_SELECT_COLUMNS},
+            "WITH selected AS (
+               SELECT action.action_key, MIN(link.role_code) AS role_code
+               FROM semantic_action_links link
+               JOIN semantic_actions action ON action.action_key = link.child_action_key
+               JOIN semantic_action_ids ids ON ids.action_key = action.action_key
+               WHERE link.trace_id = ? AND link.parent_action_key = ?
+                 AND link.role_code IN ({}) AND {} {}
+               GROUP BY action.action_key
+               ORDER BY action.start_time ASC, ids.action_id ASC{}
+             )
+             SELECT {ACTION_SELECT_COLUMNS},
                     parent_ids.action_id AS parent_action_id,
                     ids.action_id AS child_action_id,
                     link.role_code AS role_code,
@@ -329,24 +339,21 @@ impl SqliteStorage {
                     link_attrs.encoding_code AS link_attributes_encoding_code,
                     link_attrs.uncompressed_bytes AS link_attributes_uncompressed_bytes,
                     link_attrs.payload AS link_attributes_payload
-             FROM semantic_action_links link
-             JOIN semantic_actions action
-               ON action.action_key = link.child_action_key
-             JOIN semantic_action_ids ids
-               ON ids.action_key = action.action_key
-             JOIN semantic_action_ids parent_ids
-               ON parent_ids.action_key = link.parent_action_key
+             FROM selected
+             JOIN semantic_action_links link
+               ON link.trace_id = ?1 AND link.parent_action_key = ?2
+              AND link.child_action_key = selected.action_key
+              AND link.role_code = selected.role_code
+             JOIN semantic_actions action ON action.action_key = selected.action_key
+             JOIN semantic_action_ids ids ON ids.action_key = action.action_key
+             JOIN semantic_action_ids parent_ids ON parent_ids.action_key = link.parent_action_key
              {action_cold_join}
              {link_cold_join}
-             WHERE link.trace_id = ?
-               AND link.parent_action_key = ?
-               AND link.valid = 1
-               AND link.role_code IN ({})
-               {}
-             ORDER BY action.start_time ASC, ids.action_id ASC, link.role_code ASC{}",
+             ORDER BY action.start_time ASC, ids.action_id ASC",
             sql_placeholders(roles.len()),
+            display_child_link_predicate("link", "action"),
             kind_filter,
-            page_filter
+            page_filter,
         );
         let mut values =
             role_and_kind_query_values(trace_id, parent_action_key, roles, child_kinds)?;
@@ -363,18 +370,10 @@ impl SqliteStorage {
                 SemanticActionStoreError::new("query_semantic_action_children", error.to_string())
             })?;
         let mut children = Vec::new();
-        let mut seen = BTreeSet::new();
         for row in rows {
             let child = row.map_err(|error| {
                 SemanticActionStoreError::new("map_semantic_action_child", error.to_string())
             })?;
-            if invalidated_action_attrs(&child.action.attributes)
-                || !child.link.valid
-                || invalidated_link_attrs(child.link.role, &child.action.attributes)
-                || !seen.insert(child.action.action_id.clone())
-            {
-                continue;
-            }
             children.push(child);
         }
         ActionReadHydrator::hydrate(

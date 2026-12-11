@@ -193,12 +193,16 @@ impl ControlPluginRuntime {
         instance_id: &str,
         request: PluginCommandRequest,
         budget: PluginCommandBudget,
-    ) -> Result<PluginCommandResponse, PluginRuntimeError> {
-        let Some(slot) = self.find_slot(instance_id) else {
-            return Err(PluginRuntimeError::new(
-                "plugin_runtime",
-                format!("plugin instance {instance_id} not found"),
-            ));
+    ) -> Result<Option<PluginCommandResponse>, PluginRuntimeError> {
+        let slot = self
+            .deciders
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .find(|slot| slot.decider.instance_id() == instance_id)
+            .cloned();
+        let Some(slot) = slot else {
+            return Ok(None);
         };
         if !slot.active.load(Ordering::Relaxed) {
             return Err(PluginRuntimeError::new(
@@ -211,7 +215,7 @@ impl ControlPluginRuntime {
                 if let Ok(mut last_error) = slot.last_error.lock() {
                     *last_error = None;
                 }
-                Ok(response)
+                Ok(Some(response))
             }
             Err(error) => {
                 if let Ok(mut last_error) = slot.last_error.lock() {

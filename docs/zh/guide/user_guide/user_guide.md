@@ -270,7 +270,7 @@ sudo actrailctl clean
 
 ## 配置
 
-AcTrail 默认使用 `/etc/actrail/actraild.conf`，以下介绍配置文件的生成方式与 15 项配置字段。
+AcTrail 默认使用 `/etc/actrail/actraild.conf`，以下介绍配置文件的生成方式与 23 项配置字段。
 
 ### 生成与修改配置文件
 
@@ -312,6 +312,22 @@ redaction_policy = "disabled"
 [payload.socket]
 redaction_policy = "disabled"
 
+[file_observation.collection.read]
+observed = false
+counts = false
+bytes = false
+
+[file_observation.collection.write]
+observed = false
+counts = false
+bytes = false
+
+[file_observation.bulk_read]
+enabled = true
+
+[file_observation.enumerate]
+enabled = false
+
 [resource_profiling.collection.workload.cgroup.v1.managed]
 root_name = "actrail"
 
@@ -335,11 +351,19 @@ path = "./actrail-resources.sqlite"
 | `storage.sqlite.path` | `"/var/lib/actrail/actrail.sqlite"` | 绝对路径 | 主轨迹 SQLite 数据库路径 |
 | `storage.sqlite.busy_timeout_ms` | `5000` | 正整数（毫秒） | SQLite 锁等待超时时间 |
 | `web.listen_addr` | `"127.0.0.1:18080"` | `<IP>:<PORT>`（IPv6 为 `[<IP>]:<PORT>`） | Web 控制台默认监听地址 |
-| `plugins.discovery.directory` | `["~/.actrail/plugins", "/usr/share/actrail/plugins"]` | 绝对路径或 `~`/`~/` 路径数组 | 插件发现目录 |
+| `plugins.discovery.directory` | `["~/.actrail/plugins", "/usr/share/actrail/plugins"]` | 绝对路径、`~` 或 `~/子路径` 的数组 | 按列表顺序发现插件。服务进程未设置 `HOME` 时使用列表中的绝对路径，非空列表须至少包含一个绝对路径。空数组关闭发现 |
 | `payload.tls.redaction_policy` | `"disabled"` | `"disabled"`、`"authorization-header"` | TLS 载荷脱敏策略 |
 | `payload.tls.sync_event_socket_path` | `"/run/actrail/tls-sync.sock"` | 绝对路径 | TLS 同步事件套接字路径 |
 | `payload.stdio.redaction_policy` | `"disabled"` | `"disabled"`、`"authorization-header"` | 标准输入输出载荷脱敏策略 |
 | `payload.socket.redaction_policy` | `"disabled"` | `"disabled"`、`"authorization-header"` | Socket 载荷脱敏策略 |
+| `file_observation.collection.read.observed` | `false` | 布尔值 | 记录文件读取是否发生 |
+| `file_observation.collection.read.counts` | `false` | 布尔值 | 统计文件读取次数 |
+| `file_observation.collection.read.bytes` | `false` | 布尔值 | 统计实际读取的字节数 |
+| `file_observation.collection.write.observed` | `false` | 布尔值 | 记录文件写入是否发生 |
+| `file_observation.collection.write.counts` | `false` | 布尔值 | 统计文件写入次数 |
+| `file_observation.collection.write.bytes` | `false` | 布尔值 | 统计实际写入的字节数 |
+| `file_observation.bulk_read.enabled` | `true` | 布尔值 | 聚合已采集的批量文件读取 |
+| `file_observation.enumerate.enabled` | `false` | 布尔值 | 聚合目录枚举 |
 | `resource_profiling.collection.workload.cgroup.v1.managed.root_name` | `"actrail"` | 单个目录名，可含英文字母、数字、`_` 和 `-` | 各 cgroup v1 层级挂载点下的托管根目录名 |
 | `resource_profiling.collection.workload.cgroup.v2.managed.root` | `"/sys/fs/cgroup/actrail"` | 除 `/` 外的绝对路径 | cgroup v2 托管根路径 |
 | `resource_profiling.storage.database.sqlite.path` | `"./actrail-resources.sqlite"` | 绝对或相对文件路径 | 资源采样 SQLite 数据库路径，相对路径以配置文件所在目录为基准 |

@@ -591,8 +591,6 @@ class OtelHttpCase(TestCase):
                 ):
                     last_state = f"{trace.get('state')}/{trace.get('health')}"
                     if last_state in {"Exited/Clean", "Completed/Clean"}:
-                        # process.exit is an export-only action, so terminal trace
-                        # state is the observable storage-side synchronization point.
                         time.sleep(self._config.drain_interval_seconds)
                         return
             time.sleep(self._config.drain_interval_seconds)

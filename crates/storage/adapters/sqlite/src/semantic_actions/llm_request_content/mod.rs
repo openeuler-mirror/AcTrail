@@ -1,6 +1,6 @@
 mod canonical;
 mod node;
-mod prefix;
+mod page;
 mod read;
 mod write;
 

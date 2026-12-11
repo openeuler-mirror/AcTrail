@@ -3,8 +3,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use model_core::ids::TraceId;
 use semantic_action::{
-    SemanticAction, SemanticActionChange, SemanticActionKind, SemanticActionLink,
-    SemanticActionUpdate, SemanticAttributeSupplementRejection,
+    SemanticAction, SemanticActionChange, SemanticActionLink, SemanticActionUpdate,
+    SemanticAttributeSupplementRejection,
 };
 use storage_core::StorageBackend;
 
@@ -27,11 +27,7 @@ impl<'a> SemanticActionRecorder<'a> {
         batch: SemanticActionRecordBatch<'_>,
     ) -> Result<DeliveryReport, RecordingError> {
         let delivery = self.persist_graph(
-            batch
-                .actions()
-                .iter()
-                .filter(|action| Self::persists_action_kind(action.kind))
-                .cloned(),
+            batch.actions().iter().cloned(),
             batch.updates().iter().cloned(),
             batch.links().iter().cloned(),
         )?;
@@ -114,14 +110,5 @@ impl<'a> SemanticActionRecorder<'a> {
             self.storage.upsert_semantic_action_link(link)?;
         }
         Ok(delivery)
-    }
-
-    pub(super) fn persists_action_kind(kind: SemanticActionKind) -> bool {
-        // Termination is durable in process records and raw exit events. The
-        // semantic exit actions exist only to make the online export boundary explicit.
-        !matches!(
-            kind,
-            SemanticActionKind::ProcessExit | SemanticActionKind::AgentExit
-        )
     }
 }

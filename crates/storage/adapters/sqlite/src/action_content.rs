@@ -1,10 +1,11 @@
 //! Resolve content from one semantic action and read one bounded HTTP body.
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 
 use model_core::event::{ApplicationBody, DomainEvent, EventPayload};
 use model_core::ids::TraceId;
 use rusqlite::{OptionalExtension, params};
-use semantic_action::{SemanticActionKind, SemanticEvidenceKind};
+use semantic_action::{SemanticActionKind, SemanticEvidence, SemanticEvidenceKind};
 use storage_core::{
     ActionContentSource, HttpContentPage, HttpContentQuery, StorageBackend, StorageError,
 };
@@ -77,20 +78,15 @@ impl SqliteStorage {
         if action.kind != SemanticActionKind::HttpMessage {
             return Ok(None);
         }
-        let Some(evidence) = action
-            .evidence
-            .iter()
-            .find(|e| e.kind == SemanticEvidenceKind::Event && e.role == "http.message")
-        else {
-            return Ok(None);
-        };
         let connection = self.connection().borrow();
-        let reader = HttpBodyReader {
+        let mut reader = HttpBodyReader {
             connection: &connection,
             trace,
-            budget: query.read_budget,
+            remaining: query.read_budget,
+            evidence: &action.evidence,
+            packed: None,
         };
-        let Some((kind, text)) = reader.read(evidence.id)? else {
+        let Some((kind, text)) = reader.read_body()? else {
             return Ok(None);
         };
         if query.offset > text.len() || !text.is_char_boundary(query.offset) {
@@ -115,10 +111,26 @@ impl SqliteStorage {
     }
 }
 
+type HttpBodyResult = Result<Option<(&'static str, String)>, StorageError>;
+
+struct PackedHttpBodies {
+    // A populated slot confirms the exact event even when its body is absent.
+    events: BTreeMap<u64, Option<HttpBodyResult>>,
+    decoded_blocks: BTreeSet<i64>,
+}
+
+impl PackedHttpBodies {
+    fn take(&mut self, event: u64) -> Option<HttpBodyResult> {
+        self.events.get_mut(&event)?.take()
+    }
+}
+
 struct HttpBodyReader<'a> {
     connection: &'a rusqlite::Connection,
     trace: TraceId,
-    budget: usize,
+    remaining: usize,
+    evidence: &'a [SemanticEvidence],
+    packed: Option<PackedHttpBodies>,
 }
 
 impl HttpBodyReader<'_> {
@@ -126,7 +138,30 @@ impl HttpBodyReader<'_> {
         StorageError::new("http_content", error.to_string())
     }
 
-    fn read(&self, event: u64) -> Result<Option<(&'static str, String)>, StorageError> {
+    fn evidence_ids(evidence: &[SemanticEvidence]) -> impl Iterator<Item = u64> {
+        evidence
+            .iter()
+            .rev()
+            .filter(|event| {
+                event.kind == SemanticEvidenceKind::Event && event.role == "http.message"
+            })
+            .map(|event| event.id)
+    }
+
+    fn read_body(&mut self) -> HttpBodyResult {
+        // HTTP/1 appends the body evidence when the message ends.
+        for event in Self::evidence_ids(self.evidence) {
+            if let Some(body) = self.read_event(event)? {
+                return Ok(Some(body));
+            }
+        }
+        Ok(None)
+    }
+
+    fn read_event(&mut self, event: u64) -> HttpBodyResult {
+        if let Some(body) = self.packed.as_mut().and_then(|packed| packed.take(event)) {
+            return body;
+        }
         let row_exists: bool = self
             .connection
             .query_row(
@@ -140,17 +175,17 @@ impl HttpBodyReader<'_> {
             let Some((kind, length)) = meta else {
                 return Ok(None);
             };
-            if length > self.budget {
+            if length > self.remaining {
                 return Err(Self::error("compressed HTTP body exceeds read budget"));
             }
             let bytes: Vec<u8> = self.connection.query_row("SELECT encoded_bytes FROM event_payload_blocks WHERE event_id=?1 AND block_order=0", [event], |r| r.get(0)).map_err(Self::error)?;
             let mut decoded = Vec::new();
             zstd::stream::Decoder::new(bytes.as_slice())
                 .map_err(Self::error)?
-                .take(self.budget as u64 + 1)
+                .take(self.remaining as u64 + 1)
                 .read_to_end(&mut decoded)
                 .map_err(Self::error)?;
-            if decoded.len() > self.budget {
+            if decoded.len() > self.remaining {
                 return Err(Self::error("HTTP body exceeds read budget"));
             }
             let kind = match records::BlockKind::from_i64(kind) {
@@ -173,9 +208,10 @@ impl HttpBodyReader<'_> {
             )
         };
         if let Some(length) = pending {
-            if length > self.budget {
+            if length > self.remaining {
                 return Err(Self::error("pending event exceeds read budget"));
             }
+            self.remaining -= length;
             let bytes:Vec<u8> = self.connection.query_row("SELECT encoded_frame FROM event_record_pending WHERE trace_id=?1 AND event_id=?2",params![self.trace.get(),event],|r|r.get(0)).map_err(Self::error)?;
             let value =
                 records::decode_event_record_frame(self.trace.get(), &bytes, &mut resolve_path)
@@ -183,10 +219,16 @@ impl HttpBodyReader<'_> {
             return Self::body(value, event);
         }
         // IDs can arrive out of order across flushes, so ranges may overlap.
-        // Decode only candidate blocks, charging all of them to one request budget.
+        // Keep only exact evidence matches after decoding each block.
+        let packed = self.packed.get_or_insert_with(|| PackedHttpBodies {
+            events: Self::evidence_ids(self.evidence)
+                .map(|id| (id, None))
+                .collect(),
+            decoded_blocks: BTreeSet::new(),
+        });
         let mut statement = self
             .connection
-            .prepare(
+            .prepare_cached(
                 "SELECT block_id,codec_version,event_count,uncompressed_bytes,length(encoded_bytes)
              FROM event_record_blocks WHERE trace_id=?1 AND first_event_id<=?2 AND max_event_id>=?2
              ORDER BY first_event_id DESC",
@@ -195,18 +237,20 @@ impl HttpBodyReader<'_> {
         let mut rows = statement
             .query(params![self.trace.get(), event])
             .map_err(Self::error)?;
-        let mut remaining = self.budget;
         while let Some(row) = rows.next().map_err(Self::error)? {
             let block: i64 = row.get(0).map_err(Self::error)?;
+            if !packed.decoded_blocks.insert(block) {
+                continue;
+            }
             let version: i64 = row.get(1).map_err(Self::error)?;
             let count: usize = row.get(2).map_err(Self::error)?;
             let raw: usize = row.get(3).map_err(Self::error)?;
             let length: usize = row.get(4).map_err(Self::error)?;
             let cost = raw.max(length);
-            if cost == 0 || cost > remaining {
+            if cost == 0 || cost > self.remaining {
                 return Err(Self::error("event blocks exceed read budget"));
             }
-            remaining -= cost;
+            self.remaining -= cost;
             let bytes: Vec<u8> = self
                 .connection
                 .query_row(
@@ -224,20 +268,20 @@ impl HttpBodyReader<'_> {
                 &mut resolve_path,
             )
             .map_err(Self::error)?;
-            if let Some(value) = values
-                .into_iter()
-                .find(|value| value.envelope.event_id.get() == event)
-            {
-                return Self::body(value, event);
+            for value in values {
+                let id = value.envelope.event_id.get();
+                if let Some(result) = packed.events.get_mut(&id) {
+                    *result = Some(Self::body(value, id));
+                }
+            }
+            if let Some(body) = packed.take(event) {
+                return body;
             }
         }
         Ok(None)
     }
 
-    fn body(
-        value: DomainEvent,
-        event: u64,
-    ) -> Result<Option<(&'static str, String)>, StorageError> {
+    fn body(value: DomainEvent, event: u64) -> HttpBodyResult {
         if value.envelope.event_id.get() != event {
             return Err(Self::error("event identity mismatch"));
         }

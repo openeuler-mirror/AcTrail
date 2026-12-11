@@ -103,6 +103,22 @@ Cluster 列表、metadata 和路由使用持久化 `trace_uid`。UID 中的 `/` 
 
 该字段补充 Trace 根进程的一条前驱命令。浏览器合并、裁剪和快照失效规则见[根命令快照](../../architecture/components/web-frontend/timeline.md#根命令快照)。
 
+### 动作树
+
+`GET /api/traces/{id}/action-tree/root` 返回根入口与存储图摘要；
+`GET /api/traces/{id}/action-tree/children/{parent_id}?offset=0&limit=250` 按层分页展开。
+
+| 字段或规则 | 含义 |
+|---|---|
+| `root.id` | 合成展示根 `agent-process`，不计入真实动作数量 |
+| `root.child_count`、children 的 `total` | 当前展示层的子节点数量 |
+| `next_offset`、`has_more` | 当前层的后续页；递归展开时，每层均须取完 |
+| `child_state` | 当前页节点的可展开状态及子节点数量 |
+| 根入口 | 有效动作没有已存储的有效展示父边时，保留在根列表；仅与命令处于同进程、同时间范围不会使其从根列表消失 |
+| `summary.actions/links/roots` | 存储图的动作、关系及根数量，沿用存储查询口径；不是展示树的节点与边数量 |
+
+展示树使用指定的父子关系角色，并保留 context compact 的既有展示投影。`http.request.http_response` 等关联由 timeline 响应的 `links` 提供，不作为树的父子边；因此完整展开后不能用展示边数等同 `summary.links`。核对覆盖率应比较真实动作 ID 集合，并单独处理合成节点和展示投影。`observed_agent` 可合并同进程 identity 的属性到 process.exec，这不改变存储图摘要的计数口径。
+
 ### Idle 区间
 
 `GET /api/traces/{id}/idle-intervals` 查询已持久化的停滞区间（hang episode）。Local 与 Cluster 使用相同语义。
@@ -121,12 +137,15 @@ Cluster 列表、metadata 和路由使用持久化 `trace_uid`。UID 中的 `/` 
 
 | 接口或参数 | 约定 |
 |---|---|
-| `/api/traces/{id}/actions/{action_id}/content/llm-request` | 通过 `max_bytes` 读取 canonical JSON 前缀 |
+| `/api/traces/{id}/actions/{action_id}/content/llm-request` | 通过 `offset` 和必填的 `max_bytes` 按 UTF-8 字节读取 canonical JSON，省略 `offset` 时从 0 开始 |
+| 正文翻页 | 按 `offset + returned_bytes` 继续。末页 `truncated=false`，在正文末尾读取返回空字符串。无正文时返回 `content: null` |
 | `/api/traces/{id}/actions/{action_id}/content/llm-request/node` | 通过 `pointer`、`offset`、`limit` 选择节点和分页 |
 | 对象与数组 | 返回当前子项页 |
 | 字符串 | 按 UTF-8 字节分页，`offset` 与 `next_offset` 定位，`value_bytes` 与 `returned_bytes` 表示总长度和本页长度 |
-| 读取上限 | 沿 skeleton 和必要 block 导航，单个 block 超过剩余可读取字节数时返回请求错误 |
-| 字符边界 | 单页字节上限须容纳下一个完整 UTF-8 字符，至少 4 字节可容纳任意单个字符 |
+| 节点读取上限 | 沿 skeleton 和必要 block 导航，单个 block 超过剩余可读取字节数时返回请求错误 |
+| 字符边界 | 字节偏移须位于字符边界且在长度范围内。页尾回退至完整字符，预算无法容纳下一个字符时返回 400 |
+
+本地使用 trace ID，Cluster 使用导入后的 trace UID。拼接各页的 `body_json` 可得到完整 canonical JSON，`canonical_body_bytes` 是全文的 UTF-8 字节数。
 
 服务端字节与条目上限见 [Web 配置](../configuration/daemon.md#web-与-exportsnapshot)。完整内容表示见 [LLM Request 投影](../../architecture/components/llm_request_projection.md#故障边界)。
 

@@ -528,7 +528,6 @@ impl StorageBackend for NoOpStorage {
         _trace_id: TraceId,
         _parent_roles: &[&str],
         _root_roles: &[&str],
-        _excluded_fallback_kinds: &[&str],
         _page: SemanticActionChildPageQuery,
     ) -> Result<SemanticActionDisplayRootChildPage, StorageError> {
         Ok(SemanticActionDisplayRootChildPage {
@@ -608,6 +607,7 @@ impl StorageBackend for NoOpStorage {
         &self,
         _trace_id: TraceId,
         _action_id: &str,
+        _offset: usize,
         _max_bytes: usize,
     ) -> Result<Option<LlmRequestContentPage>, StorageError> {
         Ok(None)

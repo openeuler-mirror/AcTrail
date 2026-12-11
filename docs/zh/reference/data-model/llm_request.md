@@ -79,18 +79,20 @@ action 与统计的请求尺寸使用 `llm.request.payload_bytes`：正常消息
 完整内容只通过有界显式读取返回：
 
 ```text
-GET /api/traces/{trace_id}/actions/{action_id}/content/llm-request?max_bytes=N
+GET /api/traces/{trace_id}/actions/{action_id}/content/llm-request?offset=0&max_bytes=N
 ```
+
+省略 `offset` 时从第 0 字节读取。后续页使用 `offset + returned_bytes`，直到 `truncated=false`。
 
 状态必须区分 `available`、`shape_only`、`truncated`、`unavailable` 和 `corrupt`。超过 `request_body_export_max_bytes` 时，body 整体省略并标记 `too_large`；截断内容不得标记为完整 JSON。
 
 ### 内容读取成本
 
-内容读取先解析当前 manifest 的 skeleton 并读取 refs 与 block 元数据，校验引用存在、ordinal、同 trace 归属和字节长度。前缀读取沿 canonical 顺序输出 skeleton，遇到 block 时通过 SQLite incremental BLOB 只读取剩余输出预算需要的字节；输出到达 `max_bytes` 后停止。UTF-8 不完整尾部被移除，`returned_bytes` 是实际返回长度。读取依赖 producer 写入的不可变 canonical block 约定，不对未读取的 block 内容执行语法或 hash 审计。
+内容读取先解析当前 manifest 的 skeleton 并读取 refs 与 block 元数据，校验引用存在、ordinal、同 trace 归属和字节长度。正文分页沿 canonical 顺序用块长度跳过页前的整块，通过 SQLite incremental BLOB 仅读取与本页相交的字节。输出到达 `max_bytes` 后停止，尾部回退到完整的 UTF-8 字符边界。`returned_bytes` 是实际返回长度。读取依赖 producer 写入的不可变 canonical block 约定，不对未读取的 block 内容执行语法或 hash 审计。
 
 节点接口按 JSON Pointer 导航，只展开路径与当前 children 页直接涉及的 block。单次请求对重复 block 共用已解码值，累计唯一 block 原始字节在读取前受 `block_read_budget` 限制，超限明确报请求预算错误。子节点类型与 child count 来自实际节点；block 内的 placeholder 同名对象是用户内容，不再次解释。String leaf 按 `preview_bytes` 返回 UTF-8 预览，`value_bytes` 和 `returned_bytes` 分别表示原字符串与预览的解码后 UTF-8 字节数；其他 scalar 使用 canonical JSON 字节数。
 
-Skeleton 和引用元数据按当前请求完整读取，未知字段可能直接保存在 skeleton。`max_bytes` 限制前缀输出与 block 字节读取量；请求总成本还包含 skeleton 解析、引用元数据读取和对象 key 排序。节点解码成本受唯一 block 字节预算约束，解析后的 JSON 内存另有结构开销；对象分页需要当前对象的 key 排序。所有中间状态仅在一次请求期间存在。
+Skeleton 和引用元数据按当前请求完整读取，未知字段可能直接保存在 skeleton。`max_bytes` 限制正文页缓冲与 block 字节读取量。请求总成本还包含 skeleton 解析、引用元数据读取和对象 key 排序。节点解码成本受唯一 block 字节预算约束，解析后的 JSON 内存另有结构开销；对象分页需要当前对象的 key 排序。所有中间状态仅在一次请求期间存在。
 
 ## Purge 与隐私
 
