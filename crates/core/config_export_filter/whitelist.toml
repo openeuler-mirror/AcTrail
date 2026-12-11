@@ -24,6 +24,18 @@ enabled = ["redaction_policy"]
 [actraild.config.payload.socket]
 enabled = ["redaction_policy"]
 
+[actraild.config.file_observation.collection.read]
+enabled = ["observed", "counts", "bytes"]
+
+[actraild.config.file_observation.collection.write]
+enabled = ["observed", "counts", "bytes"]
+
+[actraild.config.file_observation.bulk_read]
+enabled = ["enabled"]
+
+[actraild.config.file_observation.enumerate]
+enabled = ["enabled"]
+
 [actraild.config.resource_profiling.storage.database.sqlite]
 enabled = ["path"]
 
