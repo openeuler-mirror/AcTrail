@@ -137,12 +137,15 @@ Cluster 列表、metadata 和路由使用持久化 `trace_uid`。UID 中的 `/` 
 
 | 接口或参数 | 约定 |
 |---|---|
-| `/api/traces/{id}/actions/{action_id}/content/llm-request` | 通过 `max_bytes` 读取 canonical JSON 前缀 |
+| `/api/traces/{id}/actions/{action_id}/content/llm-request` | 通过 `offset` 和必填的 `max_bytes` 按 UTF-8 字节读取 canonical JSON，省略 `offset` 时从 0 开始 |
+| 正文翻页 | 按 `offset + returned_bytes` 继续。末页 `truncated=false`，在正文末尾读取返回空字符串。无正文时返回 `content: null` |
 | `/api/traces/{id}/actions/{action_id}/content/llm-request/node` | 通过 `pointer`、`offset`、`limit` 选择节点和分页 |
 | 对象与数组 | 返回当前子项页 |
 | 字符串 | 按 UTF-8 字节分页，`offset` 与 `next_offset` 定位，`value_bytes` 与 `returned_bytes` 表示总长度和本页长度 |
-| 读取上限 | 沿 skeleton 和必要 block 导航，单个 block 超过剩余可读取字节数时返回请求错误 |
-| 字符边界 | 单页字节上限须容纳下一个完整 UTF-8 字符，至少 4 字节可容纳任意单个字符 |
+| 节点读取上限 | 沿 skeleton 和必要 block 导航，单个 block 超过剩余可读取字节数时返回请求错误 |
+| 字符边界 | 字节偏移须位于字符边界且在长度范围内。页尾回退至完整字符，预算无法容纳下一个字符时返回 400 |
+
+本地使用 trace ID，Cluster 使用导入后的 trace UID。拼接各页的 `body_json` 可得到完整 canonical JSON，`canonical_body_bytes` 是全文的 UTF-8 字节数。
 
 服务端字节与条目上限见 [Web 配置](../configuration/daemon.md#web-与-exportsnapshot)。完整内容表示见 [LLM Request 投影](../../architecture/components/llm_request_projection.md#故障边界)。
 

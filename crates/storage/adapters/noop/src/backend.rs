@@ -607,6 +607,7 @@ impl StorageBackend for NoOpStorage {
         &self,
         _trace_id: TraceId,
         _action_id: &str,
+        _offset: usize,
         _max_bytes: usize,
     ) -> Result<Option<LlmRequestContentPage>, StorageError> {
         Ok(None)

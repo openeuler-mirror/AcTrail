@@ -12,9 +12,9 @@ semantic action 是 AcTrail 对有意义的 agent 或进程事实提供的可查
 - 只有成功 exec 才生成 `command.invocation` 并推进当前命令上下文。失败 exec 不改变当前命令；有已观测、且起始时间不晚于失败尝试的同进程命令时，以 `command.contains_process_exec` 关联失败事实。无可靠归属时保留独立事实，禁止用未来成功 exec 回填。fork 血缘不证明祖先当前命令就是子进程继承的命令，不能据此推定失败 exec 的归属。
 - 每个 `llm.request` 只导出一次。
 - agent identity 只在首次确认时导出，后续 request 不刷新。
-- process 与 agent 结束只生成各自终态 export record，不重放早先 action。
+- process 与 agent 结束各生成一条终态 action，引用原始退出事件。Agent 退出动作关联已确认的身份。此前的 action 不重放。
 
-`process.exec`、`command.invocation`、`llm.request` 和 `agent.identity` 是可查询语义事实：写入 semantic action store 并提交在线导出。存储与导出无顺序保证，也不具备原子性。`process.exit` 与 `agent.exit` 只在线导出，因为 process record 和 raw exit observation 已持久化终态。
+`process.exec`、`command.invocation`、`llm.request`、`agent.identity`、`process.exit` 和 `agent.exit` 都是可查询语义事实。录制器将它们写入 semantic action store，并按配置异步导出同一 action ID。存储与导出无顺序保证，也不具备原子性。
 
 pending exec intent 总量受 `process_seccomp.pending_max_entries` 约束。只有同一 logical process 的队首 completion 且关联可唯一证明时才能合并。path 不同、同 path 重复导致歧义或顺序不可证明时，必须生成 completion-only。completion 缺少 path 时只能使用唯一 pending candidate。
 

@@ -80,7 +80,7 @@
 | `export.snapshot.directory` | `string` | `"/var/lib/actrail/export"` | 否 | export | 导出快照的输出目录；[声明](../../../crates/core/config/src/daemon/operator/document/base/document.rs#L465) |
 | `export.snapshot.payload_bytes_enabled` | `bool` | `true` | 否 | export | 快照包含 payload 字节；[声明](../../../crates/core/config/src/daemon/operator/document/base/document.rs#L466) |
 | `export.snapshot.payload_text_enabled` | `bool` | `true` | 否 | export | 快照包含 payload 文本；[声明](../../../crates/core/config/src/daemon/operator/document/base/document.rs#L467) |
-| `plugins.discovery.directory` | `string[]` | `["~/.actrail/plugins", "/usr/share/actrail/plugins"]` | 否 | plugins | 插件包发现目录列表；空列表关闭发现；[声明](../../../crates/core/config/src/daemon/operator/document/plugin/config.rs#L103) |
+| `plugins.discovery.directory` | `string[]` | `["~/.actrail/plugins", "/usr/share/actrail/plugins"]` | 否 | plugins | 按顺序扫描的插件目录列表。未设置 `HOME` 时跳过依赖它的路径，非空列表须至少包含一个绝对路径。空列表关闭发现。[声明](../../../crates/core/config/src/daemon/operator/document/plugin/config.rs#L103) |
 | `plugins.discovery.max_packages` | `uint32` | `128` | 否 | plugins | 所有发现目录合计的插件包数量上限；[声明](../../../crates/core/config/src/daemon/operator/document/plugin/config.rs#L104) |
 | `plugins.discovery.manifest_max_bytes` | `uint64` | `262144` | 否 | plugins | 插件 manifest 文件字节上限；[声明](../../../crates/core/config/src/daemon/operator/document/plugin/config.rs#L105) |
 | `plugins.alerts.queue_capacity` | `uint32` | `1024` | 否 | plugins | 队列容量；[声明](../../../crates/core/config/src/daemon/operator/document/plugin/config.rs#L55) |

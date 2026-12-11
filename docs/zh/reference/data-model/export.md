@@ -12,8 +12,8 @@ AcTrail 异步导出已经完成的语义事实。导出失败不能阻塞观测
 | `command.invocation` | 成功 exec 进入新的命令上下文 | 持久化一个语义事实，并提交一次在线导出；失败 exec 保留原命令上下文 |
 | `llm.request` | 一次完成且已保留的 LLM request | 持久化一个语义事实，并提交一次在线导出 |
 | `agent.identity` | 首次确认 Agent identity | 只导出一次；后续 request 不刷新它 |
-| `process.exit` | Process 终止 | 提交 terminal 在线导出，不重放之前的 action |
-| `agent.exit` | Agent 终止 | 提交 terminal 在线导出，不重放之前的 action |
+| `process.exit` | Process 终止 | 持久化退出动作及原始事件引用，按配置提交一次在线导出 |
+| `agent.exit` | Agent 终止 | 持久化退出动作、原始事件与 Agent 身份引用，按配置提交一次在线导出 |
 | `file.read` | File lifecycle close 或其他显式 terminal boundary | 每个 read direction 产生一个有界 aggregate |
 | `file.write` | File lifecycle close 或其他显式 terminal boundary | 每个 write direction 产生一个有界 aggregate |
 

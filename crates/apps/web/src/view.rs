@@ -513,6 +513,7 @@ pub fn action_llm_request_content_json(
     storage_config: &StorageConfig,
     trace_id: u64,
     action_id: &str,
+    offset: usize,
     max_bytes: usize,
 ) -> Result<String, String> {
     let mut storage = open_storage(storage_config)?;
@@ -520,6 +521,7 @@ pub fn action_llm_request_content_json(
         storage.as_mut(),
         TraceId::new(trace_id),
         action_id,
+        offset,
         max_bytes,
     )
 }

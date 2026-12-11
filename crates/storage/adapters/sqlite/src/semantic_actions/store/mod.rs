@@ -560,6 +560,7 @@ impl SemanticActionReadStore for SqliteStorage {
         &self,
         trace_id: TraceId,
         action_id: &str,
+        offset: usize,
         max_bytes: usize,
     ) -> Result<Option<LlmRequestContentPage>, SemanticActionStoreError> {
         if self.is_purged(trace_id) {
@@ -574,7 +575,7 @@ impl SemanticActionReadStore for SqliteStorage {
             trace_id,
             action_id,
         )?
-        .map(|reader| reader.prefix(max_bytes))
+        .map(|reader| reader.page(offset, max_bytes))
         .transpose()
     }
 

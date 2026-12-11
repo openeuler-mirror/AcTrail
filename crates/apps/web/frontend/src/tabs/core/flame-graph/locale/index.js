@@ -162,6 +162,7 @@ export default {
       execution: '{tool} execution',
       forkAttempt: 'fork attempt',
       processExit: 'process exit',
+      agentExit: 'Agent exit',
     },
     canvasTitle: {
       startAt: 'start +{offset}',
@@ -337,6 +338,7 @@ export default {
       execution: '{tool}执行',
       forkAttempt: 'fork尝试',
       processExit: '进程退出',
+      agentExit: 'Agent 退出',
     },
     canvasTitle: {
       startAt: '起始 +{offset}',

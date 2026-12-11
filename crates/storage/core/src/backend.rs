@@ -405,6 +405,7 @@ pub trait StorageBackend: crate::CgroupV1BindingStore + crate::CgroupV2BindingSt
         &self,
         trace_id: TraceId,
         action_id: &str,
+        offset: usize,
         max_bytes: usize,
     ) -> Result<Option<LlmRequestContentPage>, StorageError>;
     fn action_content_source(

@@ -25,12 +25,7 @@ impl SemanticActionPersistenceAccumulator {
         &mut self,
         mut batch: SemanticActionBatch,
     ) -> Result<(), RecordingError> {
-        self.actions.extend(
-            batch
-                .take_persistence_actions()
-                .into_iter()
-                .filter(|action| SemanticActionRecorder::persists_action_kind(action.kind)),
-        );
+        self.actions.extend(batch.take_persistence_actions());
         self.updates.extend(batch.take_persistence_updates());
         for link in batch.take_persistence_links() {
             self.push_link(link);

@@ -32,7 +32,7 @@ Request projector 使用识别结果生成 `llm.request` action，并按 semanti
 | `shape` | 保存 canonical hash、大小和有限的形状元数据，不写入可重建正文 |
 | `canonical_blocks` | 写入 manifest、按原顺序排列的 block reference，以及按内容哈希去重的 block |
 
-**Canonical JSON** 是键顺序和编码方式确定的 JSON 表示。`canonical_blocks` 将 `messages`、`tools`、`prompt` 和 `input` 中的内容替换为有序占位符，形成 skeleton。Storage 通过 skeleton 和 block reference 的 ordinal 解释正文；前缀读取按预算顺序读取必要的 block 字节，节点读取只解析目标路径及当前子项页所需的 block。完整 canonical 长度通过 skeleton 与 block 的持久化字节长度计算。item 类型由浏览器在展示时解释。
+**Canonical JSON** 是键顺序和编码方式确定的 JSON 表示。`canonical_blocks` 将 `messages`、`tools`、`prompt` 和 `input` 中的内容替换为有序占位符，形成 skeleton。Storage 通过 skeleton 和 block reference 的 ordinal 解释正文。正文分页读取与页范围相交的 block 字节，节点读取解析目标路径及当前子项页所需的 block。完整 canonical 长度通过 skeleton 与 block 的持久化字节长度计算。item 类型由浏览器在展示时解释。
 
 ## Web 当前如何展示
 
@@ -46,7 +46,7 @@ Request projector 使用识别结果生成 `llm.request` action，并按 semanti
 
 超出读取上限的 request content 由 API 拒绝或截断在明确边界内，Web 查询使用只读 storage handle，不参与 daemon 的写事务。
 
-`GET /api/traces/{id}/actions/{action_id}/content/llm-request` 接受 `max_bytes`，返回 UTF-8 边界内的 canonical 前缀与完整 `canonical_body_bytes`。`/content/llm-request/node` 接受 JSON Pointer `pointer`、`offset` 和 `limit`。对象和数组按子项索引分页，保留精确子项计数。
+`GET /api/traces/{id}/actions/{action_id}/content/llm-request` 接受 UTF-8 字节偏移 `offset` 和预算 `max_bytes`，返回完整字符组成的 canonical 正文片段及全文字节数 `canonical_body_bytes`。`/content/llm-request/node` 接受 JSON Pointer `pointer`、`offset` 和 `limit`。对象和数组按子项索引分页，保留精确子项计数。
 
 字符串按解码后的 UTF-8 字节分页。`offset` 为本页起点，`next_offset` 为下一页起点，末页返回 `null`；起点必须位于字符边界。`value_bytes` 是完整字符串字节数，`returned_bytes` 是本页字节数，`truncated` 表示本页只包含字符串的一部分。浏览器翻页替换当前内容，并保存页起点供返回上一页使用。其他 scalar 的字节数按 canonical JSON token 计算。
 

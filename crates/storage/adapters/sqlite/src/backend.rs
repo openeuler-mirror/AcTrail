@@ -927,10 +927,11 @@ impl StorageBackend for SqliteStorage {
         &self,
         trace_id: TraceId,
         action_id: &str,
+        offset: usize,
         max_bytes: usize,
     ) -> Result<Option<LlmRequestContentPage>, StorageError> {
         semantic_action::SemanticActionReadStore::llm_request_content_page(
-            self, trace_id, action_id, max_bytes,
+            self, trace_id, action_id, offset, max_bytes,
         )
         .map_err(StorageError::from)
     }
