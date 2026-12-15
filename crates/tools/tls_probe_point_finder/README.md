@@ -135,6 +135,15 @@ The independent x86_64 `common-state-pair-28-36-stack72` candidate supports the 
 
 The verified entry virtual addresses and ELF file offsets are both `0x289d6f0` outbound and `0x289b2d0` inbound. Both functions receive the same CommonState pointer in `rdi` and their payload object in `rsi`; the outbound function returns the accepted plaintext length in `rax`. Outbound Single chunks use `[0, pointer, length]`, Multiple chunks use `[chunks, count, start, end]`, and inbound borrowed Payload uses `[-1, pointer, length]`. These layouts use the existing Rustls collector ABI. The x86_64 candidate uses CommonState pointer connection identity. Source paths, caller locations, function bodies, ELF unwind boundaries, and unique `pattern` results establish these entries; Rustls and tokio-rustls version numbers identify separate crates.
 
+The x86_64 `common-state-pair-40-31` candidate supports two builds of the stripped xiaoO `0.3.0-1.oe2403sp5` RPM, both embedding Rustls 0.23.43. Pattern registration and matching require either GNU Build ID `fb0bea668054b337d223d7de2a77ff57ab67b665` or `691033ae0a8c6d4498ec936ee2f943aef3c615b9`. Each signature must match a unique executable entry.
+
+| Rustls function | ELF file offset | Signature length |
+| --- | --- | --- |
+| `CommonState::buffer_plaintext` | `0x253b140` | 40 bytes |
+| `CommonState::take_received_plaintext` | `0x2538ae0` | 31 bytes |
+
+ELF unwind ranges, callers and function bodies establish both entries. Their virtual addresses equal the file offsets in this PIE. Both functions receive CommonState in `rdi` and the payload in `rsi`. The outbound point returns the accepted length in `rax`. The pair uses the existing CommonState connection identity and Rustls `bpf-copy` capture.
+
 Rustls stripped aarch64 probing uses these documented entry patterns, collected from stripped `xiaoo`/`xiaoo-tui` aarch64 rustls 0.23.40 ThinLTO release binaries and verified with `pattern` as unique in both binaries:
 
 - `rustls_buffer_plaintext`, `CommonState::buffer_plaintext`, 52 bytes: `ff 83 01 d1 fd 7b 02 a9 f8 5f 03 a9 f6 57 04 a9 f4 4f 05 a9 fd 83 00 91 17 84 41 f9 08 00 f0 d2 f4 03 02 aa f3 03 01 aa f5 03 00 aa 08 84 01 f9 ff 02 08 eb`
@@ -157,6 +166,16 @@ The independent `common-state-pair-52-64-stack160` candidate supports the stripp
 
 Connection identity augmentation also validates certificate ownership through the inline or called destructor shapes documented in `src/probe_detector/detector/tls/rustls/handshake_locator/README.md`. Rebuild both the finder and the daemon after adding a candidate. Restart the daemon to clear cached unavailable plans before retrying the same executable.
 
-The aarch64 xiaoO `0.2.3-1.oe2403sp5` RPM with GNU Build ID `bcf409a1125acd7aad8f2f122b272af8df9f4fbb` embeds outlined Rustls 0.23.43 functions. The detector matches unique plaintext entries at `0x1fdcc48` for `buffer_plaintext` and `0x1fdb404` for `take_received_plaintext`. Both take `CommonState` in `x0` and the payload in `x1`. `buffer_plaintext` returns the accepted length in `x0`.
+For aarch64 xiaoO RPMs with outlined Rustls 0.23.43 functions, the ELF GNU Build ID selects the signatures and connection layout together. The addresses below are also the file offsets in these PIE executables.
 
-The probe plan checks `start_outgoing_traffic` at `0x1fdb328`, its caller, and the certificate chain assignment and destruction at `CommonState + 0x2f0`. The three-point plan uses the certificate chain allocation to identify the TLS connection. In this PIE, all three virtual addresses equal their ELF file offsets.
+| xiaoO RPM | GNU Build ID | `buffer_plaintext` | `take_received_plaintext` | `start_outgoing_traffic` |
+| --- | --- | --- | --- | --- |
+| `0.2.3-1.oe2403sp5` | `bcf409a1125acd7aad8f2f122b272af8df9f4fbb` | `0x1fdcc48` | `0x1fdb404` | `0x1fdb328` |
+| `0.3.0-1.oe2403sp5` | `147091c32e19f4e50043d1f74c3b704e73c4a212` | `0x1dc4dd0` | `0x1dc32e4` | `0x1dc3228` |
+| `0.3.0-1.oe2403sp5` | `d42af52f09979b216cef3ab3d5af775044cbdd8f` | `0x1d5db08` | `0x1d5c090` | `0x1d5bfd4` |
+
+The two 0.3.0 builds use different relative `BL` displacements at byte offset 24 in the outbound signature and 36 in the inbound signature. The finder scans only the exact pair selected by the Build ID.
+
+In `detect` output, the detector path ends in `common-state-pair-outlined-84-52` for xiaoO 0.2.3 and `common-state-pair-outlined-72-48` for 0.3.0. The numbers give the outbound and inbound signature lengths in bytes. The `verified_runtime` field identifies the Rustls version and xiaoO RPM release.
+
+Both plaintext entry signatures must match uniquely at the listed addresses. Each takes `CommonState` in `x0` and the payload in `x1`. `buffer_plaintext` returns the accepted length in `x0`. The direct capture plan also verifies the handshake entry and its caller, plus the certificate chain assignment and destruction at `CommonState + 0x2f0`. The collector uses the certificate chain allocation to associate both directions with the handshake generation.

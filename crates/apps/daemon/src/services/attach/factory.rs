@@ -362,6 +362,7 @@ impl StorageAttachService {
             post_trace_coordinator,
             workload_diagnostics,
             finalized_terminal_traces: Default::default(),
+            pending_launch_exits: Default::default(),
             pending_terminal_finalizations: Default::default(),
             terminal_finalization_queued_at: Default::default(),
             exit_settles: Default::default(),

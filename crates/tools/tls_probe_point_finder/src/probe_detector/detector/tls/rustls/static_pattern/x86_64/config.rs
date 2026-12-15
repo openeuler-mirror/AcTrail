@@ -6,6 +6,7 @@ use super::common_state_pair_27_32::CommonStatePair2732ProbeDetectorConfig;
 use super::common_state_pair_27_36::CommonStatePair2736ProbeDetectorConfig;
 use super::common_state_pair_28_36::CommonStatePair2836ProbeDetectorConfig;
 use super::common_state_pair_28_36_stack72::CommonStatePair2836Stack72ProbeDetectorConfig;
+use super::common_state_pair_40_31::CommonStatePair4031ProbeDetectorConfig;
 use super::common_state_pair_41_32::CommonStatePair4132ProbeDetectorConfig;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -17,6 +18,7 @@ pub(crate) struct X86_64RustlsProbeDetectorConfig {
     pub(crate) common_state_pair_27_36: CommonStatePair2736ProbeDetectorConfig,
     pub(crate) common_state_pair_28_36: CommonStatePair2836ProbeDetectorConfig,
     pub(crate) common_state_pair_28_36_stack72: CommonStatePair2836Stack72ProbeDetectorConfig,
+    pub(crate) common_state_pair_40_31: CommonStatePair4031ProbeDetectorConfig,
     pub(crate) common_state_pair_41_32: CommonStatePair4132ProbeDetectorConfig,
 }
 
@@ -31,6 +33,7 @@ impl X86_64RustlsProbeDetectorConfig {
             common_state_pair_28_36: CommonStatePair2836ProbeDetectorConfig::default(),
             common_state_pair_28_36_stack72: CommonStatePair2836Stack72ProbeDetectorConfig::default(
             ),
+            common_state_pair_40_31: CommonStatePair4031ProbeDetectorConfig::default(),
             common_state_pair_41_32: CommonStatePair4132ProbeDetectorConfig::default(),
         }
     }
@@ -48,6 +51,7 @@ impl ProbeDetectorConfig for X86_64RustlsProbeDetectorConfig {
         self.common_state_pair_27_36.validate()?;
         self.common_state_pair_28_36.validate()?;
         self.common_state_pair_28_36_stack72.validate()?;
+        self.common_state_pair_40_31.validate()?;
         self.common_state_pair_41_32.validate()
     }
 }

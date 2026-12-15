@@ -31,6 +31,7 @@ pub struct TraceOwnerPrincipal {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TraceEntry {
     pub trace: TraceRecord,
+    pub launch_mode: bool,
     pub profile_snapshot: config_core::trace_snapshot::CaptureProfileSnapshot,
     pub sensor_plan: SensorPlan,
     pub memberships: MembershipIndex,

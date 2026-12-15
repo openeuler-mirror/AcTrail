@@ -118,19 +118,20 @@ impl RustlsConnectionLayout {
     ];
 
     pub(super) fn register(image: &ElfImage) {
-        if image.arch().as_str() == "aarch64" && !OutlinedRustlsProfile::matches(image) {
+        if image.arch().as_str() == "aarch64" {
             image.register_pattern_scan(CERTIFICATE_HEAD);
         }
     }
 
     pub(super) fn augment(
         image: &ElfImage,
+        outlined: Option<&OutlinedRustlsProfile>,
         locator: &RustlsHandshakeLocator,
         points: &mut Vec<ProbePoint>,
         evidence: &mut DetectionEvidence,
     ) -> Option<()> {
-        let (found, certificates) = if OutlinedRustlsProfile::matches(image) {
-            OutlinedRustlsProfile::connection_layout(image, points)?
+        let (found, certificates) = if let Some(profile) = outlined {
+            profile.connection_layout(image, points)?
         } else {
             Self::locate_connection_layout(image, locator, points)?
         };
