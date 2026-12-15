@@ -7,6 +7,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
 use config_core::daemon::OperatorConfig;
+use resource_profiling::ResourceProfilingConfig;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CleanArtifacts {
@@ -29,7 +30,7 @@ enum CleanKind {
 }
 
 impl CleanArtifacts {
-    pub(crate) fn from_config(config: &OperatorConfig) -> Self {
+    pub(crate) fn from_config(config: &OperatorConfig, config_path: &Path) -> Result<Self, String> {
         let mut entries = vec![
             CleanEntry::file_like("socket_path", config.socket_path.clone()),
             CleanEntry::file_like("pid_file", config.pid_file.clone()),
@@ -40,23 +41,50 @@ impl CleanArtifacts {
             ),
         ];
         if let Some(path) = config.storage.path() {
-            entries.push(CleanEntry::file_like(
-                "storage_sqlite_path",
-                path.to_path_buf(),
-            ));
+            push_file_entry(&mut entries, "storage_sqlite_path", path.to_path_buf());
+            push_file_entry(
+                &mut entries,
+                "storage_sqlite_wal_path",
+                path_with_suffix(path, "-wal"),
+            );
+            push_file_entry(
+                &mut entries,
+                "storage_sqlite_shm_path",
+                path_with_suffix(path, "-shm"),
+            );
         }
         if config.payload_config.tls.capture_backend.is_sync() {
-            entries.push(CleanEntry::file_like(
+            push_file_entry(
+                &mut entries,
                 "payload_tls_sync_event_socket_path",
                 config.payload_config.tls.sync_event_socket_path.clone(),
-            ));
+            );
         }
-        Self {
+        let mut resource_config = ResourceProfilingConfig::parse(&config.resource_profiling)
+            .map_err(|error| format!("parse resource profiling config: {error}"))?;
+        resource_config.resolve_paths(config_path.parent().unwrap_or_else(|| Path::new(".")));
+        for path in resource_config.local_files() {
+            push_file_entry(&mut entries, "resource_storage_sqlite_path", path);
+        }
+        Ok(Self {
             entries,
             daemon_pid_file: config.pid_file.clone(),
             daemon_socket_path: config.socket_path.clone(),
-        }
+        })
     }
+}
+
+fn push_file_entry(entries: &mut Vec<CleanEntry>, label: &'static str, path: PathBuf) {
+    if entries.iter().any(|entry| entry.path == path) {
+        return;
+    }
+    entries.push(CleanEntry::file_like(label, path));
+}
+
+fn path_with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut value = path.as_os_str().to_os_string();
+    value.push(suffix);
+    PathBuf::from(value)
 }
 
 impl CleanEntry {
@@ -422,3 +450,7 @@ fn format_bytes(bytes: u64) -> String {
         format!("{bytes} bytes")
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/crates/apps/ctl/clean/tests.rs"]
+mod tests;

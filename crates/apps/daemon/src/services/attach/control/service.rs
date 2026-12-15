@@ -268,7 +268,8 @@ impl AttachService for StorageAttachService {
         );
         timeout = min_optional_timeout(
             timeout,
-            (!self.pending_terminal_finalizations.is_empty()
+            (!self.pending_launch_exits.is_empty()
+                || !self.pending_terminal_finalizations.is_empty()
                 || self.collector.has_pending_events()
                 || !self.exit_settles.is_empty()
                 || self.post_trace_coordinator.has_running_tasks()
@@ -436,6 +437,25 @@ impl AttachService for StorageAttachService {
                 plugin_system::PluginCommandBudget::default(),
             )
             .map_err(|error| ControlError::new(error.code, error.message))?;
+        let Some(response) = response else {
+            let instance_id = command.instance_id.as_str();
+            let error = if self
+                .plugin_statuses_impl()
+                .into_iter()
+                .any(|status| status.instance_id == instance_id)
+            {
+                ControlError::new(
+                    "plugin_command",
+                    format!("plugin instance {instance_id} does not support management commands"),
+                )
+            } else {
+                ControlError::new(
+                    "plugin_runtime",
+                    format!("plugin instance {instance_id} not found"),
+                )
+            };
+            return Err(error);
+        };
         Ok(PluginCommandReply {
             instance_id: command.instance_id,
             exit_code: response.exit_code,

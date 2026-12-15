@@ -112,9 +112,7 @@ impl SemanticActionBatch {
     }
 
     pub fn has_durable_records(&self) -> bool {
-        self.actions
-            .iter()
-            .any(|action| super::SemanticActionRecorder::persists_action_kind(action.kind))
+        !self.actions.is_empty()
             || !self.updates.is_empty()
             || !self.links.is_empty()
             || self.has_auxiliary_records()

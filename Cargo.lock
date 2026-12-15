@@ -50,7 +50,7 @@ dependencies = [
 
 [[package]]
 name = "access_control"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "config_core",
  "file_permissions",
@@ -63,7 +63,7 @@ dependencies = [
 
 [[package]]
 name = "actrail_ckpt_cxt_xiaoo"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "abi_stable",
  "checkpoint",
@@ -74,7 +74,7 @@ dependencies = [
 
 [[package]]
 name = "actrail_ckpt_fs_agentns"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "abi_stable",
  "checkpoint",
@@ -86,7 +86,7 @@ dependencies = [
 
 [[package]]
 name = "actrail_ckpt_fs_btrfs"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "abi_stable",
  "checkpoint",
@@ -98,7 +98,7 @@ dependencies = [
 
 [[package]]
 name = "actrail_plugin_abi"
-version = "0.9.1"
+version = "0.9.2"
 
 [[package]]
 name = "addr2line"
@@ -117,7 +117,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "agent_host"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "agent_lifecycle_contract",
  "model_core",
@@ -129,7 +129,7 @@ dependencies = [
 
 [[package]]
 name = "agent_lifecycle_contract"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "model_core",
 ]
@@ -159,7 +159,7 @@ dependencies = [
 
 [[package]]
 name = "alert-delivery-contract"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -167,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "alert-proxy"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "alert-delivery-contract",
  "clap",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "alert_contract"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "model_core",
  "serde",
@@ -191,7 +191,7 @@ dependencies = [
 
 [[package]]
 name = "alert_forwarding"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "alert-delivery-contract",
  "arc-swap",
@@ -337,7 +337,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "attach_runtime"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "collector_binding",
  "collector_instance",
@@ -511,7 +511,7 @@ checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 
 [[package]]
 name = "checkpoint"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "abi_stable",
  "serde",
@@ -519,7 +519,7 @@ dependencies = [
 
 [[package]]
 name = "checkpoint_core"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "abi_stable",
  "checkpoint",
@@ -529,7 +529,7 @@ dependencies = [
 
 [[package]]
 name = "checkpoint_core_contracts"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "model_core",
  "serde",
@@ -537,7 +537,7 @@ dependencies = [
 
 [[package]]
 name = "checkpoint_sqlite"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "checkpoint_core_contracts",
  "model_core",
@@ -605,7 +605,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "cluster"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "clap",
  "config_core",
@@ -632,7 +632,7 @@ dependencies = [
 
 [[package]]
 name = "collector_binding"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "collector_capability",
  "model_core",
@@ -640,21 +640,21 @@ dependencies = [
 
 [[package]]
 name = "collector_capability"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "model_core",
 ]
 
 [[package]]
 name = "collector_event"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "model_core",
 ]
 
 [[package]]
 name = "collector_instance"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "collector_binding",
  "collector_capability",
@@ -666,7 +666,7 @@ dependencies = [
 
 [[package]]
 name = "collector_stats"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "model_core",
 ]
@@ -679,7 +679,7 @@ checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
 
 [[package]]
 name = "config_core"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "file_permissions",
  "idle_detector",
@@ -693,7 +693,7 @@ dependencies = [
 
 [[package]]
 name = "config_export_filter"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "clap",
  "serde",
@@ -711,7 +711,7 @@ dependencies = [
 
 [[package]]
 name = "control_contract"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "agent_lifecycle_contract",
  "checkpoint",
@@ -925,7 +925,7 @@ dependencies = [
 
 [[package]]
 name = "ctl"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "agent_host",
  "agent_lifecycle_contract",
@@ -938,6 +938,7 @@ dependencies = [
  "linux_platform",
  "model_core",
  "payload_capability",
+ "resource_profiling",
  "serde",
  "tempfile",
  "tls_payload_sync",
@@ -948,7 +949,7 @@ dependencies = [
 
 [[package]]
 name = "daemon"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "access_control",
  "agent_host",
@@ -1049,7 +1050,7 @@ dependencies = [
 
 [[package]]
 name = "ebpf_collector"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "access_control",
  "collector_binding",
@@ -1129,7 +1130,7 @@ dependencies = [
 
 [[package]]
 name = "export_core"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "model_core",
  "plugin_system",
@@ -1140,7 +1141,7 @@ dependencies = [
 
 [[package]]
 name = "export_factory"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "export_core",
  "export_otel_http",
@@ -1153,7 +1154,7 @@ dependencies = [
 
 [[package]]
 name = "export_otel_codec"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "model_core",
  "opentelemetry-proto",
@@ -1164,7 +1165,7 @@ dependencies = [
 
 [[package]]
 name = "export_otel_http"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "export_core",
  "export_otel_codec",
@@ -1180,7 +1181,7 @@ dependencies = [
 
 [[package]]
 name = "export_otel_jsonl"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "export_core",
  "export_otel_codec",
@@ -1223,7 +1224,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "file_permissions"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "libc",
  "tempfile",
@@ -1377,7 +1378,7 @@ dependencies = [
 
 [[package]]
 name = "gateway_ingest_runtime"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "sandbox_observation",
 ]
@@ -1450,18 +1451,18 @@ dependencies = [
 
 [[package]]
 name = "graph_contract"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "model_core",
 ]
 
 [[package]]
 name = "graph_inspect"
-version = "0.9.1"
+version = "0.9.2"
 
 [[package]]
 name = "grey-proxy"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "model_core",
  "plugin_system_contracts",
@@ -1748,7 +1749,7 @@ checksum = "3d3067d79b975e8844ca9eb072e16b31c3c1c36928edf9c6789548c524d0d954"
 
 [[package]]
 name = "idle_detector"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "agent_host",
  "alert_contract",
@@ -1791,7 +1792,7 @@ dependencies = [
 
 [[package]]
 name = "ingest_runtime"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "collector_event",
  "model_core",
@@ -1861,7 +1862,7 @@ dependencies = [
 
 [[package]]
 name = "json_graph_export"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "graph_contract",
  "model_core",
@@ -1960,7 +1961,7 @@ dependencies = [
 
 [[package]]
 name = "libbpf_tracepoint_attach"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "libbpf-rs",
  "libc",
@@ -2007,7 +2008,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "linux_cgroup"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "libc",
  "tempfile",
@@ -2015,7 +2016,7 @@ dependencies = [
 
 [[package]]
 name = "linux_platform"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "config_core",
  "libc",
@@ -2117,7 +2118,7 @@ dependencies = [
 
 [[package]]
 name = "model_core"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "process_identity_contracts",
  "serde",
@@ -2354,7 +2355,7 @@ dependencies = [
 
 [[package]]
 name = "otel_export"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "export_otel_codec",
 ]
@@ -2396,18 +2397,18 @@ checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 
 [[package]]
 name = "payload_binding"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "model_core",
 ]
 
 [[package]]
 name = "payload_capability"
-version = "0.9.1"
+version = "0.9.2"
 
 [[package]]
 name = "payload_event"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "model_core",
 ]
@@ -2432,7 +2433,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plugin_system"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "actrail_plugin_abi",
  "alert_contract",
@@ -2447,14 +2448,14 @@ dependencies = [
 
 [[package]]
 name = "plugin_system_contracts"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "plugin_wasm_runtime"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "alert_contract",
  "libc",
@@ -2469,7 +2470,7 @@ dependencies = [
 
 [[package]]
 name = "policy_evaluate_contract"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "model_core",
 ]
@@ -2521,7 +2522,7 @@ dependencies = [
 
 [[package]]
 name = "process_identity"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "model_core",
  "process_identity_contracts",
@@ -2530,14 +2531,14 @@ dependencies = [
 
 [[package]]
 name = "process_identity_contracts"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "process_tree_snapshot_contract"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "process_identity_contracts",
 ]
@@ -2590,11 +2591,11 @@ dependencies = [
 
 [[package]]
 name = "provider_evidence"
-version = "0.9.1"
+version = "0.9.2"
 
 [[package]]
 name = "provider_label"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "provider_evidence",
 ]
@@ -2674,7 +2675,7 @@ dependencies = [
 
 [[package]]
 name = "recording_runtime"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "export_core",
  "model_core",
@@ -2820,7 +2821,7 @@ dependencies = [
 
 [[package]]
 name = "resource_profiling"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "getrandom 0.3.4",
  "libc",
@@ -2853,7 +2854,7 @@ dependencies = [
 
 [[package]]
 name = "rule_set_provider"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "config_core",
  "file_permissions",
@@ -2958,7 +2959,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "sandbox_agent_runtime"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "sandbox_control",
  "sandbox_observation",
@@ -2967,7 +2968,7 @@ dependencies = [
 
 [[package]]
 name = "sandbox_alert_sqlite"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "rusqlite",
  "sandbox_alert_store",
@@ -2976,18 +2977,18 @@ dependencies = [
 
 [[package]]
 name = "sandbox_alert_store"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "sandbox_observation",
 ]
 
 [[package]]
 name = "sandbox_control"
-version = "0.9.1"
+version = "0.9.2"
 
 [[package]]
 name = "sandbox_control_uds"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "libc",
  "sandbox_control",
@@ -2995,7 +2996,7 @@ dependencies = [
 
 [[package]]
 name = "sandbox_evidence_sqlite"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "rusqlite",
  "sandbox_evidence_store",
@@ -3006,14 +3007,14 @@ dependencies = [
 
 [[package]]
 name = "sandbox_evidence_store"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "sandbox_observation",
 ]
 
 [[package]]
 name = "sandbox_linux_collector"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "libbpf-cargo",
  "libbpf-rs",
@@ -3026,21 +3027,21 @@ dependencies = [
 
 [[package]]
 name = "sandbox_observation"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "sha2",
 ]
 
 [[package]]
 name = "sandbox_plugin_delivery"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "sandbox_observation",
 ]
 
 [[package]]
 name = "sandbox_resource_alert"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "arc-swap",
  "plugin_system",
@@ -3053,11 +3054,11 @@ dependencies = [
 
 [[package]]
 name = "sandbox_upstream_contract"
-version = "0.9.1"
+version = "0.9.2"
 
 [[package]]
 name = "sandbox_upstream_transport"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "gateway_ingest_runtime",
  "sandbox_upstream_contract",
@@ -3066,14 +3067,14 @@ dependencies = [
 
 [[package]]
 name = "sandbox_vsock_contract"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "sandbox_observation",
 ]
 
 [[package]]
 name = "sandbox_vsock_transport"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "libc",
  "sandbox_agent_runtime",
@@ -3082,7 +3083,7 @@ dependencies = [
 
 [[package]]
 name = "sb"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "clap",
  "config_export_filter",
@@ -3137,7 +3138,7 @@ dependencies = [
 
 [[package]]
 name = "semantic_action"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "model_core",
  "serde_json",
@@ -3145,7 +3146,7 @@ dependencies = [
 
 [[package]]
 name = "semantic_action_runtime"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "base64 0.22.1",
  "brotli",
@@ -3320,11 +3321,11 @@ dependencies = [
 
 [[package]]
 name = "sqlite_inspect"
-version = "0.9.1"
+version = "0.9.2"
 
 [[package]]
 name = "sqlite_storage"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "alert_contract",
  "bincode",
@@ -3356,14 +3357,14 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "storage_contracts"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "model_core",
 ]
 
 [[package]]
 name = "storage_core"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "alert_contract",
  "model_core",
@@ -3380,7 +3381,7 @@ dependencies = [
 
 [[package]]
 name = "storage_factory"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "sqlite_storage",
  "storage_contracts",
@@ -3390,7 +3391,7 @@ dependencies = [
 
 [[package]]
 name = "storage_noop"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "alert_contract",
  "model_core",
@@ -3402,32 +3403,32 @@ dependencies = [
 
 [[package]]
 name = "store_read_contract"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "model_core",
 ]
 
 [[package]]
 name = "store_retention_contract"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "model_core",
 ]
 
 [[package]]
 name = "store_snapshot_contract"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "model_core",
 ]
 
 [[package]]
 name = "store_tx_contract"
-version = "0.9.1"
+version = "0.9.2"
 
 [[package]]
 name = "store_write_contract"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "model_core",
 ]
@@ -3598,11 +3599,11 @@ dependencies = [
 
 [[package]]
 name = "tls_payload_core"
-version = "0.9.1"
+version = "0.9.2"
 
 [[package]]
 name = "tls_payload_probe"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "brotli",
  "clap",
@@ -3617,7 +3618,7 @@ dependencies = [
 
 [[package]]
 name = "tls_payload_probe_sync"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "clap",
  "libc",
@@ -3630,7 +3631,7 @@ dependencies = [
 
 [[package]]
 name = "tls_payload_sync"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "libc",
  "payload_capability",
@@ -3640,7 +3641,7 @@ dependencies = [
 
 [[package]]
 name = "tls_probe_point_finder"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anstyle",
  "clap",
@@ -3765,7 +3766,7 @@ checksum = "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3"
 
 [[package]]
 name = "trace_runtime"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "collector_capability",
  "config_core",
@@ -3859,7 +3860,7 @@ checksum = "214ca0b2191785cbc06209b9ca1861e048e39b5ba33574b3cedd58363d5bb5f6"
 
 [[package]]
 name = "uds_control_client"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "control_contract",
  "libc",
@@ -3869,7 +3870,7 @@ dependencies = [
 
 [[package]]
 name = "uds_control_server"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "control_contract",
  "libc",
@@ -3879,7 +3880,7 @@ dependencies = [
 
 [[package]]
 name = "uds_control_transport"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "agent_lifecycle_contract",
  "control_contract",
@@ -4021,7 +4022,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "view"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "clap",
  "config_core",
@@ -4046,7 +4047,7 @@ checksum = "5c3082ca00d5a5ef149bb8b555a72ae84c9c59f7250f013ac822ac2e49b19c64"
 
 [[package]]
 name = "vsock_gateway"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "clap",
  "config_export_filter",
@@ -4059,7 +4060,7 @@ dependencies = [
 
 [[package]]
 name = "vsock_gateway_runtime"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "sandbox_upstream_contract",
  "sandbox_vsock_contract",
@@ -4471,7 +4472,7 @@ dependencies = [
 
 [[package]]
 name = "web"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "alert_contract",
  "checkpoint_core_contracts",

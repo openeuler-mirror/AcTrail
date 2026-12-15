@@ -248,6 +248,7 @@ pub fn llm_request_content_json(
     root: &Path,
     trace_id: &str,
     action_id: &str,
+    offset: usize,
     max_bytes: usize,
 ) -> Result<String, String> {
     let row = row_by_uid(root, trace_id)?;
@@ -256,6 +257,7 @@ pub fn llm_request_content_json(
             &storage,
             local_trace_id,
             action_id,
+            offset,
             max_bytes,
         );
     }

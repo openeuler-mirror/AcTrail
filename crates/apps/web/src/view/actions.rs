@@ -107,10 +107,11 @@ pub(super) fn llm_request_content_json(
     storage: &mut dyn StorageBackend,
     trace_id: TraceId,
     action_id: &str,
+    offset: usize,
     max_bytes: usize,
 ) -> Result<String, String> {
     let content = storage
-        .llm_request_content_page(trace_id, action_id, max_bytes)
+        .llm_request_content_page(trace_id, action_id, offset, max_bytes)
         .map_err(|error| storage_error("read LLM request content", error))?;
     Ok(match content {
         Some(content) => format!("{{\"content\":{}}}", llm_request_content_page_json(content)),

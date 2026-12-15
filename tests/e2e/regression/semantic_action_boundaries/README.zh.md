@@ -43,12 +43,11 @@
 | 执行证据 | 同一次启动同时采到启动请求与执行结果 | 两类证据（`process.exec.intent`、`process.exec.completed`）归入同一条执行记录（`process.exec`），使用一个动作标识 |
 | 仅有执行结果 | 禁用 seccomp notify，`/bin/true` 实际返回 0 | 该程序有且仅有一条执行记录，其证据为执行结果（`process.exec.completed`） |
 | 启动失败 | 无执行权限的目标文件未能启动 | 该文件有且仅有一条失败执行记录，目标路径等于实际文件路径（`exec.path`），结果为失败（`exec.result=failed`），错误返回值为负数（`result`） |
-| 非零退出 | 程序已启动并实际返回 17 | 保留程序的执行记录，并导出一条属于同一进程的退出记录（`process.exit`），退出码为 17，导出状态为错误（`STATUS_CODE_ERROR`） |
+| 非零退出 | 程序已启动并实际返回 17 | 持久化并在线导出一条属于同一进程的退出记录（`process.exit`）。存储保留退出码 17、错误状态和原始证据，导出状态为 `STATUS_CODE_ERROR` |
 | 模型请求 | 真实 Agent 完成模型任务 | 至少有一条模型请求记录（`llm.request`）。各次模型请求使用独立动作标识，普通服务探测请求不归类为模型请求 |
-| Agent 身份与退出 | 本次 Agent 进程已结束 | 该进程有一条身份记录（`agent.identity`），在线导出一条进程退出记录和一条 Agent 退出记录（`process.exit`、`agent.exit`） |
+| Agent 身份与退出 | 本次 Agent 进程已结束 | 该进程有一条身份记录（`agent.identity`）、一条进程退出记录和一条 Agent 退出记录（`process.exit`、`agent.exit`） |
 | 单次导出 | Agent 场景采集与导出已完成 | 同一 Agent 进程的每条受检记录具有非空动作标识，每个标识在导出结果中出现一次 |
-| 持久化与导出 | 核对执行、命令、身份与模型请求记录 | 两处的动作标识和类型逐条对应（`process.exec`、`command.invocation`、`agent.identity`、`llm.request`），没有遗漏或额外记录 |
-| 退出记录去向 | 进程和 Agent 已退出 | 退出记录（`process.exit`、`agent.exit`）可在线读取，持久化动作存储中没有这两类记录 |
+| 持久化与导出 | 核对执行、命令、身份、模型请求和退出记录 | 两处的动作标识和类型逐条对应，每条记录出现一次 |
 
 ## 快速运行
 

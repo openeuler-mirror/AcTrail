@@ -6,14 +6,12 @@ use model_core::ids::TraceId;
 use rusqlite::types::Value;
 use rusqlite::{Connection, Row, params_from_iter};
 use semantic_action::{
-    SemanticAction, SemanticActionKind, SemanticActionLink, SemanticActionLinkRole,
-    SemanticActionStoreError,
+    SemanticAction, SemanticActionLink, SemanticActionLinkRole, SemanticActionStoreError,
 };
 
 use crate::SqliteStorage;
 use crate::semantic_actions::codebook::sqlite::{
-    action_kind_code, action_kind_code_from_str, decode_link_origin, decode_link_role,
-    link_role_code, link_role_code_from_str,
+    decode_link_origin, decode_link_role, link_role_code, link_role_code_from_str,
 };
 use crate::semantic_actions::cold_fields::decode_attributes_from_row;
 use crate::semantic_actions::evidence;
@@ -22,10 +20,7 @@ use crate::semantic_actions::store::{
     action_from_row, link_cold_field_join,
 };
 use crate::semantic_actions::tree::SemanticActionChildPageQuery;
-use crate::semantic_actions::tree_metadata::{
-    display_child_counts, display_parent_link_absence_predicate, display_parent_link_value_count,
-    push_display_parent_link_values,
-};
+use crate::semantic_actions::tree_metadata::display_child_counts;
 
 mod query;
 pub(super) use query::DisplayRootQuery;
@@ -70,7 +65,6 @@ impl SqliteStorage {
         trace_id: TraceId,
         display_parent_roles: &[&str],
         root_link_roles: &[&str],
-        excluded_fallback_kinds: &[&str],
         page: SemanticActionChildPageQuery,
     ) -> Result<SemanticActionDisplayRootChildPage, SemanticActionStoreError> {
         ensure_semantic_trace(self, trace_id)?;
@@ -80,13 +74,8 @@ impl SqliteStorage {
         let action_ids = query.action_ids(&connection, page.offset, page.limit)?;
         let mut actions = read_actions(&connection, trace_id, &action_ids)?;
         let mut root_links = read_root_links(&connection, trace_id, &action_ids, root_link_roles)?;
-        let mut child_counts = root_child_counts(
-            &connection,
-            trace_id,
-            &actions,
-            display_parent_roles,
-            excluded_fallback_kinds,
-        )?;
+        let mut child_counts =
+            display_child_counts(&connection, trace_id, &action_ids, display_parent_roles)?;
         let rows = action_ids
             .into_iter()
             .filter_map(|action_id| {
@@ -209,123 +198,6 @@ fn read_root_links(
         links.entry(link.child_action_id.clone()).or_insert(link);
     }
     Ok(links)
-}
-
-fn root_child_counts(
-    connection: &Connection,
-    trace_id: TraceId,
-    actions: &BTreeMap<String, SemanticAction>,
-    display_parent_roles: &[&str],
-    excluded_fallback_kinds: &[&str],
-) -> Result<BTreeMap<String, usize>, SemanticActionStoreError> {
-    let action_ids = actions.keys().cloned().collect::<Vec<_>>();
-    let mut counts = display_child_counts(connection, trace_id, &action_ids, display_parent_roles)?;
-    let command_ids = actions
-        .values()
-        .filter(|action| action.kind == SemanticActionKind::CommandInvocation)
-        .map(|action| action.action_id.clone())
-        .collect::<Vec<_>>();
-    for (action_id, fallback_count) in command_fallback_child_counts(
-        connection,
-        trace_id,
-        &command_ids,
-        display_parent_roles,
-        excluded_fallback_kinds,
-    )? {
-        *counts.entry(action_id).or_default() += fallback_count;
-    }
-    Ok(counts)
-}
-
-fn command_fallback_child_counts(
-    connection: &Connection,
-    trace_id: TraceId,
-    command_ids: &[String],
-    display_parent_roles: &[&str],
-    excluded_fallback_kinds: &[&str],
-) -> Result<BTreeMap<String, usize>, SemanticActionStoreError> {
-    if command_ids.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let parent_filter = display_parent_link_absence_predicate(display_parent_roles, "child");
-    let query = format!(
-        "SELECT command_ids.action_id, COUNT(DISTINCT child.action_key)
-         FROM semantic_actions command
-         JOIN semantic_action_state command_state
-           ON command_state.action_key = command.action_key
-         JOIN semantic_action_ids command_ids
-           ON command_ids.action_key = command.action_key
-         JOIN semantic_actions child
-           ON child.trace_id = command.trace_id
-          AND child.kind_code != ?
-          AND child.kind_code NOT IN ({})
-          AND child.process_id = command.process_id
-          AND child.start_time >= command.start_time
-          AND (command_state.end_time IS NULL OR child.start_time <= command_state.end_time)
-         WHERE command.trace_id = ?
-           AND command_ids.action_id IN ({})
-           AND command.kind_code = ?
-           AND command.action_valid_code = 1
-           AND child.action_valid_code = 1
-           {}
-         GROUP BY command_ids.action_id",
-        sql_placeholders(excluded_fallback_kinds.len()),
-        sql_placeholders(command_ids.len()),
-        parent_filter
-    );
-    let mut values = Vec::with_capacity(
-        3 + excluded_fallback_kinds.len()
-            + command_ids.len()
-            + display_parent_link_value_count(display_parent_roles),
-    );
-    values.push(Value::Integer(i64::from(action_kind_code(
-        SemanticActionKind::CommandInvocation,
-    ))));
-    for kind in excluded_fallback_kinds {
-        values.push(Value::Integer(i64::from(action_kind_code_from_str(kind)?)));
-    }
-    values.push(trace_id_value(trace_id)?);
-    values.extend(command_ids.iter().cloned().map(Value::Text));
-    values.push(Value::Integer(i64::from(action_kind_code(
-        SemanticActionKind::CommandInvocation,
-    ))));
-    push_display_parent_link_values(&mut values, display_parent_roles)?;
-
-    let mut statement = connection.prepare(&query).map_err(|error| {
-        SemanticActionStoreError::new(
-            "prepare_semantic_action_root_fallback_counts",
-            error.to_string(),
-        )
-    })?;
-    let rows = statement
-        .query_map(params_from_iter(values), |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-        })
-        .map_err(|error| {
-            SemanticActionStoreError::new(
-                "query_semantic_action_root_fallback_counts",
-                error.to_string(),
-            )
-        })?;
-    let mut counts = BTreeMap::new();
-    for row in rows {
-        let (action_id, count) = row.map_err(|error| {
-            SemanticActionStoreError::new(
-                "map_semantic_action_root_fallback_counts",
-                error.to_string(),
-            )
-        })?;
-        counts.insert(
-            action_id,
-            usize::try_from(count).map_err(|error| {
-                SemanticActionStoreError::new(
-                    "map_semantic_action_root_fallback_counts",
-                    error.to_string(),
-                )
-            })?,
-        );
-    }
-    Ok(counts)
 }
 
 fn root_link_from_row(row: &Row<'_>) -> Result<SemanticActionLink, rusqlite::Error> {

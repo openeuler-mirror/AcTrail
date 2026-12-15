@@ -80,6 +80,7 @@ impl TraceRuntime {
             return Err(TraceAdmissionError::Persistence(error));
         }
         entry.trace = trace;
+        entry.launch_mode = request.launch_mode;
         entry.memberships.activate_all();
         let result = AdmittedTrace {
             trace: entry.trace.clone(),

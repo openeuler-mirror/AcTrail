@@ -502,9 +502,10 @@ finalization_timeout_ms = 1000
         return finals[0]["cpu_usage_usec"] / 1_000_000
 
     def _wait_for_trace(self, trace_id: int, scope_state: str) -> None:
+        expected_states = {("completed", scope_state), ("exited", scope_state)}
         self._wait_until(
-            lambda: self._trace_state(trace_id) == ("completed", scope_state),
-            f"trace-{trace_id} did not reach completed/{scope_state}",
+            lambda: self._trace_state(trace_id) in expected_states,
+            f"trace-{trace_id} did not reach completed or exited with scope {scope_state}",
             timeout=10,
         )
 

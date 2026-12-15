@@ -7,9 +7,7 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, params_from_iter};
 use semantic_action::{SemanticActionLinkRole, SemanticActionStoreError, attr_keys as attrs};
 
-use crate::semantic_actions::codebook::sqlite::{
-    decode_link_role, link_role_code, link_role_code_from_str,
-};
+use crate::semantic_actions::codebook::sqlite::{link_role_code, link_role_code_from_str};
 use crate::semantic_actions::tree::SemanticActionChildRow;
 
 pub(super) fn load_child_metadata(
@@ -51,16 +49,22 @@ pub(super) fn invalidated_action_attrs(
         .is_some_and(|value| value == "false")
 }
 
-pub(super) fn invalidated_link_attrs(
-    role: SemanticActionLinkRole,
-    action_attrs: &std::collections::BTreeMap<String, String>,
-) -> bool {
-    (role == SemanticActionLinkRole::AgentPerformedAction
-        || role == SemanticActionLinkRole::CommandContainsCommandInvocation
-        || role == SemanticActionLinkRole::CommandContainsMcpToolCall)
-        && action_attrs
-            .get(attrs::process_parent::IDENTITY_STATE)
-            .is_some_and(|value| value == "conflict")
+/// Shared eligibility for child pages, counts, and navigation. Apply this
+/// before DISTINCT/GROUP BY and pagination, using persisted hot metadata.
+pub(super) fn display_child_link_predicate(link: &str, child: &str) -> String {
+    let conflicted_roles = [
+        SemanticActionLinkRole::AgentPerformedAction,
+        SemanticActionLinkRole::CommandContainsCommandInvocation,
+        SemanticActionLinkRole::CommandContainsMcpToolCall,
+    ]
+    .map(link_role_code)
+    .map(|code| code.to_string())
+    .join(",");
+    format!(
+        "{link}.valid = 1 AND {child}.action_valid_code = 1
+        AND NOT ({child}.process_parent_conflict = 1
+                 AND {link}.role_code IN ({conflicted_roles}))"
+    )
 }
 
 pub(super) fn effective_incoming_link_absence_predicate(child_alias: &str) -> String {
@@ -129,23 +133,18 @@ pub(super) fn display_child_counts(
     let parent_action_ids = parent_action_ids.iter().cloned().collect::<BTreeSet<_>>();
     let query = format!(
         "SELECT parent_ids.action_id AS parent_action_id,
-                child_ids.action_id AS child_action_id,
-                link.role_code,
-                link.valid,
-                child.action_valid_code,
-                child.process_parent_conflict
+                COUNT(DISTINCT child.action_key) AS child_count
          FROM semantic_action_links link
-         JOIN semantic_actions child
-           ON child.action_key = link.child_action_key
-         JOIN semantic_action_ids parent_ids
-           ON parent_ids.action_key = link.parent_action_key
-         JOIN semantic_action_ids child_ids
-           ON child_ids.action_key = link.child_action_key
+         JOIN semantic_actions child ON child.action_key = link.child_action_key
+         JOIN semantic_action_ids parent_ids ON parent_ids.action_key = link.parent_action_key
          WHERE link.trace_id = ?
            AND parent_ids.action_id IN ({})
-           AND link.role_code IN ({})",
+           AND link.role_code IN ({})
+           AND {}
+         GROUP BY parent_ids.action_id",
         sql_placeholders(parent_action_ids.len()),
-        sql_placeholders(roles.len())
+        sql_placeholders(roles.len()),
+        display_child_link_predicate("link", "child"),
     );
     let values = child_count_query_values(trace_id, &parent_action_ids, roles)?;
     let mut statement = connection.prepare(&query).map_err(|error| {
@@ -155,43 +154,16 @@ pub(super) fn display_child_counts(
         .query_map(params_from_iter(values), |row| {
             Ok((
                 row.get::<_, String>("parent_action_id")?,
-                row.get::<_, String>("child_action_id")?,
-                decode_link_role(row.get::<_, i64>("role_code")?)?,
-                row.get::<_, i64>("valid")?,
-                row.get::<_, i64>("action_valid_code")?,
-                row.get::<_, i64>("process_parent_conflict")?,
+                row.get::<_, usize>("child_count")?,
             ))
         })
         .map_err(|error| {
             SemanticActionStoreError::new("query_semantic_action_child_count", error.to_string())
         })?;
-    let mut children_by_parent = BTreeMap::<String, BTreeSet<String>>::new();
-    for row in rows {
-        let (
-            parent_action_id,
-            child_action_id,
-            role,
-            link_valid,
-            action_valid_code,
-            process_parent_conflict,
-        ) = row.map_err(|error| {
+    rows.collect::<Result<BTreeMap<_, _>, _>>()
+        .map_err(|error| {
             SemanticActionStoreError::new("map_semantic_action_child_count", error.to_string())
-        })?;
-        let role_conflicted = (role == SemanticActionLinkRole::AgentPerformedAction
-            || role == SemanticActionLinkRole::CommandContainsCommandInvocation
-            || role == SemanticActionLinkRole::CommandContainsMcpToolCall)
-            && process_parent_conflict == 1;
-        if action_valid_code == 1 && link_valid == 1 && !role_conflicted {
-            children_by_parent
-                .entry(parent_action_id)
-                .or_default()
-                .insert(child_action_id);
-        }
-    }
-    Ok(children_by_parent
-        .into_iter()
-        .map(|(parent_action_id, children)| (parent_action_id, children.len()))
-        .collect())
+        })
 }
 
 fn effective_link_absence_predicate(child_alias: &str, roles: Option<&[&str]>) -> String {

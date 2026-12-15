@@ -1,13 +1,15 @@
 //! Trace shutdown draining before root removal and collector unbind.
 
-use process_identity::ProcessIdentityLookup;
+use process_identity::{ProcessIdentityAccess, ProcessIdentityLookup};
 use std::time::{Duration, Instant, SystemTime};
 
 use collector_instance::CollectorInstance;
 use config_core::daemon::DiagnosticLogLevel;
 use control_contract::reply::ControlError;
+use model_core::capability::Capability;
 use model_core::diagnostics::{DiagnosticKind, DiagnosticRecord, DiagnosticSeverity};
 use model_core::ids::TraceId;
+use model_core::process::{ExitObservationSource, ExitStatus};
 use model_core::trace::TraceLifecycleState;
 use recording_runtime::RecordingWriter;
 use trace_runtime::commands::RootRemovalRequest;
@@ -253,7 +255,8 @@ impl StorageAttachService {
         // Shutdown owns one bounded global deadline. An already-empty scope
         // still finalizes exactly; a populated scope becomes an explicit
         // partial final sample instead of multiplying per-trace waits.
-        self.drain_resource_finalizations_impl(trace_runtime)?;
+        self.finish_launch_exits(trace_runtime, true)?;
+        self.drain_resource_finalizations_impl(trace_runtime, None)?;
         self.drain_v1_binding_finalizations(trace_runtime);
         self.resource_metrics.force_pending_finalizations_due();
         loop {
@@ -349,7 +352,12 @@ impl StorageAttachService {
     pub(in crate::services) fn finalize_terminal_traces_impl(
         &mut self,
         trace_runtime: &mut TraceRuntime,
+        deferred_resources: Vec<resource_profiling::ResourceCompletion>,
     ) -> Result<(), ControlError> {
+        self.finish_launch_exits(trace_runtime, false)?;
+        for finalization in deferred_resources {
+            self.finish_resource_finalization(trace_runtime, finalization);
+        }
         self.enqueue_terminal_finalizations_impl(trace_runtime);
         let result = self.progress_terminal_finalizations_impl(trace_runtime);
         self.progress_exit_settles_impl();
@@ -514,45 +522,39 @@ impl StorageAttachService {
         trace_id: TraceId,
         removed_at: SystemTime,
     ) -> Result<(), ControlError> {
-        let (root_identity, lifecycle_before) = trace_runtime
+        let entry = trace_runtime
             .get_trace(trace_id)
-            .map(|entry| {
-                (
-                    entry.trace.root_process_identity,
-                    entry.trace.lifecycle_state,
-                )
-            })
             .ok_or_else(|| ControlError::new("track_remove", "trace not found"))?;
-        let root_host_pid = self
+        let root_identity = entry.trace.root_process_identity;
+        let root_host = self
             .processes
             .record(root_identity)
             .and_then(|record| record.host.as_ref())
-            .map(|host| host.pid)
             .ok_or_else(|| {
                 ControlError::new("track_remove", "root process has no resolved host PID")
             })?;
+        let root_host_pid = root_host.pid;
 
-        trace_runtime
-            .track_remove_root(RootRemovalRequest {
-                trace_id,
-                removed_at,
-            })
-            .map_err(|error| ControlError::new("track_remove", format!("{:?}", error)))?;
+        // launch waits for the root before TrackRemove. If the collector
+        // hasn't delivered its exit yet, keep the membership available for
+        // queued forks and let the normal event drain finish the removal.
+        let reaped = entry.launch_mode
+            && entry.trace.lifecycle_state == TraceLifecycleState::Active
+            && self.processes.process_is_gone(root_host);
         self.collector
             .stop_kernel_tracking_process(root_host_pid)
             .map_err(|error| ControlError::new(error.stage, error.message))?;
-        let membership_ids = std::collections::BTreeSet::from([root_identity]);
-        if trace_runtime
-            .get_trace(trace_id)
-            .is_some_and(|entry| entry.trace.lifecycle_state != lifecycle_before)
-        {
-            self.persist_trace_state_with_memberships(trace_runtime, trace_id, &membership_ids)?;
+        if reaped && trace_runtime.has_capability(trace_id, &Capability::ProcLifecycle) {
+            self.pending_launch_exits
+                .entry(trace_id)
+                .or_insert_with(|| (Instant::now(), removed_at));
         } else {
-            self.persist_memberships(trace_runtime, trace_id, &membership_ids)?;
+            self.finish_root_removal(trace_runtime, trace_id, removed_at, reaped)?;
         }
-        self.enqueue_trace_finalization_if_terminal(trace_runtime, trace_id)?;
         self.pending_tool_names.remove(&trace_id);
-        let finalization_state = if self.pending_terminal_finalizations.contains(&trace_id) {
+        let finalization_state = if self.pending_launch_exits.contains_key(&trace_id) {
+            "waiting_for_exit"
+        } else if self.pending_terminal_finalizations.contains(&trace_id) {
             "queued"
         } else {
             "not_terminal"
@@ -564,6 +566,76 @@ impl StorageAttachService {
                 trace_id, root_identity, root_host_pid, finalization_state
             ),
         );
+        Ok(())
+    }
+
+    fn finish_launch_exits(
+        &mut self,
+        trace_runtime: &mut TraceRuntime,
+        shutdown: bool,
+    ) -> Result<(), ControlError> {
+        // Prefer the kernel event. Reconcile a lost event after the existing
+        // finalization grace period, or when shutdown cannot wait for it.
+        let ready = self
+            .pending_launch_exits
+            .iter()
+            .filter_map(|(&id, &(queued_at, removed_at))| {
+                let waiting = trace_runtime
+                    .trace_record(id)
+                    .is_some_and(|trace| trace.lifecycle_state == TraceLifecycleState::Active);
+                (shutdown || !waiting || queued_at.elapsed() >= self.terminal_settle_delay)
+                    .then_some((id, removed_at))
+            })
+            .collect::<Vec<_>>();
+        for (trace_id, removed_at) in ready {
+            self.finish_root_removal(trace_runtime, trace_id, removed_at, true)?;
+            self.pending_launch_exits.remove(&trace_id);
+        }
+        Ok(())
+    }
+
+    fn finish_root_removal(
+        &mut self,
+        trace_runtime: &mut TraceRuntime,
+        trace_id: TraceId,
+        removed_at: SystemTime,
+        reaped: bool,
+    ) -> Result<(), ControlError> {
+        let trace = trace_runtime
+            .trace_record(trace_id)
+            .ok_or_else(|| ControlError::new("track_remove", "trace not found"))?;
+        let lifecycle_before = trace.lifecycle_state;
+        let root_identity = trace.root_process_identity;
+        if reaped && lifecycle_before == TraceLifecycleState::Active {
+            trace_runtime
+                .mark_process_exited(
+                    trace_id,
+                    &root_identity,
+                    ExitStatus {
+                        code: None,
+                        observed_at: removed_at,
+                        source: Some(ExitObservationSource::Reconciled),
+                    },
+                )
+                .map_err(|error| ControlError::new("track_remove", format!("{error:?}")))?;
+            self.processes.mark_exited(root_identity);
+        }
+        trace_runtime
+            .track_remove_root(RootRemovalRequest {
+                trace_id,
+                removed_at,
+            })
+            .map_err(|error| ControlError::new("track_remove", format!("{:?}", error)))?;
+        let membership_ids = std::collections::BTreeSet::from([root_identity]);
+        if trace_runtime
+            .get_trace(trace_id)
+            .is_some_and(|entry| entry.trace.lifecycle_state != lifecycle_before)
+        {
+            self.persist_trace_state_with_memberships(trace_runtime, trace_id, &membership_ids)?;
+        } else {
+            self.persist_memberships(trace_runtime, trace_id, &membership_ids)?;
+        }
+        self.enqueue_trace_finalization_if_terminal(trace_runtime, trace_id)?;
         Ok(())
     }
 }

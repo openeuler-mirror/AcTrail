@@ -499,9 +499,9 @@ function activityLabel(action, callRequest, backgroundKind, callOrdinal, toolEff
     const executable = basename(action.attributes?.['process.executable']);
     return executable ? `${syscall} · ${executable}` : syscall;
   }
-  if (action.kind === 'process.exit') {
+  if (action.kind === 'process.exit' || action.kind === 'agent.exit') {
     const exitCode = action.attributes?.['process.exit_code'];
-    const exitLabel = t('activity.processExit');
+    const exitLabel = t(action.kind === 'agent.exit' ? 'activity.agentExit' : 'activity.processExit');
     return exitCode == null ? exitLabel : `${exitLabel} · ${exitCode}`;
   }
   const aggregateCount = actionAggregateCount(action);
@@ -572,7 +572,7 @@ function activityGroup(kind, layer, toolEffect = false) {
   if (kind === 'llm.tool_call' || kind === 'llm.tool_result') {
     return 'tools';
   }
-  if (kind.startsWith('process.')) {
+  if (kind.startsWith('process.') || kind === 'agent.exit') {
     return 'process';
   }
   if (

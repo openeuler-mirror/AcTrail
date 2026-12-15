@@ -307,7 +307,8 @@ impl CtlCommandArgs {
             Self::Clean => Ok(CtlCommand::Clean {
                 artifacts: CleanArtifacts::from_config(
                     config.ok_or_else(|| "missing operator config for clean".to_string())?,
-                ),
+                    &config_path,
+                )?,
             }),
             Self::Doctor => Ok(CtlCommand::Doctor),
             Self::Checkpoint { action } => Ok(CtlCommand::Checkpoint(action.0.into_action())),

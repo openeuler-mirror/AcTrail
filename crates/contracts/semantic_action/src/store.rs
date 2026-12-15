@@ -118,10 +118,12 @@ pub trait SemanticActionReadStore {
         limit: usize,
     ) -> Result<Option<FilePathSetPathPage>, SemanticActionStoreError>;
 
+    /// Read canonical request content starting at the UTF-8 byte offset.
     fn llm_request_content_page(
         &self,
         trace_id: TraceId,
         action_id: &str,
+        offset: usize,
         max_bytes: usize,
     ) -> Result<Option<LlmRequestContentPage>, SemanticActionStoreError>;
 

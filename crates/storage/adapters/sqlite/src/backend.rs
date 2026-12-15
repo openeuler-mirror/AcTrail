@@ -799,7 +799,6 @@ impl StorageBackend for SqliteStorage {
         trace_id: TraceId,
         display_parent_roles: &[&str],
         root_link_roles: &[&str],
-        excluded_fallback_kinds: &[&str],
         page: SemanticActionChildPageQuery,
     ) -> Result<SemanticActionDisplayRootChildPage, StorageError> {
         SqliteStorage::semantic_action_display_root_children_page(
@@ -807,7 +806,6 @@ impl StorageBackend for SqliteStorage {
             trace_id,
             display_parent_roles,
             root_link_roles,
-            excluded_fallback_kinds,
             crate::semantic_actions::SemanticActionChildPageQuery {
                 offset: page.offset,
                 limit: page.limit,
@@ -929,10 +927,11 @@ impl StorageBackend for SqliteStorage {
         &self,
         trace_id: TraceId,
         action_id: &str,
+        offset: usize,
         max_bytes: usize,
     ) -> Result<Option<LlmRequestContentPage>, StorageError> {
         semantic_action::SemanticActionReadStore::llm_request_content_page(
-            self, trace_id, action_id, max_bytes,
+            self, trace_id, action_id, offset, max_bytes,
         )
         .map_err(StorageError::from)
     }

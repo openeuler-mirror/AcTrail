@@ -7,6 +7,8 @@ mod network;
 #[path = "render/payload.rs"]
 mod payload;
 
+use std::collections::BTreeMap;
+use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use model_core::diagnostics::DiagnosticRecord;
@@ -14,7 +16,7 @@ use model_core::event::{DomainEvent, EventPayload, NetPayload};
 use model_core::payload::PayloadSegment;
 use model_core::process::ProcessMembership;
 use model_core::trace::TraceRecord;
-use semantic_action::{SemanticAction, SemanticActionLink};
+use semantic_action::{SemanticAction, SemanticActionKind, SemanticActionLink, attr_keys as attrs};
 use storage_core::SnapshotView;
 
 use crate::command::{PayloadFormat, RowLimit};
@@ -186,6 +188,20 @@ pub(super) fn render_semantic_actions(
         "TITLE",
     ]);
     for action in limit_vec(actions, row_limit) {
+        let title = if action.kind == SemanticActionKind::FileModify
+            && action
+                .attributes
+                .get(attrs::file::OPERATION)
+                .is_some_and(|operation| operation == "rename")
+        {
+            let paths = RenamePaths {
+                source: action.attributes.get(attrs::file::PATH).map(String::as_str),
+                metadata: &action.attributes,
+            };
+            format!("rename {paths}")
+        } else {
+            action.title
+        };
         table.push(vec![
             action.action_id,
             action.kind.as_str().to_string(),
@@ -193,7 +209,7 @@ pub(super) fn render_semantic_actions(
             action.status.as_str().to_string(),
             action.completeness.as_str().to_string(),
             action.evidence.len().to_string(),
-            action.title,
+            title,
         ]);
     }
     render_table(table, "no semantic actions")
@@ -326,11 +342,61 @@ fn file_detail(payload: &model_core::event::FilePayload) -> String {
         .result
         .map(|value| value.to_string())
         .unwrap_or_default();
+    if payload.operation == "rename" {
+        let paths = RenamePaths {
+            source: payload.path.as_deref(),
+            metadata: &payload.metadata,
+        };
+        return format!("path={paths} result={result}");
+    }
     format!(
         "path={} result={}",
         payload.path.clone().unwrap_or_default(),
         result
     )
+}
+
+struct RenamePaths<'a> {
+    source: Option<&'a str>,
+    metadata: &'a BTreeMap<String, String>,
+}
+
+impl fmt::Display for RenamePaths<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const UNKNOWN_PATH: &str = "<unknown>";
+
+        let source = self.source.filter(|path| !path.is_empty());
+        write!(formatter, "{} → ", source.unwrap_or(UNKNOWN_PATH))?;
+        let Some(target) = self
+            .metadata
+            .get("target_path")
+            .filter(|path| !path.is_empty())
+        else {
+            return formatter.write_str(UNKNOWN_PATH);
+        };
+
+        formatter.write_str(target)?;
+        if self
+            .metadata
+            .get("target_path_resolution")
+            .is_some_and(|resolution| {
+                matches!(
+                    resolution.as_str(),
+                    "unresolved_relative" | "unresolved_proc_fd"
+                )
+            })
+        {
+            formatter.write_str(" (unresolved)")?;
+        }
+        if self
+            .metadata
+            .get("target_path_truncated")
+            .is_some_and(|truncated| truncated == "true")
+        {
+            formatter.write_str(" (truncated)")?;
+        }
+        Ok(())
+    }
 }
 
 fn ipc_detail(payload: &model_core::event::IpcPayload) -> String {

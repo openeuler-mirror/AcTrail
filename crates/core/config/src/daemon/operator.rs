@@ -240,42 +240,52 @@ impl Default for PluginAlertRuntimeConfig {
 
 impl PluginDiscoveryConfig {
     pub fn resolved_directories(&self) -> Result<Vec<PathBuf>, String> {
-        self.directory
-            .iter()
-            .map(|directory| {
-                if directory.is_absolute() {
-                    return Ok(directory.clone());
-                }
-                let raw = directory.to_str().ok_or_else(|| {
-                    format!(
-                        "plugins.discovery.directory entry is not UTF-8: {}",
-                        directory.display()
-                    )
-                })?;
-                let suffix = raw.strip_prefix("~/").or_else(|| (raw == "~").then_some("")).ok_or_else(|| {
+        const HOME_REQUIRED: &str = "plugins.discovery.directory uses ~ but HOME is not available";
+
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let mut directories = Vec::with_capacity(self.directory.len());
+        for directory in &self.directory {
+            if directory.is_absolute() {
+                directories.push(directory.clone());
+                continue;
+            }
+            let raw = directory.to_str().ok_or_else(|| {
+                format!(
+                    "plugins.discovery.directory entry is not UTF-8: {}",
+                    directory.display()
+                )
+            })?;
+            let suffix = raw
+                .strip_prefix("~/")
+                .or_else(|| (raw == "~").then_some(""))
+                .ok_or_else(|| {
                     format!(
                         "plugins.discovery.directory entries must be absolute, ~, or start with ~/: {raw}"
                     )
                 })?;
-                let home = std::env::var_os("HOME")
-                    .filter(|value| !value.is_empty())
-                    .ok_or_else(|| {
-                        "plugins.discovery.directory uses ~ but HOME is not available".to_string()
-                    })?;
-                let home = PathBuf::from(home);
-                if !home.is_absolute() {
-                    return Err(format!(
-                        "HOME must be absolute to resolve plugins.discovery.directory: {}",
-                        home.display()
-                    ));
-                }
-                Ok(if suffix.is_empty() {
-                    home
-                } else {
-                    home.join(suffix)
-                })
-            })
-            .collect()
+            let Some(home) = home.as_deref() else {
+                continue;
+            };
+            if home.as_os_str().is_empty() {
+                return Err(HOME_REQUIRED.to_string());
+            }
+            if !home.is_absolute() {
+                return Err(format!(
+                    "HOME must be absolute to resolve plugins.discovery.directory: {}",
+                    home.display()
+                ));
+            }
+            directories.push(if suffix.is_empty() {
+                home.to_path_buf()
+            } else {
+                home.join(suffix)
+            });
+        }
+
+        if directories.is_empty() && !self.directory.is_empty() {
+            return Err(HOME_REQUIRED.to_string());
+        }
+        Ok(directories)
     }
 }
 

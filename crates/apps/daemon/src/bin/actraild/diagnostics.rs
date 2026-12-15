@@ -1,12 +1,12 @@
-//! Operator guidance and bounded evidence for a failed background startup.
+//! Daemon startup diagnostics and operator guidance.
 
-use std::fs::{File, Metadata};
-use std::io::{Read, Seek, SeekFrom};
+use std::fs::{self, File, Metadata};
+use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::num::NonZeroU64;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-use config_core::daemon::OperatorConfig;
+use config_core::daemon::{OperatorConfig, PluginDiscoveryConfig};
 
 pub(super) struct DaemonDiagnostics;
 
@@ -16,6 +16,23 @@ impl DaemonDiagnostics {
             "load daemon configuration {} failed: {error}; check --config and file permissions, or initialize a configuration with actrailctl --config <path> init",
             path.display()
         ))
+    }
+
+    pub(super) fn warn_missing_discovery_directories(
+        discovery: &PluginDiscoveryConfig,
+    ) -> Result<(), String> {
+        for directory in discovery.resolved_directories()? {
+            if let Err(error) = fs::metadata(&directory)
+                && error.kind() == ErrorKind::NotFound
+            {
+                tracing::warn!(
+                    config_key = "plugins.discovery.directory",
+                    path = %directory.display(),
+                    "plugin discovery directory not found"
+                );
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn operation(operation: &str, config: &OperatorConfig, error: String) -> String {

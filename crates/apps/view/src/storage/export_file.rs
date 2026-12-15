@@ -1,7 +1,7 @@
 //! Shared file-export helpers.
 
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::Path;
 
 use model_core::ids::TraceId;
@@ -34,7 +34,13 @@ pub(super) fn write_new_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .write(true)
         .create_new(true)
         .open(path)
-        .map_err(|error| format!("create export file {}: {error}", path.display()))?;
+        .map_err(|error| match error.kind() {
+            ErrorKind::AlreadyExists => format!(
+                "Export file {} already exists. Use --output <new-path> to choose another file.",
+                path.display()
+            ),
+            _ => format!("create export file {}: {error}", path.display()),
+        })?;
     file.write_all(bytes)
         .map_err(|error| format!("write export file {}: {error}", path.display()))
 }

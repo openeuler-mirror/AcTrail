@@ -53,6 +53,7 @@ impl TraceEntry {
         let memberships = MembershipIndex::new(root_membership);
         Ok(Self {
             trace,
+            launch_mode: false,
             profile_snapshot: request.profile_snapshot,
             sensor_plan,
             memberships,

@@ -147,12 +147,14 @@ pub(super) fn route_trace_api(
         [trace_id, "actions", action_id, "content", "llm-request"] => {
             let trace_id = parse_u64(trace_id);
             let action_id = percent_decode(action_id);
-            let max_bytes = content.prefix(query);
-            match (trace_id, action_id, max_bytes) {
-                (Ok(trace_id), Ok(action_id), Ok(max_bytes)) => {
-                    view::action_llm_request_content_json(storage, trace_id, &action_id, max_bytes)
-                        .map(Response::json)
-                        .or_else(|error| Ok(Response::text(STATUS_BAD_REQUEST, error)))
+            let page = content.llm_request(query);
+            match (trace_id, action_id, page) {
+                (Ok(trace_id), Ok(action_id), Ok((offset, max_bytes))) => {
+                    view::action_llm_request_content_json(
+                        storage, trace_id, &action_id, offset, max_bytes,
+                    )
+                    .map(Response::json)
+                    .or_else(|error| Ok(Response::text(STATUS_BAD_REQUEST, error)))
                 }
                 (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
                     Ok(Response::text(STATUS_BAD_REQUEST, error))

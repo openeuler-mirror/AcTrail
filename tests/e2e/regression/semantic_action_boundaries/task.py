@@ -26,8 +26,6 @@ class SemanticActionBoundariesTask:
             "command.invocation",
         }
     )
-    _EXPORT_ONLY_KINDS = frozenset({"process.exit", "agent.exit"})
-    _PERSISTED_KINDS = _OBSERVED_KINDS.difference(_EXPORT_ONLY_KINDS)
 
     def __init__(
         self,
@@ -338,6 +336,28 @@ class SemanticActionBoundariesTask:
             trace_id,
             bash_execs[0].action_id,
         )
+        stored_exit = self._observation.stored_action(trace_id, process_exit.action_id)
+        if (
+            stored_exit.get("kind") != "process.exit"
+            or stored_exit.get("status") != "error"
+            or stored_exit.get("attributes", {}).get("process.exit_code") != "17"
+        ):
+            raise AssertionError("stored process.exit must preserve the error status and exit code 17")
+        evidence_ids = {
+            item["id"]
+            for item in stored_exit["evidence"]
+            if item["kind"] == "event" and item["role"] == "process.exit"
+        }
+        events = self._observation.viewer_json(["events", "--trace-id", str(trace_id)])["events"]
+        if not any(
+            event["event_id_raw"] in evidence_ids
+            and event["kind"] == "Process"
+            and event["process"] == stored_exit["process"]
+            and event["payload"]["operation"] == "exit"
+            and event["payload"]["metadata"]["exit_code"] == "17"
+            for event in events
+        ):
+            raise AssertionError("stored process.exit must reference the exit event")
 
     def _launch_agent(self, marker: str):
         prompt = "Briefly explain how a process executes a program."
@@ -403,44 +423,24 @@ class SemanticActionBoundariesTask:
             raise AssertionError(
                 "actrailviewer actions returned no actions array"
             )
-        root_actions = [
+        stored_observed_actions = [
             action
             for action in actions
             if isinstance(action, dict)
             and isinstance(action.get("process"), dict)
             and action["process"].get("process_id") == process_id
-        ]
-        stored_observed_actions = [
-            action
-            for action in root_actions
-            if action.get("kind") in self._OBSERVED_KINDS
-        ]
-        stored_export_only = Counter(
-            str(action.get("kind"))
-            for action in stored_observed_actions
-            if action.get("kind") in self._EXPORT_ONLY_KINDS
-        )
-        if stored_export_only:
-            raise AssertionError(
-                "semantic action storage contains export-only root "
-                f"actions: {dict(sorted(stored_export_only.items()))}"
-            )
-        stored_persisted_actions = [
-            action
-            for action in stored_observed_actions
-            if action.get("kind") in self._PERSISTED_KINDS
+            and action.get("kind") in self._OBSERVED_KINDS
         ]
         exported_pairs = Counter(
             (span.action_id, span.kind)
             for span in exported_spans
-            if span.kind in self._PERSISTED_KINDS
         )
         stored_pairs = Counter(
             (
                 str(action.get("action_id") or ""),
                 str(action.get("kind") or ""),
             )
-            for action in stored_persisted_actions
+            for action in stored_observed_actions
         )
         if stored_pairs != exported_pairs:
             missing = exported_pairs - stored_pairs
@@ -450,7 +450,7 @@ class SemanticActionBoundariesTask:
                 f"export: missing={dict(sorted(missing.items()))}, "
                 f"unexpected={dict(sorted(unexpected.items()))}"
             )
-        for action in stored_persisted_actions:
+        for action in stored_observed_actions:
             if action.get("kind") == "process.exec":
                 self._require_completed_exec(action)
             elif action.get("kind") == "llm.request":

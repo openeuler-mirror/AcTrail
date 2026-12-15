@@ -1,3 +1,4 @@
+use crate::elf::ElfImage;
 use crate::plan::{ProbeSource, TlsProvider};
 use crate::probe_detector::contract::detection::{
     DetectionError, DetectionEvidence, DetectionOutcome, ProbeContext,
@@ -8,6 +9,7 @@ use crate::probe_detector::contract::detector::{
 use crate::probe_detector::contract::identity::{DetectorId, DetectorPath};
 use crate::probe_detector::contract::selection::DetectionSelector;
 
+use super::super::outlined_profile::OutlinedRustlsProfile;
 use super::RustlsStaticPatternProbeDetectorConfig;
 use super::aarch64::Aarch64RustlsProbeDetector;
 use super::x86_64::X86_64RustlsProbeDetector;
@@ -34,6 +36,13 @@ impl RustlsStaticPatternProbeDetector {
             x86_64: X86_64RustlsProbeDetector::try_new(config.x86_64)?,
             aarch64: Aarch64RustlsProbeDetector::try_new(config.aarch64)?,
         })
+    }
+
+    pub(in crate::probe_detector::detector::tls::rustls) fn outlined_profile(
+        &self,
+        image: &ElfImage,
+    ) -> Option<&'static OutlinedRustlsProfile> {
+        self.aarch64.outlined_profile(image)
     }
 }
 

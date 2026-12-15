@@ -63,6 +63,16 @@ impl ContentLimits {
         Ok(bytes)
     }
 
+    pub(in crate::http) fn llm_request(&self, query: &str) -> Result<(usize, usize), String> {
+        let offset = match optional_query_param(query, "offset")? {
+            Some(raw) => raw
+                .parse::<usize>()
+                .map_err(|error| format!("invalid query parameter offset: {error}"))?,
+            None => 0,
+        };
+        Ok((offset, self.prefix(query)?))
+    }
+
     pub(in crate::http) fn node(&self, query: &str) -> Result<ContentNodeQuery, String> {
         let pointer = optional_query_param(query, "pointer")?.unwrap_or_default();
         if !pointer.is_empty() && !pointer.starts_with('/') {

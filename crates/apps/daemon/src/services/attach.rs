@@ -155,6 +155,8 @@ pub(crate) struct StorageAttachService {
     pub(super) post_trace_coordinator: PostTraceCoordinator,
     pub(super) workload_diagnostics: WorkloadDiagnostics,
     pub(super) finalized_terminal_traces: BTreeSet<model_core::ids::TraceId>,
+    /// Reaped launch roots awaiting their queued process events.
+    pub(super) pending_launch_exits: BTreeMap<model_core::ids::TraceId, (Instant, SystemTime)>,
     pub(super) pending_terminal_finalizations: BTreeSet<model_core::ids::TraceId>,
     pub(super) terminal_finalization_queued_at: BTreeMap<model_core::ids::TraceId, Instant>,
     /// Launchers waiting for their trace to settle before they exit.

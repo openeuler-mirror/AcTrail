@@ -25,12 +25,6 @@ pub(in crate::view) struct ContextCompactRequests {
 }
 
 impl ContextCompactDisplay {
-    /// Command fallback counts omit compact rows already positioned through
-    /// their implementation calls.
-    pub(in crate::view) fn excluded_fallback_kinds() -> [&'static str; 1] {
-        [SemanticActionKind::AgentContextCompact.as_str()]
-    }
-
     /// Navigation follows the implementation's original parents.
     pub(in crate::view) fn navigation_parent_roles<'a>(roles: &[&'a str]) -> Vec<&'a str> {
         roles
