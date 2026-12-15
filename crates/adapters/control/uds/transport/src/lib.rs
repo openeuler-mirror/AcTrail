@@ -554,22 +554,5 @@ fn nanos_to_system_time(nanos: u64) -> Result<SystemTime, ControlCodecError> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use control_contract::reply::{ControlReply, FsmRebuildReply, FsmRebuildState};
-
-    #[test]
-    fn fsm_rebuild_round_trip() {
-        let command = ControlCommand::FsmRebuild(FsmRebuildCommand {
-            request_id: RequestId::new(7),
-        });
-        let encoded = encode_command(&command);
-        assert_eq!(decode_command(&encoded).unwrap(), command);
-
-        let reply = Ok(ControlReply::FsmRebuild(FsmRebuildReply {
-            state: FsmRebuildState::AlreadyBuilding,
-        }));
-        let encoded = encode_reply(&reply);
-        assert_eq!(decode_reply(&encoded).unwrap(), reply);
-    }
-}
+#[path = "../../../../../../tests/unit/crates/adapters/control/uds/transport/tests.rs"]
+mod tests;
