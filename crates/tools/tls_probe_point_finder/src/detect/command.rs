@@ -198,10 +198,15 @@ impl<'a> OutcomeProjector<'a> {
                 .facts
                 .iter()
                 .filter(|fact| {
-                    matches!(
-                        fact.key.as_str(),
-                        "rustls_handshake_structure" | "rustls_connection_identity"
-                    )
+                    candidate.provider == TlsProvider::Rustls
+                        && matches!(
+                            fact.key.as_str(),
+                            "candidate_id"
+                                | "verified_runtime"
+                                | "verified_identity_status"
+                                | "rustls_handshake_structure"
+                                | "rustls_connection_identity"
+                        )
                 })
                 .map(|fact| (fact.key.clone(), fact.value.clone())),
         );

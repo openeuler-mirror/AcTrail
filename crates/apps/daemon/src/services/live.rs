@@ -70,8 +70,9 @@ impl StorageAttachService {
             .flush_due(&self.alert_ingress, trace_runtime);
         self.drain_alert_ingress_impl()?;
         self.drain_post_trace_runtime_impl()?;
+        let mut deferred_resources = Vec::new();
         warn_best_effort(
-            self.drain_resource_metrics_impl(trace_runtime),
+            self.drain_resource_metrics_impl(trace_runtime, &mut deferred_resources),
             "resource_profiling",
         );
         self.drain_tls_sync_events_impl(trace_runtime)?;
@@ -114,7 +115,7 @@ impl StorageAttachService {
                 .flush_closed_mcp_stdio_sessions_with_diagnostics(SystemTime::now());
             self.persist_mcp_stdio_diagnostics_impl(trace_runtime, mcp_stdio_diagnostics)?;
             self.reconcile_draining_memberships_impl(trace_runtime)?;
-            self.finalize_terminal_traces_impl(trace_runtime)?;
+            self.finalize_terminal_traces_impl(trace_runtime, deferred_resources)?;
             self.forget_terminal_trace_state_impl(trace_runtime);
             self.sweep_storage_retention_impl(trace_runtime)?;
             let _ = self.collector.flush_transport();
@@ -168,7 +169,7 @@ impl StorageAttachService {
         warn_best_effort(self.log_payload_tls_diagnostics_impl(), "payload_tls_diag");
         warn_best_effort(self.drain_enforcement_impl(trace_runtime), "enforcement");
         self.reconcile_draining_memberships_impl(trace_runtime)?;
-        self.finalize_terminal_traces_impl(trace_runtime)?;
+        self.finalize_terminal_traces_impl(trace_runtime, deferred_resources)?;
         self.forget_terminal_trace_state_impl(trace_runtime);
         self.sweep_storage_retention_impl(trace_runtime)?;
         let _ = self.collector.flush_transport();

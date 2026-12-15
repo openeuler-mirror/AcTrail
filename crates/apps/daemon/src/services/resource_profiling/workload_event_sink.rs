@@ -7,6 +7,7 @@ use model_core::ids::TraceId;
 use model_core::trace::TraceHealth;
 use model_core::trace::TraceLifecycleState;
 use recording_runtime::RecordingWriter;
+use resource_profiling::ResourceCompletion;
 use resource_profiling::model::resource_scope::ResourceScopeLifecycleState;
 use std::time::SystemTime;
 use trace_runtime::TraceRuntime;
@@ -15,6 +16,7 @@ impl StorageAttachService {
     pub(in crate::services) fn drain_resource_metrics_impl(
         &mut self,
         trace_runtime: &mut trace_runtime::TraceRuntime,
+        deferred_resources: &mut Vec<ResourceCompletion>,
     ) -> Result<(), ControlError> {
         let drain = match self.resource_metrics.drain_due(
             trace_runtime,
@@ -59,7 +61,9 @@ impl StorageAttachService {
                 self.persist_trace_state(trace_runtime, failure.trace_id)?;
             }
         }
-        if let Err(error) = self.drain_resource_finalizations_impl(trace_runtime) {
+        if let Err(error) =
+            self.drain_resource_finalizations_impl(trace_runtime, Some(deferred_resources))
+        {
             tracing::warn!(message=%error.message,"managed resource finalization failed; retrying");
         }
         self.drain_v1_binding_finalizations(trace_runtime);
@@ -99,6 +103,7 @@ impl StorageAttachService {
     pub(in crate::services) fn drain_resource_finalizations_impl(
         &mut self,
         trace_runtime: &mut trace_runtime::TraceRuntime,
+        mut deferred_resources: Option<&mut Vec<ResourceCompletion>>,
     ) -> Result<(), ControlError> {
         let poll = self
             .resource_metrics
@@ -110,12 +115,38 @@ impl StorageAttachService {
         }
 
         for finalization in poll.ready {
-            let trace_id = finalization.trace_id;
-            if let Err(error) = self.persist_managed_finalization(trace_runtime, finalization) {
-                tracing::warn!(%trace_id,message=%error.message,"managed control finalization failed; retrying");
+            // A launched root can exit before its last child. An empty cgroup
+            // must not force Completed ahead of that child's queued exit.
+            if let Some(pending) = deferred_resources.as_deref_mut()
+                && !finalization.timed_out
+                && trace_runtime
+                    .get_trace(finalization.trace_id)
+                    .is_some_and(|entry| {
+                        entry.launch_mode
+                            && entry.trace.lifecycle_state == TraceLifecycleState::Draining
+                            && entry
+                                .memberships
+                                .get(&entry.trace.root_process_identity)
+                                .is_some_and(|root| root.exit_status.is_some())
+                    })
+            {
+                pending.push(finalization);
+                continue;
             }
+            self.finish_resource_finalization(trace_runtime, finalization);
         }
         Ok(())
+    }
+
+    pub(in crate::services) fn finish_resource_finalization(
+        &mut self,
+        trace_runtime: &mut TraceRuntime,
+        finalization: ResourceCompletion,
+    ) {
+        let trace_id = finalization.trace_id;
+        if let Err(error) = self.persist_managed_finalization(trace_runtime, finalization) {
+            tracing::warn!(%trace_id,message=%error.message,"managed control finalization failed; retrying");
+        }
     }
 
     fn persist_managed_finalization(

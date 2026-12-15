@@ -268,7 +268,8 @@ impl AttachService for StorageAttachService {
         );
         timeout = min_optional_timeout(
             timeout,
-            (!self.pending_terminal_finalizations.is_empty()
+            (!self.pending_launch_exits.is_empty()
+                || !self.pending_terminal_finalizations.is_empty()
                 || self.collector.has_pending_events()
                 || !self.exit_settles.is_empty()
                 || self.post_trace_coordinator.has_running_tasks()
