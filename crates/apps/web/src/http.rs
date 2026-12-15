@@ -53,7 +53,14 @@ const STATUS_BAD_REQUEST: &str = "400 Bad Request";
 const STATUS_NOT_FOUND: &str = "404 Not Found";
 const STATUS_METHOD_NOT_ALLOWED: &str = "405 Method Not Allowed";
 const STATUS_CONFLICT: &str = "409 Conflict";
+const STATUS_PAYLOAD_TOO_LARGE: &str = "413 Payload Too Large";
 const STATUS_INTERNAL_ERROR: &str = "500 Internal Server Error";
+
+/// Upper bound for a request body. Every endpoint that reads one parses a small
+/// JSON document (config edits, plugin commands, explore queries), so a larger
+/// declared length is refused from the header before any buffer is allocated
+/// and before the server waits for the body.
+const MAX_REQUEST_BODY_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RequestBudget {
@@ -219,6 +226,14 @@ fn serve_stream(mut stream: TcpStream, context: &WebContext) -> Result<(), Strin
         // end to the connection, not a server fault worth logging.
         Err(RequestReadError::ClientGone) => return Ok(()),
         Err(RequestReadError::Invalid(message)) => return Err(message),
+        Err(error @ RequestReadError::BodyTooLarge { .. }) => {
+            // The peer is still there waiting for an answer; say why the
+            // request was dropped instead of closing the socket silently.
+            if let Some(response) = error.response() {
+                let _ = write_response(&mut stream, &response);
+            }
+            return Ok(());
+        }
     };
     let response = match route(&request, context) {
         Ok(response) => response,
@@ -247,9 +262,23 @@ enum RequestReadError {
     ClientGone,
     /// The request arrived but is unusable.
     Invalid(String),
+    /// The request declared a body larger than [`MAX_REQUEST_BODY_BYTES`].
+    BodyTooLarge { declared: u64, limit: usize },
 }
 
 impl RequestReadError {
+    /// A response the server must send before closing, when the error is
+    /// something the client asked for rather than a broken connection.
+    fn response(&self) -> Option<Response> {
+        match self {
+            RequestReadError::BodyTooLarge { declared, limit } => Some(Response::text(
+                STATUS_PAYLOAD_TOO_LARGE,
+                format!("request body of {declared} bytes exceeds the {limit} byte limit"),
+            )),
+            RequestReadError::ClientGone | RequestReadError::Invalid(_) => None,
+        }
+    }
+
     fn from_io(error: std::io::Error) -> Self {
         match error.kind() {
             std::io::ErrorKind::WouldBlock
@@ -324,7 +353,16 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, RequestReadError> {
             let (_, raw) = header.split_once(':').ok_or_else(|| {
                 RequestReadError::Invalid(format!("invalid Content-Length header {header:?}"))
             })?;
-            content_length = raw.trim().parse::<usize>().map_err(|error| {
+            let declared = raw.trim().parse::<u64>().map_err(|error| {
+                RequestReadError::Invalid(format!("invalid Content-Length header: {error}"))
+            })?;
+            if declared > MAX_REQUEST_BODY_BYTES as u64 {
+                return Err(RequestReadError::BodyTooLarge {
+                    declared,
+                    limit: MAX_REQUEST_BODY_BYTES,
+                });
+            }
+            content_length = usize::try_from(declared).map_err(|error| {
                 RequestReadError::Invalid(format!("invalid Content-Length header: {error}"))
             })?;
         }
