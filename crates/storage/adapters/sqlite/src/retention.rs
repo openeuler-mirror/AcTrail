@@ -326,6 +326,34 @@ impl RetentionStore for SqliteStorage {
             .map_err(|error| RetentionError::new("delete_memberships", error.to_string()))?;
         transaction
             .execute(
+                "DELETE FROM alerts WHERE trace_id = ?1",
+                params![trace_id.get()],
+            )
+            .map_err(|error| RetentionError::new("delete_alerts", error.to_string()))?;
+        transaction
+            .execute(
+                "DELETE FROM alert_deduplication_keys WHERE trace_id = ?1",
+                params![trace_id.get()],
+            )
+            .map_err(|error| {
+                RetentionError::new("delete_alert_deduplication_keys", error.to_string())
+            })?;
+        transaction
+            .execute(
+                "DELETE FROM trace_alert_authorizations WHERE trace_id = ?1",
+                params![trace_id.get()],
+            )
+            .map_err(|error| {
+                RetentionError::new("delete_trace_alert_authorization", error.to_string())
+            })?;
+        transaction
+            .execute(
+                "DELETE FROM agent_identities WHERE trace_id = ?1",
+                params![trace_id.get()],
+            )
+            .map_err(|error| RetentionError::new("delete_agent_identities", error.to_string()))?;
+        transaction
+            .execute(
                 "DELETE FROM trace_external_cgroup_v1_bindings WHERE trace_id=?1",
                 params![trace_id.get()],
             )
@@ -367,3 +395,7 @@ impl RetentionStore for SqliteStorage {
         result
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/unit/crates/storage/adapters/sqlite/retention/tests.rs"]
+mod tests;
