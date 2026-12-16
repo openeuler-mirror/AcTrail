@@ -127,6 +127,11 @@ pub struct DoctorCommand {
     pub request_id: RequestId,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FsmRebuildCommand {
+    pub request_id: RequestId,
+}
+
 /// Authoritative root-task lifecycle transition reported by an agent host.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReportTurnLifecycleCommand {
@@ -231,6 +236,7 @@ pub enum ControlCommand {
     TrackRemove(TrackRemoveCommand),
     ListTraces(ListTracesCommand),
     Doctor(DoctorCommand),
+    FsmRebuild(FsmRebuildCommand),
     ReportTurnLifecycle(ReportTurnLifecycleCommand),
     ReportUserInteraction(ReportUserInteractionCommand),
     ReportSessionClosed(ReportSessionClosedCommand),

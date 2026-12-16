@@ -19,7 +19,7 @@ use semantic_action::{
     FileObservationPath, FilePathSetPathPage, FilePathSetWrite, LlmRequestContentPage,
     LlmRequestContentWrite, LlmRequestLineage, LlmRequestLineageWrite, McpJsonRpcContentPage,
     McpJsonRpcContentWrite, SemanticAction, SemanticActionKind, SemanticActionLink,
-    SemanticActionPage,
+    SemanticActionPage, SemanticActionStatus,
 };
 
 use crate::{
@@ -63,6 +63,17 @@ pub struct SemanticActionSummary {
     pub actions: usize,
     pub links: usize,
     pub roots: usize,
+}
+
+/// Fields needed for behavioural analysis; unlike [`SemanticAction`] this does
+/// not hydrate attribute cold fields or links.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ActionSummary {
+    pub action_id: String,
+    pub kind: SemanticActionKind,
+    pub title: String,
+    pub status: SemanticActionStatus,
+    pub start_time: SystemTime,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -239,6 +250,25 @@ pub trait StorageBackend: crate::CgroupV1BindingStore + crate::CgroupV2BindingSt
     ) -> Result<(), StorageError>;
     fn list_semantic_actions(&self, trace_id: TraceId)
     -> Result<Vec<SemanticAction>, StorageError>;
+
+    /// Lean action projection for behavioural analysis.
+    ///
+    /// The default implementation reuses [`Self::list_semantic_actions`]; the
+    /// SQLite backend overrides it with a query that skips attribute decoding
+    /// and action links.
+    fn list_action_summaries(&self, trace_id: TraceId) -> Result<Vec<ActionSummary>, StorageError> {
+        Ok(self
+            .list_semantic_actions(trace_id)?
+            .into_iter()
+            .map(|action| ActionSummary {
+                action_id: action.action_id,
+                kind: action.kind,
+                title: action.title,
+                status: action.status,
+                start_time: action.start_time,
+            })
+            .collect())
+    }
     fn semantic_actions_page(
         &self,
         trace_id: TraceId,

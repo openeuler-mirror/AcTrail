@@ -166,6 +166,7 @@ pub enum ControlReply {
     TrackSettled(TrackSettleReply),
     TraceList(Vec<TraceListItem>),
     Doctor(DoctorReply),
+    FsmRebuild(FsmRebuildReply),
     TurnLifecycleRecorded,
     UserInteractionRecorded,
     SessionClosedRecorded,
@@ -182,6 +183,34 @@ pub enum ControlReply {
 pub struct ControlError {
     pub code: String,
     pub message: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FsmRebuildState {
+    Accepted,
+    AlreadyBuilding,
+}
+
+impl FsmRebuildState {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Accepted => "accepted",
+            Self::AlreadyBuilding => "already_building",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "accepted" => Some(Self::Accepted),
+            "already_building" => Some(Self::AlreadyBuilding),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FsmRebuildReply {
+    pub state: FsmRebuildState,
 }
 
 impl ControlError {

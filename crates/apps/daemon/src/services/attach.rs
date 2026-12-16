@@ -148,6 +148,7 @@ pub(crate) struct StorageAttachService {
     pub(super) export_runtime: ExportRuntime,
     pub(super) alert_ingress: AlertIngress,
     pub(super) idle_detection: idle_detector::IdleDetector,
+    pub(super) fsm: Option<std::sync::Arc<crate::services::fsm::FsmService>>,
     pub(super) agent_executions: agent_host::ExecutionStates,
     pub(super) idle_detection_alert_host: Option<std::sync::Arc<dyn plugin_system::AlertHost>>,
     pub(super) alert_forwarding: AlertForwardingService,

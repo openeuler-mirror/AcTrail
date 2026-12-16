@@ -14,11 +14,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_lifecycle_contract::{TurnLifecycleKind, UserInteractionState, WorkKind, WorkState};
 use control_contract::command::{
-    ControlCommand, DoctorCommand, ListTracesCommand, PluginCommandCommand, PluginConfigGetCommand,
-    PluginConfigUpdateCommand, PluginConfigValidateCommand, PluginListCommand, PluginLoadCommand,
-    PluginStatusCommand, PluginUnloadCommand, ProcessRef, RegisterSeccompListenerCommand,
-    ReportSessionClosedCommand, ReportTurnLifecycleCommand, ReportUserInteractionCommand,
-    ReportWorkLifecycleCommand, ResolveLaunchTlsPlanCommand, TrackRemoveCommand, TrackRemoveSettle,
+    ControlCommand, DoctorCommand, FsmRebuildCommand, ListTracesCommand, PluginCommandCommand,
+    PluginConfigGetCommand, PluginConfigUpdateCommand, PluginConfigValidateCommand,
+    PluginListCommand, PluginLoadCommand, PluginStatusCommand, PluginUnloadCommand, ProcessRef,
+    RegisterSeccompListenerCommand, ReportSessionClosedCommand, ReportTurnLifecycleCommand,
+    ReportUserInteractionCommand, ReportWorkLifecycleCommand, ResolveLaunchTlsPlanCommand,
+    TrackRemoveCommand, TrackRemoveSettle,
 };
 use control_contract::selector::TraceSelector;
 use model_core::binary_identity::{BinaryIdentity, BinaryIdentityTypeCode};
@@ -84,6 +85,10 @@ pub fn encode_command(command: &ControlCommand) -> Vec<u8> {
         }
         ControlCommand::Doctor(command) => {
             fields.push("doctor".to_string());
+            fields.push(command.request_id.get().to_string());
+        }
+        ControlCommand::FsmRebuild(command) => {
+            fields.push("fsm_rebuild_v1".to_string());
             fields.push(command.request_id.get().to_string());
         }
         ControlCommand::ReportTurnLifecycle(command) => {
@@ -233,6 +238,9 @@ pub fn decode_command(bytes: &[u8]) -> Result<ControlCommand, ControlCodecError>
             }))
         }
         "doctor" => Ok(ControlCommand::Doctor(DoctorCommand {
+            request_id: RequestId::new(parse_u64(field(&fields, 1)?, "request_id")?),
+        })),
+        "fsm_rebuild_v1" => Ok(ControlCommand::FsmRebuild(FsmRebuildCommand {
             request_id: RequestId::new(parse_u64(field(&fields, 1)?, "request_id")?),
         })),
         "plugin_list" => Ok(ControlCommand::PluginList(PluginListCommand {
@@ -544,3 +552,7 @@ fn nanos_to_system_time(nanos: u64) -> Result<SystemTime, ControlCodecError> {
         .checked_add(Duration::from_nanos(nanos))
         .ok_or_else(|| ControlCodecError::new("decode", "observed_at is out of range"))
 }
+
+#[cfg(test)]
+#[path = "../../../../../../tests/unit/crates/adapters/control/uds/transport/tests.rs"]
+mod tests;

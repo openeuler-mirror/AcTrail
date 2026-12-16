@@ -128,6 +128,8 @@
         <div class="donut-card token-card"><DonutChart :series="model.tokenSeries" :format-value="formatNumber" :center-label="t('stats.agent.features.tokens')" /><div class="legend"><span v-for="row in model.tokenSeries" :key="row.key"><i :style="{ background: row.color }" />{{ row.label }}</span></div></div>
       </div>
     </section>
+
+    <FsmOverviewPanel />
   </section>
 </template>
 
@@ -141,6 +143,7 @@ import { defaultRange, formatLatencyUs, formatNumber, rangeToMillis } from '../l
 import DonutChart from '../llm/DonutChart.vue';
 import MetricCard from '../llm/MetricCard.vue';
 import CompactTraceTimeline from './CompactTraceTimeline.vue';
+import FsmOverviewPanel from './FsmOverviewPanel.vue';
 import { AgentStatsModel, formatDurationNanos } from './model';
 
 const InputTokenDistributionChart = defineAsyncComponent(() => import('./InputTokenDistributionChart.vue'));

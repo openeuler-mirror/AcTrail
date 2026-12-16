@@ -18,7 +18,7 @@ use storage_contracts::StorageConfig;
 use super::{
     AccessControlConfig, AgentInvocationConfig, ApplicationProtocolConfig, ClusterConfig,
     CommandControlConfig, DiagnosticLogLevel, EbpfCollectorConfig, EnforcementConfig,
-    FileObservationConfig, IdleDetectionConfig, IpcLineageConfig, NetworkControlConfig,
+    FileObservationConfig, FsmConfig, IdleDetectionConfig, IpcLineageConfig, NetworkControlConfig,
     PayloadConfig, PayloadSocketConfig, PayloadTlsConfig, ProcessSeccompConfig,
     SeccompNotifyConfig, SemanticRetentionConfig, SocketPermissions, SseDataPolicy,
     StorageRetentionConfig, TraceFinalizationConfig, WebServerConfig, WorkloadDiagnosticsConfig,
@@ -74,6 +74,7 @@ pub struct OperatorConfig {
     pub workload_diagnostics: WorkloadDiagnosticsConfig,
     pub capture_profile: CaptureProfile,
     pub idle_detection: IdleDetectionConfig,
+    pub fsm: FsmConfig,
     pub ebpf_config: EbpfCollectorConfig,
     pub payload_config: PayloadConfig,
     pub seccomp_notify: SeccompNotifyConfig,

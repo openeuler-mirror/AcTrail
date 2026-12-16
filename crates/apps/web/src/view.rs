@@ -23,6 +23,9 @@ mod commands;
 mod daemon_status;
 #[path = "view/events.rs"]
 mod events;
+#[path = "view/fsm.rs"]
+mod fsm;
+pub(crate) use fsm::fsm_overview_json;
 #[path = "view/llm_trajectory.rs"]
 mod llm_trajectory;
 #[path = "view/payloads.rs"]

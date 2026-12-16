@@ -12,6 +12,13 @@ use config_export_filter::{CliCommands, CliParser};
 use storage_contracts::StorageConfig;
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct FsmWebConfig {
+    pub enabled: bool,
+    pub db_path: PathBuf,
+    pub control_socket: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct WebConfig {
     pub storage: StorageConfig,
     pub cluster_root: Option<PathBuf>,
@@ -21,6 +28,7 @@ pub struct WebConfig {
     pub operator_config_path: Option<PathBuf>,
     pub operator_config: Option<OperatorConfig>,
     pub(crate) operator_config_text: Option<Arc<str>>,
+    pub fsm: Option<FsmWebConfig>,
 }
 
 #[derive(Parser)]
@@ -56,6 +64,9 @@ struct WebFlags {
     /// Override the storage path.
     #[arg(long, value_name = "PATH", allow_hyphen_values = true)]
     storage_path: Option<String>,
+    /// FSM model database when no operator config is used.
+    #[arg(long, value_name = "PATH", allow_hyphen_values = true)]
+    fsm_db: Option<String>,
     /// Override the listening address.
     #[arg(long, value_name = "ADDR")]
     addr: Option<IpAddr>,
@@ -170,6 +181,22 @@ impl WebFlags {
             }
         };
         let alerts = config.map(|config| config.web.alerts).unwrap_or_default();
+        let fsm = if let Some(path) = self.fsm_db {
+            if path.is_empty() {
+                return Err("--fsm-db must not be empty".to_owned());
+            }
+            Some(FsmWebConfig {
+                enabled: true,
+                db_path: PathBuf::from(path),
+                control_socket: None,
+            })
+        } else {
+            config.map(|config| FsmWebConfig {
+                enabled: config.fsm.enabled,
+                db_path: config.fsm.db_path.clone(),
+                control_socket: Some(config.socket_path.clone()),
+            })
+        };
         if let Some(operator) = &mut operator_config {
             operator.storage = storage.clone();
             operator.web.listen_addr = listen_addr;
@@ -184,6 +211,7 @@ impl WebFlags {
             operator_config_path: path,
             operator_config,
             operator_config_text: text.map(Into::into),
+            fsm,
         })
     }
 }

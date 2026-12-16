@@ -4,7 +4,7 @@ use collector_capability::CollectorDescriptor;
 use config_core::daemon::{
     AccessControlConfig, AgentInvocationConfig, AlertForwardingConfig, ApplicationProtocolConfig,
     CommandControlConfig, DiagnosticLogLevel, EbpfCollectorConfig, EnforcementConfig,
-    FileObservationConfig, IdleDetectionConfig, NetworkControlConfig, PayloadConfig,
+    FileObservationConfig, FsmConfig, IdleDetectionConfig, NetworkControlConfig, PayloadConfig,
     PluginAlertRuntimeConfig, ProcessSeccompConfig, SeccompNotifyConfig, SemanticRetentionConfig,
     StorageRetentionConfig, TraceFinalizationConfig,
 };
@@ -51,6 +51,7 @@ pub(crate) fn build_runtime_wiring_with_storage_retention(
     agent_invocation: AgentInvocationConfig,
     semantic_retention: SemanticRetentionConfig,
     idle_detection: IdleDetectionConfig,
+    fsm_config: FsmConfig,
     file_observation: FileObservationConfig,
     application_protocol: ApplicationProtocolConfig,
     resource_metrics: resource_profiling::ResourceProfilingConfig,
@@ -77,6 +78,7 @@ pub(crate) fn build_runtime_wiring_with_storage_retention(
         agent_invocation,
         semantic_retention,
         idle_detection,
+        fsm_config,
         file_observation,
         application_protocol,
         resource_metrics,
@@ -106,6 +108,7 @@ pub(crate) fn build_runtime_wiring_with_provider_rule_set_and_storage_retention(
     agent_invocation: AgentInvocationConfig,
     semantic_retention: SemanticRetentionConfig,
     idle_detection: IdleDetectionConfig,
+    fsm_config: FsmConfig,
     file_observation: FileObservationConfig,
     application_protocol: ApplicationProtocolConfig,
     resource_metrics: resource_profiling::ResourceProfilingConfig,
@@ -136,6 +139,7 @@ pub(crate) fn build_runtime_wiring_with_provider_rule_set_and_storage_retention(
         agent_invocation,
         semantic_retention,
         idle_detection,
+        fsm_config,
         file_observation,
         application_protocol,
         resource_metrics,
@@ -165,6 +169,7 @@ fn build_runtime_wiring_with_attach_service(
     agent_invocation: AgentInvocationConfig,
     semantic_retention: SemanticRetentionConfig,
     idle_detection: IdleDetectionConfig,
+    fsm_config: FsmConfig,
     file_observation: FileObservationConfig,
     application_protocol: ApplicationProtocolConfig,
     resource_metrics: resource_profiling::ResourceProfilingConfig,
@@ -191,6 +196,7 @@ fn build_runtime_wiring_with_attach_service(
     );
     let mut storage = open_storage_backend(&storage_config, StorageOpenMode::ReadWrite)
         .map_err(|error| ControlError::new(error.stage, error.message))?;
+    let fsm = crate::services::fsm::FsmService::start(fsm_config, storage_config.clone());
     let trace_id_seed = storage
         .next_trace_id_seed()
         .map_err(|error| ControlError::new(error.stage, error.message))?;
@@ -242,6 +248,7 @@ fn build_runtime_wiring_with_attach_service(
             command_control_config.clone(),
             network_control_config.clone(),
             export_runtime,
+            fsm.clone(),
             provider_classifier,
             true,
         )?,
@@ -273,6 +280,7 @@ fn build_runtime_wiring_with_attach_service(
             command_control_config.clone(),
             network_control_config.clone(),
             export_runtime,
+            fsm.clone(),
         )?,
     };
     // Startup recovery may have persisted lifecycle records and diagnostics.

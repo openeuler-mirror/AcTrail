@@ -92,6 +92,13 @@ where
                 self.authorize_trace_owner(peer, command.trace_id)
             }
             ControlCommand::ListTraces(_) | ControlCommand::Doctor(_) => Ok(()),
+            ControlCommand::FsmRebuild(_) => {
+                if peer.is_trusted_host_root() {
+                    Ok(())
+                } else {
+                    Err(peer_error("fsm administration requires a host root peer"))
+                }
+            }
             ControlCommand::PluginList(_)
             | ControlCommand::PluginStatus(_)
             | ControlCommand::PluginLoad(_)

@@ -21,6 +21,8 @@ checkpoint_sqlite = { path = "../../adapters/storage/checkpoint" }
 config_core = { path = "../../core/config" }
 config_export_filter = { path = "../../core/config_export_filter" }
 control_contract = { path = "../../contracts/control_plane" }
+fsm_monitor = { path = "../../core/fsm_monitor" }
+fsm_sqlite = { path = "../../storage/adapters/fsm_sqlite" }
 model_core = { path = "../../core/model" }
 plugin_system = { path = "../../core/plugin_system" }
 semantic_action = { path = "../../contracts/semantic_action" }
@@ -37,3 +39,4 @@ tempfile = "3"
 
 [dev-dependencies]
 sqlite_storage = { path = "../../storage/adapters/sqlite" }
+tempfile = "3"

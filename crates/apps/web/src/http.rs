@@ -3,11 +3,16 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use control_contract::command::{ControlCommand, FsmRebuildCommand};
+use control_contract::reply::{ControlReply, FsmRebuildState};
 use flate2::Compression;
 use flate2::write::GzEncoder;
+use model_core::ids::RequestId;
+use uds_control_client::{UdsControlClient, UdsSocketTransport};
 
 use crate::args::WebConfig;
 use crate::configuration::ConfigEditor;
@@ -49,12 +54,16 @@ use query::{
 use trace_routes::route_trace_api;
 
 const STATUS_OK: &str = "200 OK";
+const STATUS_ACCEPTED: &str = "202 Accepted";
 const STATUS_BAD_REQUEST: &str = "400 Bad Request";
 const STATUS_NOT_FOUND: &str = "404 Not Found";
 const STATUS_METHOD_NOT_ALLOWED: &str = "405 Method Not Allowed";
 const STATUS_CONFLICT: &str = "409 Conflict";
 const STATUS_PAYLOAD_TOO_LARGE: &str = "413 Payload Too Large";
 const STATUS_INTERNAL_ERROR: &str = "500 Internal Server Error";
+const STATUS_SERVICE_UNAVAILABLE: &str = "503 Service Unavailable";
+
+static FSM_REBUILD_REQUEST_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Upper bound for a request body. Every endpoint that reads one parses a small
 /// JSON document (config edits, plugin commands, explore queries), so a larger
@@ -109,6 +118,7 @@ pub fn serve_listener(
         trace_list: trace_list::TraceListLimits::load()?,
         operator_config_path: None,
         operator_config: None,
+        fsm: None,
         operator_config_text: None,
         config_editor: None,
     };
@@ -131,6 +141,7 @@ fn serve_listener_with_config(
         trace_list: trace_list::TraceListLimits::load()?,
         operator_config_path: config.operator_config_path.clone(),
         operator_config: config.operator_config,
+        fsm: config.fsm,
         operator_config_text: config.operator_config_text,
         config_editor: config
             .operator_config_path
@@ -174,6 +185,7 @@ struct WebContext {
     trace_list: trace_list::TraceListLimits,
     operator_config_path: Option<std::path::PathBuf>,
     operator_config: Option<OperatorConfig>,
+    fsm: Option<crate::FsmWebConfig>,
     operator_config_text: Option<Arc<str>>,
     config_editor: Option<Arc<ConfigEditor>>,
 }
@@ -302,6 +314,9 @@ fn write_response(stream: &mut TcpStream, response: &Response) -> std::io::Resul
     if let Some(encoding) = response.content_encoding {
         headers.push_str(&format!("Content-Encoding: {encoding}\r\n"));
     }
+    if let Some(cache_control) = response.cache_control {
+        headers.push_str(&format!("Cache-Control: {cache_control}\r\n"));
+    }
     headers.push_str("\r\n");
     stream.write_all(headers.as_bytes())?;
     stream.write_all(&response.body)
@@ -384,6 +399,70 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, RequestReadError> {
     })
 }
 
+fn fsm_rebuild(context: &WebContext) -> Result<Response, String> {
+    let Some(fsm) = context.fsm.as_ref() else {
+        return Ok(Response::json_status(
+            STATUS_CONFLICT,
+            serde_json::json!({ "error": "fsm_disabled" }).to_string(),
+        ));
+    };
+    if !fsm.enabled {
+        return Ok(Response::json_status(
+            STATUS_CONFLICT,
+            serde_json::json!({ "error": "fsm_disabled" }).to_string(),
+        ));
+    }
+    let Some(socket) = fsm.control_socket.as_ref() else {
+        return Ok(Response::json_status(
+            STATUS_SERVICE_UNAVAILABLE,
+            serde_json::json!({ "error": "daemon_control_unavailable" }).to_string(),
+        ));
+    };
+    let seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos() as u64)
+        .unwrap_or(0);
+    let request_id = RequestId::new(seed ^ FSM_REBUILD_REQUEST_SEQ.fetch_add(1, Ordering::Relaxed));
+    let mut client = UdsControlClient::new(UdsSocketTransport::new(socket.clone()));
+    match client.send(ControlCommand::FsmRebuild(FsmRebuildCommand { request_id })) {
+        Ok(ControlReply::FsmRebuild(reply)) => {
+            let (status, already_running) = match reply.state {
+                FsmRebuildState::Accepted => (STATUS_ACCEPTED, false),
+                FsmRebuildState::AlreadyBuilding => (STATUS_CONFLICT, true),
+            };
+            Ok(Response::json_status(
+                status,
+                serde_json::json!({
+                    "state": "building",
+                    "already_running": already_running,
+                })
+                .to_string(),
+            ))
+        }
+        Ok(_) => Ok(Response::json_status(
+            STATUS_INTERNAL_ERROR,
+            serde_json::json!({ "error": "unexpected_control_reply" }).to_string(),
+        )),
+        Err(error) => {
+            let status = if error.code == "transport" {
+                STATUS_SERVICE_UNAVAILABLE
+            } else if error.code == "fsm_disabled" {
+                STATUS_CONFLICT
+            } else {
+                STATUS_INTERNAL_ERROR
+            };
+            Ok(Response::json_status(
+                status,
+                serde_json::json!({
+                    "error": error.code,
+                    "message": error.message,
+                })
+                .to_string(),
+            ))
+        }
+    }
+}
+
 fn route(request: &Request, context: &WebContext) -> Result<Response, String> {
     let (path, query) = split_request_target(&request.path);
     if path == "/api/config/editable" {
@@ -397,6 +476,15 @@ fn route(request: &Request, context: &WebContext) -> Result<Response, String> {
             ));
         }
         return Ok(Response::json(view::clear_cache_json()?));
+    }
+    if path == "/api/stats/fsm/rebuild" {
+        if request.method != "POST" {
+            return Ok(Response::text(
+                STATUS_METHOD_NOT_ALLOWED,
+                "POST required for /api/stats/fsm/rebuild",
+            ));
+        }
+        return fsm_rebuild(context);
     }
     if path == "/api/stats/llm-requests/explore" {
         if request.method != "POST" {
@@ -477,6 +565,14 @@ fn route(request: &Request, context: &WebContext) -> Result<Response, String> {
         "/api/daemon/status" => {
             view::daemon_status_json(context.operator_config.as_ref()).map(Response::json)
         }
+        "/api/stats/fsm/overview" => match context.fsm.as_ref() {
+            Some(fsm) => {
+                view::fsm_overview_json(fsm).map(|value| Response::json(value.to_string()))
+            }
+            None => Ok(Response::json(
+                serde_json::json!({ "enabled": false }).to_string(),
+            )),
+        },
         "/api/stats/token-usage" => match parse_token_usage_stats_query(query) {
             Ok(query) => view::token_usage_stats_json(&context.storage, query).map(Response::json),
             Err(error) => Ok(Response::text(STATUS_BAD_REQUEST, error)),
@@ -549,11 +645,14 @@ struct Response {
     content_type: &'static str,
     body: Vec<u8>,
     content_encoding: Option<&'static str>,
+    cache_control: Option<&'static str>,
 }
 
 impl Response {
     fn static_asset(asset: render::StaticAsset) -> Self {
-        Self::text_bytes(STATUS_OK, asset.content_type, asset.body.to_vec())
+        let mut response = Self::text_bytes(STATUS_OK, asset.content_type, asset.body.to_vec());
+        response.cache_control = Some("no-cache");
+        response
     }
 
     fn json(body: String) -> Self {
@@ -562,6 +661,10 @@ impl Response {
             "application/json; charset=utf-8",
             body.into_bytes(),
         )
+    }
+
+    fn json_status(status: &'static str, body: String) -> Self {
+        Self::text_bytes(status, "application/json; charset=utf-8", body.into_bytes())
     }
 
     fn csv(body: String) -> Self {
@@ -582,6 +685,7 @@ impl Response {
             content_type,
             body,
             content_encoding: None,
+            cache_control: None,
         }
     }
 

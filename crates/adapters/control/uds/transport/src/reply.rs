@@ -5,8 +5,9 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use control_contract::reply::{
-    ControlError, ControlReply, DoctorReply, LaunchTlsPlanDescriptor, LaunchTlsPlanReply,
-    LaunchTlsPlanStatus, LaunchTlsPlanUnavailableReason, PluginCommandReply, PluginConfigReply,
+    ControlError, ControlReply, DoctorReply, FsmRebuildReply, FsmRebuildState,
+    LaunchTlsPlanDescriptor, LaunchTlsPlanReply, LaunchTlsPlanStatus,
+    LaunchTlsPlanUnavailableReason, PluginCommandReply, PluginConfigReply,
     PluginConfigValidationReply, TraceListItem, TrackAddReply, TrackSettleReply,
 };
 use model_core::ids::{TraceId, TraceName};
@@ -120,6 +121,10 @@ pub fn encode_reply(reply: &Result<ControlReply, ControlError>) -> Vec<u8> {
             fields.push(reply.loaded_policy_plugins.len().to_string());
             fields.extend(reply.loaded_policy_plugins.iter().cloned());
             fields.push(reply.storage_ready.to_string());
+        }
+        Ok(ControlReply::FsmRebuild(reply)) => {
+            fields.push("reply_fsm_rebuild_v1".to_string());
+            fields.push(reply.state.as_str().to_string());
         }
         Ok(ControlReply::PluginList(items)) => {
             fields.push("reply_plugin_list_v2".to_string());
@@ -331,6 +336,11 @@ pub fn decode_reply(bytes: &[u8]) -> Result<Result<ControlReply, ControlError>, 
                 loaded_policy_plugins,
                 storage_ready,
             })))
+        }
+        "reply_fsm_rebuild_v1" => {
+            let state = FsmRebuildState::parse(field(&fields, 1)?)
+                .ok_or_else(|| ControlCodecError::new("decode", "unknown fsm rebuild state"))?;
+            Ok(Ok(ControlReply::FsmRebuild(FsmRebuildReply { state })))
         }
         "reply_plugin_list" => {
             let (items, _) = decode_plugin_statuses_v1(&fields, 1)?;

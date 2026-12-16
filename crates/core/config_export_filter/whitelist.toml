@@ -78,8 +78,29 @@ enabled = [
     "host-resources", "workload-resources",
     "traces", "summary", "processes", "events", "network", "payloads",
     "payload", "actions", "diagnostics", "tls-flow", "export-json", "export-otel",
+    "fsm",
 ]
 options = ["--config", "--storage-path", "--storage-config", "--output-format"]
+
+[actrailviewer.cli.fsm]
+enabled = ["train", "show", "predict", "monitor", "report"]
+options = ["--fsm-db"]
+
+[actrailviewer.cli.fsm.train]
+options = [
+    "--granularity", "--include-kind", "--exclude-kind", "--exclude-category",
+    "--no-filter-rare", "--keep-exec-failures", "--max-symbol-chars",
+    "--trace-name", "--trace-id",
+]
+
+[actrailviewer.cli.fsm.predict]
+options = ["--prefix", "--top-k"]
+
+[actrailviewer.cli.fsm.monitor]
+options = ["--trace-id"]
+
+[actrailviewer.cli.fsm.report]
+options = ["--trace-name", "--trace-id", "--limit"]
 
 [actrailviewer.cli.host-resources]
 options = ["--boot-id", "--since", "--until", "--limit"]
@@ -124,4 +145,4 @@ options = ["--trace-id", "--output"]
 options = ["--trace-id", "--output"]
 
 [actrailweb.cli]
-options = ["--config", "--storage-path", "--addr", "--port", "--request-read-timeout-ms"]
+options = ["--config", "--storage-path", "--fsm-db", "--addr", "--port", "--request-read-timeout-ms"]

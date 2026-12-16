@@ -68,6 +68,7 @@ impl StorageAttachService {
         command_control: CommandControlConfig,
         network_control: NetworkControlConfig,
         export_runtime: ExportRuntime,
+        fsm: Option<std::sync::Arc<crate::services::fsm::FsmService>>,
     ) -> Result<Self, control_contract::reply::ControlError> {
         Self::new_with_provider_classifier(
             profiles,
@@ -97,6 +98,7 @@ impl StorageAttachService {
             command_control,
             network_control,
             export_runtime,
+            fsm,
             Box::new(NoopProviderClassifier),
             false,
         )
@@ -130,6 +132,7 @@ impl StorageAttachService {
         command_control_config: CommandControlConfig,
         network_control_config: NetworkControlConfig,
         export_runtime: ExportRuntime,
+        fsm: Option<std::sync::Arc<crate::services::fsm::FsmService>>,
         provider_classifier: Box<dyn ProviderClassifier>,
         provider_classification_enabled: bool,
     ) -> Result<Self, control_contract::reply::ControlError> {
@@ -356,6 +359,7 @@ impl StorageAttachService {
             alert_ingress,
             idle_detection,
             idle_detection_alert_host,
+            fsm,
             agent_executions,
             alert_forwarding,
             post_trace_broker,

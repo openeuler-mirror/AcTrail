@@ -10,6 +10,8 @@ const props = defineProps({
   ariaLabel: { type: String, required: true },
 });
 
+const emit = defineEmits(['click']);
+
 const host = ref(null);
 let chart = null;
 let resizeObserver = null;
@@ -26,6 +28,7 @@ onMounted(async () => {
 
   chart = runtime.init(host.value, null, { renderer: 'svg' });
   chart.setOption(props.option, { notMerge: true, lazyUpdate: true });
+  chart.on('click', (params) => emit('click', params));
   resizeObserver = new ResizeObserver(scheduleResize);
   resizeObserver.observe(host.value);
   scheduleResize();

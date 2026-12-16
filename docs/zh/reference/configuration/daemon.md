@@ -231,6 +231,46 @@ Web 提供本地分析与插件管理，部署范围为可信网络。
 | `export.snapshot.payload_bytes_enabled` | `true` | 在 graph JSON 中导出 payload 字节内容 |
 | `export.snapshot.payload_text_enabled` | `true` | 在 graph JSON 中导出 payload 文本内容 |
 
+## `[behavior_analysis]`
+
+可选的行为分析（基于有限状态自动机）。默认关闭；关闭时不启动线程、不创建模型数据库，
+Web 的 Stats → Agent Overview 也不显示行为模型卡片。旧配置中的 `[fsm]` 作为兼容别名
+仍可解析，新配置应使用 `[behavior_analysis]`。启用、Web/CLI 使用和指标解读见
+[Agent 行为模型](../../operations/behavior-analysis.md)。
+
+| 字段 | 默认值 | 含义 |
+| --- | --- | --- |
+| `enabled` | `false` | 启用后台行为模型构建与 Web 卡片 |
+| `db_path` | `/var/lib/actrail/analysis/fsm.sqlite` | 独立的模型/状态 SQLite 文件 |
+| `granularity` | `tool` | 符号粒度：`category`、`kind`、`tool`、`command` |
+| `include_kinds` | `[]` | 保留的 kind/符号/类别 glob |
+| `exclude_kinds` | `[]` | 排除的 kind/符号/类别 glob |
+| `exclude_categories` | `[]` | 排除的类别 |
+| `filter_rare` | `true` | 丢弃只出现一次的转移（除非是唯一后继） |
+| `drop_exec_failures` | `true` | 丢弃失败的 `process.exec`/`command.invocation` |
+| `max_symbol_chars` | `48` | 符号最大字符数 |
+| `trace_names` | `[]` | 仅使用这些 display name 的 trace；空表示全部 |
+| `include_active_traces` | `false` | 是否纳入未终态 trace；默认只用终态 trace |
+| `metrics_sample_traces` | `0` | 计算指标时最多读取的 trace 数；0 表示全部 |
+| `progress_update_every` | `10` | 每处理 N 条 trace 更新一次进度 |
+| `rebuild_policy` | `on-change` | `on-change`：源签名未变时复用模型；`always`：每次启动重建 |
+
+步长固定为 `tool-call`，每个工具调用意图计为一步；`unit` 已不再是配置项。旧配置中的
+`unit = "tool-call"` 会被接受并忽略，其他值在启动时拒绝。
+
+行为要点：
+
+- `actraild` 启动时先做一次 **只读元数据扫描**（`list_traces`，不读取 semantic actions），
+  计算源签名：trace 数量、trace ID 集合哈希、终态元数据哈希、配置哈希和
+  extractor 版本。
+- `rebuild_policy = "on-change"` 且签名与活动模型一致时，不重建，只写入
+  `ready/reused` 状态；否则在后台线程重建。`always` 总是重建。
+- 模型写入使用独立事务并原子切换 `active_model_id`；Web 只读读取该文件。
+- 手工重建通过 control socket 命令 `fsm_rebuild_v1`；Web 卡片上的
+  **Rebuild model** 按钮会调用它。该操作要求 host root 对端（与插件管理相同的
+  控制面权限）。
+- 行为模型构建使用独立的只读 storage 连接，不经过 recording 热路径。
+
 ## `[supervision]`
 
 | 字段 | 当前默认值 | 含义 |

@@ -61,6 +61,10 @@ impl StorageAttachService {
 impl AttachService for StorageAttachService {
     type LaunchOperation = PendingLaunchAttachment;
 
+    fn fsm(&self) -> Option<std::sync::Arc<crate::services::fsm::FsmService>> {
+        self.fsm.clone()
+    }
+
     fn begin_launch(
         &mut self,
         traces: &mut trace_runtime::TraceRuntime,

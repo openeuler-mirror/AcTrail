@@ -8,6 +8,7 @@ license = "MulanPSL-2.0"
 file_permissions = { path = "../file_permissions" }
 storage_contracts = { path = "../../contracts/storage" }
 resource_profiling = { path = "../resource_profiling" }
+fsm_monitor = { path = "../fsm_monitor" }
 idle_detector = { path = "../idle_detector" }
 model_core = { path = "../model" }
 payload_capability = { path = "../../contracts/payload/capability" }

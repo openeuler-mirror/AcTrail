@@ -68,6 +68,7 @@
 │       │   └── [x] quickstart.md # 首次运行指南
 │       ├── [x] operations/ # 运维操作指南
 │       │   ├── [x] README.md # 操作导航
+│       │   ├── [x] behavior-analysis.md # Agent 行为模型操作
 │       │   ├── [x] checkpoint.md # 配置、启动与回滚操作，支持 Btrfs、AgentNS 和 Xiaoo 后端
 │       │   ├── [x] daemon/ # 守护进程操作
 │       │   │   ├── [x] configure.md # 配置操作

@@ -1,4 +1,4 @@
-import { BarChart, ScatterChart } from 'echarts/charts';
+import { BarChart, GraphChart, ScatterChart } from 'echarts/charts';
 import {
   DataZoomComponent,
   GridComponent,
@@ -12,6 +12,7 @@ import { SVGRenderer } from 'echarts/renderers';
 use([
   ScatterChart,
   BarChart,
+  GraphChart,
   GridComponent,
   TooltipComponent,
   DataZoomComponent,

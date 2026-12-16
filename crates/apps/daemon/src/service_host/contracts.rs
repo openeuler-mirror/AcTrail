@@ -26,6 +26,7 @@ pub trait AttachService {
     /// Descriptor remains valid while the caller owns this waiting operation.
     fn launch_poll_fd(operation: &Self::LaunchOperation) -> RawFd;
 
+    fn fsm(&self) -> Option<std::sync::Arc<crate::services::fsm::FsmService>>;
     fn process_record(&self, process: ProcessIdentity) -> Result<ProcessRecord, ControlError>;
     fn host_pid_for_process(&self, process: ProcessIdentity) -> Result<u32, ControlError> {
         self.process_record(process)?

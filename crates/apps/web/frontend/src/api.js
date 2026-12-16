@@ -341,3 +341,17 @@ export function readPayload(traceId, payloadId) {
 }
 
 export function readTraceResources(traceId) { return fetchJson(`/api/traces/${encodeURIComponent(traceId)}/resources?limit=1000`); }
+
+export function readFsmOverview({ signal } = {}) {
+  return fetchJson('/api/stats/fsm/overview', { signal });
+}
+
+export async function rebuildFsm() {
+  const response = await fetch('/api/stats/fsm/rebuild', { method: 'POST' });
+  const body = await response.json().catch(() => ({}));
+  if (response.ok || (response.status === 409 && body.already_running)) {
+    return body;
+  }
+  const detail = body.message || body.error || `${response.status} ${response.statusText}`;
+  throw new Error(detail);
+}

@@ -161,6 +161,9 @@ impl StorageAttachService {
             failures.push(format!("alert drain: {}: {}", error.code, error.message));
         }
         self.alert_forwarding.shutdown();
+        if let Some(fsm) = self.fsm.as_ref() {
+            fsm.shutdown();
+        }
         if failures.is_empty() {
             Ok(())
         } else {
