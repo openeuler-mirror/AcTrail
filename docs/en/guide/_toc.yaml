@@ -1,0 +1,36 @@
+label: AcTrail User Guide
+isManual: true
+description: Introduction to AcTrail, installation, deployment, and usage
+sections:
+  - label: Introduction
+    href: ./introduce.md
+  - label: Installation and deployment
+    sections:
+      - label: Choose a deployment mode
+        href: ./deploy_guide/choose_a_mode.md
+      - label: Host deployment
+        href: ./deploy_guide/host.md
+      - label: Container deployment
+        href: ./deploy_guide/container.md
+      - label: Virtual container deployment
+        href: ./deploy_guide/virtual_container.md
+      - label: Common issues and troubleshooting
+        href: ./deploy_guide/trouble_shooting.md
+  - label: Usage
+    sections:
+      - label: Using AcTrail
+        href: ./user_guide/user_guide.md
+      - label: Plugin management
+        sections:
+          - label: Manage plugins
+            href: ../operations/plugins/manage.md
+          - label: Enable otel-http
+            href: ../operations/plugins/otel_http.md
+          - label: Enable otel-jsonl
+            href: ../operations/plugins/otel_jsonl.md
+          - label: Enable activity-anomaly
+            href: ../operations/plugins/activity_anomaly.md
+      - label: Troubleshooting
+        sections:
+          - label: Troubleshoot plugins
+            href: ../operations/troubleshooting/plugins.md
