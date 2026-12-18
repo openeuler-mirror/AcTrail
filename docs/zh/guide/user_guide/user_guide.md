@@ -280,6 +280,8 @@ AcTrail 默认使用 `/etc/actrail/actraild.conf`，以下介绍配置文件的�
 sudo actrailctl init
 ```
 
+**升级 AcTrail 后，需执行 `sudo actrailctl init -f` 重新生成配置文件。** 该命令会覆盖原配置。
+
 生成的默认配置文件内容如下：
 
 ```toml

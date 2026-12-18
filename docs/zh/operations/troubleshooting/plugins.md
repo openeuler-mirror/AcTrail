@@ -41,4 +41,4 @@ sudo actraild --config /etc/actrail/actraild.conf plugin status \
 
 **处理：** Runtime instance 需要显式 unload 后重新 load；startup list 变更需要重启 daemon。同一个 instance 不同时交给 startup list 与 persisted runtime registration 管理。
 
-正常生命周期操作见 [管理插件](../plugins/manage.md)，精确接口契约见 [插件 API](../../reference/plugin-api/README.md)。
+正常生命周期操作见 [管理插件](../plugins/manage.md)。插件 API 定义了精确的接口契约。

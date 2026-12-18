@@ -88,12 +88,10 @@ path = "$SB/data/resources.sqlite"
 observed = true
 counts = true
 bytes = true
-errors = true
 [file_observation.collection.write]
 observed = true
 counts = true
 bytes = true
-errors = true
 [file_observation.enumerate]
 enabled = true
 [payload.tls]
