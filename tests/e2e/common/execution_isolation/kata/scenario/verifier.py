@@ -40,6 +40,7 @@ class SandboxAlertVerifier:
         self._alerts = alerts
         self._coordination = HostCoordination(coordination)
         self._guest = guest
+        self.source: tuple[int, int] | None = None
 
     def wait_tcp(self, port: int) -> None:
         deadline = time.monotonic() + self._config.ready_timeout_seconds
@@ -157,7 +158,8 @@ class SandboxAlertVerifier:
         while time.monotonic() < deadline:
             self.require_alive(gateway, "gateway")
             if any(
-                record.category == "sandbox.resource.oom_risk"
+                (record.gateway_id, record.sb_id) == self.source
+                and record.category == "sandbox.resource.oom_risk"
                 for record in self._alerts.records()
             ):
                 return
@@ -230,12 +232,8 @@ class SandboxAlertVerifier:
     ) -> dict[str, SandboxAlertRecord]:
         selected: dict[str, SandboxAlertRecord] = {}
         for record in self._alerts.records():
-            if record.gateway_id <= 0 or record.sb_id <= 0:
-                raise AssertionError(
-                    self._config.IDENTITY.failure(
-                        f"invalid sandbox alert source: {record}"
-                    )
-                )
+            if (record.gateway_id, record.sb_id) != self.source:
+                continue
             if record.category.startswith("sandbox.process."):
                 if record.process is None or record.process["pid"] != root_pid:
                     continue

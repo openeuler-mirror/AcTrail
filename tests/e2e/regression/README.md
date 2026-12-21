@@ -17,8 +17,8 @@
 | 参数 | 用途 |
 | --- | --- |
 | `--case NAME` | 选择测例，可重复指定 |
-| `--bin-dir PATH` | 指定 AcTrail 二进制目录 |
-| `--profile PATH` | 显式加载指定测试配置；省略时不加载 profile |
+| `--bin-dir PATH` | 指定非 Kata 用例的 AcTrail 二进制目录 |
+| `--profile PATH` | 只为非 Kata 用例加载指定 JSON 配置 |
 | `--fail-fast` | 首个失败后停止 |
 | `--no-cleanup` | 保留运行数据和日志 |
 | `--log-dir PATH` | 指定日志目录 |
@@ -32,7 +32,53 @@
 | 失败 | 执行或检查失败，详细原因见日志 |
 | 跳过 | 未满足运行条件，输出中显示原因 |
 
-日志位于 `<log-dir>/<case>.log`，使用 `--no-cleanup` 保留。
+非 Kata 用例的日志位于 `<log-dir>/<case>.log`，使用 `--no-cleanup` 保留。
+
+## Kata 回归
+
+在仓库根目录使用具备项目构建工具链的 Linux root 环境，Python 版本须为 3.11 或更高。仅选择下列 Kata 用例时，执行器按需用 Cargo 构建当前工作区的程序，不运行系统安装脚本。混跑其他用例仍会调用 `scripts/install-release.sh`，可能写入系统目录。两种模式都根据本轮 Cargo 输出选择 Kata 程序，支持 `target/release` 和显式本机目标的 `target/<host-triple>/release`。构建输出缺失、跨平台或来自多个目录时停止。实际目录见 `kata_bin_dir`。只列出用例可使用 `--list`，无需 root、机器配置或 KVM。
+
+### 首次配置
+
+只在回归机上复制一次[配置模板](../common/kata_runtime/kata-test.toml.example)。核对文件中的绝对路径，切换分支和工作目录可共用这份配置。普通部署不需要这个文件。
+
+```bash
+if [ ! -e /etc/actrail/kata-test.toml ]; then
+  install -D -m 0600 tests/e2e/common/kata_runtime/kata-test.toml.example /etc/actrail/kata-test.toml
+fi
+test -r /dev/kvm && test -w /dev/kvm
+ctr -n default images ls -q | grep -Fx docker.io/library/actrail-openeuler-workload:24.03
+```
+
+- `runtime` 的格式为 `io.containerd.<handler>.v2`，默认值为 `io.containerd.kata332.v2`。执行器先校验格式再探测 KVM。格式错误时报告 `FAILED`，并指出配置文件、字段和错误值。
+- 基础和并发按 `backend` 选用 `stratovirt` 或 `cloud-hypervisor`。隔离用例固定使用各自的后端。只需配置要用的后端。检查 containerd、Kata runtime、匹配的 shim、VMM 和共享文件系统所需的 virtiofsd。x86_64 的 StratoVirt 在 `[stratovirt]` 中指定 `vmlinuz`，Cloud Hypervisor 和 aarch64 使用 `vmlinux`。执行器优先使用 `kata_prefix/bin/kata-runtime`，再从 `/usr/local/bin` 查找安装器创建的版本化 shim 别名，随后补充所选 VMM、virtiofsd 的目录和登录 PATH。三类用例均在启动前核对 shim 版本，并记录解析出的程序路径。
+- `image_source`、`kernel` 和可选的 `config_source` 按公共配置、后端段、角色段的顺序覆盖。通常 Base 与 Data 共用一份镜像。要分开时只在 `[base]` 或 `[data]` 覆盖不同的字段。并发只读 Data。隔离优先读取 `isolation_image_source`，忽略角色覆盖。
+- Data 内核旁需要匹配的 `<内核文件名>.config` 或 `config-<版本>`，用于检查 BTF 和 eBPF 能力。StratoVirt 和 Cloud Hypervisor 回归只检查 containerd 的 `default` 命名空间中已有的 workload 镜像，忽略 `workload_image_archive`，不会自动导入或拉取。缺少镜像时按[源码部署手册](../../../docs/zh/operations/deployment/virtual_container.md)第 3.7 节构建并导入。
+- 并发和隔离需要 `xiaoo` 指向可执行文件。Firecracker 另外需要 jailer、devmapper 和[单平台 workload 归档](execution_isolation_firecracker/v2/README.zh.md#手动测试)。镜像更新后需重新导出该归档。
+
+### 日常执行
+
+单跑基础回归使用 `python3.11 tests/e2e/regression/test_all.py --case virtual_container`。全部五项可以一次选择，按需删去不测的 `--case` 行。
+
+```bash
+python3.11 tests/e2e/regression/test_all.py \
+  --case virtual_container \
+  --case virtual_container_xiaoo_concurrency \
+  --case execution_isolation_stratovirt \
+  --case execution_isolation_cloud_hypervisor \
+  --case execution_isolation_firecracker \
+  --log-dir "$PWD/local/kata/logs" --color never
+```
+
+首次运行会在 `local/kata/test-artifacts/<摘要>/` 生成所需制品。之后会校验并复用，输入变化或制品损坏时重新构建。无需手动准备包、传入 `--profile` 或激活部署链接。回归包只使用本轮构建的 TLS 探针，忽略输出目录中残留的可选 musl 探针。基础回归先执行部署契约和模拟 `ctr` 的生命周期检查，再用两台先后启动的 VM 分别验证 Base 和 Data。
+
+### 日志和结果
+
+控制台的 `kata_logs=` 指向本轮唯一目录。默认在 `/tmp/actrail-regression/logs/` 下，上述命令改为 `local/kata/logs/`。单跑和混跑都会在 `release.log` 中记录 Kata 构建信息。缺少 Git 或仓库元数据时，日志会记录原因并标注 `source_commit=unknown`。检查 `release.log` 和各个 `<case>.log` 中的构建结果、`artifact_cache`、摘要、阶段和清理记录。默认保留这些日志，同时清理 VM、进程和工作目录。`--no-cleanup` 可保留执行器创建的用例目录。场景内部依然关闭 VM、子进程和网络命名空间。
+
+没有机器配置或缺少外部虚拟化能力时会跳过，并在日志中说明原因。devmapper 不可用只影响 Firecracker。已配置的必填项缺失、路径错误、构建或断言失败、清理失败均需修复后重跑。应逐项确认结果，退出码为零也可能包含跳过项。
+
+回归制品在 `local/kata/test-artifacts/` 下跨轮次复用。清理旧包前应停止相关回归，确认没有进程、挂载或配置引用相应的摘要目录。损坏包、旧备份和归属不明的文件需要人工核实。保留正在使用的版本和原始输入。
 
 ## 测例操作文档
 

@@ -6,12 +6,9 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class VirtualContainerXiaooConcurrencyConstants:
     backend: str = 'stratovirt'
-    image_pull_policy: str = 'never'
-    ctr_runtime: str = 'io.containerd.kata.v2'
     runtime_timeout_seconds: int = 900
     ready_timeout_seconds: int = 90
     overlap_timeout_seconds: int = 30
-    settle_seconds: int = 5
     workload_uid: int = 1000
     workload_gid: int = 39000
     image: str = 'docker.io/library/actrail-openeuler-workload:24.03'
@@ -20,7 +17,6 @@ class VirtualContainerXiaooConcurrencyConstants:
     wait_for_paths_poll_seconds: float = 0.05
     workload_stop_timeout_seconds: int = 5
     start_opencode_egress_timeout_seconds: int = 1
-    start_opencode_egress_grace_seconds: int = 1
     process_exit_timeout_seconds: int = 1
     service_stop_timeout_seconds: int = 2
     tcp_connect_timeout_seconds: float = 0.5

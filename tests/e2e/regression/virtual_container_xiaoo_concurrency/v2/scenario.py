@@ -26,10 +26,12 @@ from tests.e2e.common.core.loopback_port import resolve_test_port
 from tests.e2e.common.runner import TestingContextSingleton
 
 from tests.e2e.regression.virtual_container.v2.assertions import (
+    PeerTraceError,
     find_clean_trace,
     parse_summary_counts,
     reject_markers,
     require_markers,
+    require_file_action,
 )
 
 from .config import VirtualContainerXiaooConcurrencyConfig
@@ -47,11 +49,12 @@ class DualKataXiaooScenario:
         self,
         config: VirtualContainerXiaooConcurrencyConfig,
         context: TestingContextSingleton,
-        deployment: DeploymentArtifacts | None = None,
+        deployment: DeploymentArtifacts,
+        *, search_path: str | None = None,
     ) -> None:
         self._config = config
         self._context = context
-        self._runner = SubprocessRunner()
+        self._runner = SubprocessRunner(search_path=search_path)
         self._guest = GuestConsole(self._runner)
         self._case_dir = Path(__file__).resolve().parent
         self._provider_source = (
@@ -66,22 +69,10 @@ class DualKataXiaooScenario:
         self._host_bridge = (
             config.repo / "deploy/virtual-container/vsock-egress/host-bridge.sh"
         )
-        self._runtime_config = (
-            deployment.data_config
-            if deployment is not None
-            else config.runtime_config
-        )
-        self._workload_bundle = (
-            deployment.workload_bundle
-            if deployment is not None
-            else config.workload_bundle
-        )
-        self._xiaoo_binary = (
-            deployment.xiaoo if deployment is not None else config.xiaoo_binary
-        )
-        self._image = (
-            deployment.workload_image if deployment is not None else config.image
-        )
+        self._runtime_config = deployment.data_config
+        self._workload_bundle = deployment.workload_bundle
+        self._xiaoo_binary = deployment.xiaoo
+        self._image = deployment.workload_image
         self._run_token = secrets.token_hex(8)
         self._run_dir = config.work_dir / f"run-{self._run_token}"
         self._assets = self._run_dir / "assets"
@@ -97,7 +88,7 @@ class DualKataXiaooScenario:
         try:
             if self._config.opencode_free_model is not None:
                 with self._context.step("Start the CONNECT proxy and VSOCK bridge") as progress_step:
-                    host_services.extend(self._start_opencode_egress())
+                    self._start_opencode_egress(host_services)
                     results["opencode_egress"] = TestResult(
                         TestStatus.PASSED,
                         "allow-listed OpenCode HTTPS egress is ready",
@@ -127,7 +118,8 @@ class DualKataXiaooScenario:
             for instance in DUAL_VM_INSTANCES:
                 processes[instance] = containers[instance].start_exec(
                     (
-                        "/opt/actrail/bin/actrail-launch",
+                        "/opt/actrail/cli/actrailctl",
+                        "launch",
                         "--name",
                         self._trace_title(instance),
                         "--",
@@ -171,6 +163,8 @@ class DualKataXiaooScenario:
                     self._config.overlap_timeout_seconds,
                     "both xiaoO active markers in the same polling window",
                 )
+                for instance in DUAL_VM_INSTANCES:
+                    (self._coord_root / instance / "overlap.release").touch()
                 results["agent_overlap"] = TestResult(
                     TestStatus.PASSED,
                     "both xiaoO processes overlapped",
@@ -200,29 +194,41 @@ class DualKataXiaooScenario:
                 )
 
             self._validate_cross_instance_isolation(outputs)
-            results["cross_trace_isolation"] = TestResult(
-                TestStatus.PASSED,
-                "instance markers remained isolated",
-            )
-
             with self._context.step("Read the trace from each guest") as progress_step:
+                validated = {}
                 for instance in DUAL_VM_INSTANCES:
-                    self._validate_trace(containers[instance], instance)
+                    validated[instance] = self._validate_trace(containers[instance], instance)
                     results[f"trace.{instance}"] = TestResult(
                         TestStatus.PASSED,
                         "Completed/Clean with eBPF and network evidence",
                     )
                     progress_step.details[str(f'trace.{instance}')] = results[f'trace.{instance}']
 
+                # A peer trace may have landed while the other guest was still flushing.
+                for instance, trace_id in validated.items():
+                    if self._read_trace(containers[instance], instance) != trace_id:
+                        raise RuntimeError(f"VM {instance} trace changed during validation")
+                results["cross_trace_isolation"] = TestResult(
+                    TestStatus.PASSED, "each guest contains only its own trace for this run",
+                )
+
             containers["a"].close()
             if not containers["b"].is_running():
                 raise RuntimeError("removing VM A stopped or corrupted VM B")
+            probe = containers["b"].exec(
+                ("/bin/sh", "-ec", 'cd /run/actrail-xiaoo; echo alive > after-a; '
+                 'test "$(cat after-a)" = alive; rm after-a; echo VM_B_OK'),
+                uid=self._config.workload_uid, gid=self._config.workload_gid,
+                timeout=self._config.ready_timeout_seconds,
+            )
+            if probe.returncode or "VM_B_OK" not in probe.stdout:
+                raise RuntimeError(f"VM B file probe after removing A failed: {probe.diagnostic}")
             results["lifecycle_isolation"] = TestResult(
                 TestStatus.PASSED,
                 "VM B remained Running after VM A was removed",
             )
         except Exception as error:
-            diagnostics = [str(error)]
+            diagnostics = [str(error), *getattr(error, "__notes__", ())]
             for instance, container in containers.items():
                 diagnostics.append(
                     f"VM {instance} host diagnostics:\n{container.diagnostics()}"
@@ -250,6 +256,7 @@ class DualKataXiaooScenario:
             self._context.output.line(diagnostic)
             results["failure"] = TestResult(TestStatus.FAILED, diagnostic)
         finally:
+            interrupted = sys.exception()
             for instance in reversed(DUAL_VM_INSTANCES):
                 container = containers.get(instance)
                 if container is None:
@@ -263,6 +270,8 @@ class DualKataXiaooScenario:
                     service.terminate(grace_seconds=CASE_CONSTANTS.service_stop_timeout_seconds)
                 except Exception as error:
                     cleanup_errors.append(f"host service: {error}")
+            if interrupted is not None and cleanup_errors:
+                interrupted.add_note("cleanup failed: " + "; ".join(cleanup_errors))
             results["cleanup"] = TestResult(
                 TestStatus.FAILED if cleanup_errors else TestStatus.PASSED,
                 "; ".join(cleanup_errors) if cleanup_errors else "owned VMs removed",
@@ -362,7 +371,7 @@ class DualKataXiaooScenario:
             "command -v python3 >/dev/null; "
             "command -v base64 >/dev/null; "
             + opencode_check
-            + "/opt/actrail-xiaoo/xiaoo --help >/dev/null; "
+            + "/opt/actrail-xiaoo/xiaoo --cli run --help 2>&1 | grep -q -- --tools; "
             "python3 /opt/actrail-xiaoo/provider_proxy.py --help >/dev/null; "
             f"remaining={CASE_CONSTANTS.guest_ready_attempts}; while [ $remaining -gt 0 ]; do "
             "[ -S /run/actrail/control.sock ] && exit 0; "
@@ -397,13 +406,10 @@ class DualKataXiaooScenario:
                 f"Describe one benefit of isolating workload {instance} in its own VM."
             ),
             "ACTRAIL_XIAOO_RESPONSE_MARKER": (
-                f"ACTRAIL_KATA_XIAOO_{upper}_RESPONSE_OK"
+                f"ACTRAIL_KATA_XIAOO_{upper}_RESPONSE_OK_{self._run_token}"
             ),
             "ACTRAIL_XIAOO_WRITE_MARKER": (
-                f"ACTRAIL_KATA_XIAOO_{upper}_FILE_WRITE_OK"
-            ),
-            "ACTRAIL_XIAOO_TASK_INPUT": (
-                f"/opt/actrail-xiaoo/task-{instance}.txt"
+                f"ACTRAIL_KATA_XIAOO_{upper}_FILE_WRITE_OK_{self._run_token}"
             ),
             "ACTRAIL_XIAOO_COORD_DIR": "/run/actrail-xiaoo",
             "ACTRAIL_XIAOO_PROVIDER_SCRIPT": (
@@ -438,7 +444,7 @@ class DualKataXiaooScenario:
             )
         return environment
 
-    def _start_opencode_egress(self) -> tuple[ManagedProcess, ManagedProcess]:
+    def _start_opencode_egress(self, services: list[ManagedProcess]) -> None:
         proxy_port = resolve_test_port(
             "VIRTUAL_CONTAINER_XIAOO_CONCURRENCY_E2E_HOST_PROXY_PORT"
         )
@@ -456,30 +462,27 @@ class DualKataXiaooScenario:
                 str(self._config.work_dir / "opencode-connect-proxy.log"),
             )
         )
-        try:
-            self._wait_host_tcp(proxy, proxy_port)
-            bridge = self._runner.start(
-                (
-                    str(self._host_bridge),
-                    "--backend",
-                    "stratovirt",
-                    "--collector-port",
-                    str(proxy_port),
-                    "--vsock-port",
-                    str(OPENCODE_VSOCK_PORT),
-                )
+        services.append(proxy)
+        self._wait_host_tcp(proxy, proxy_port)
+        bridge = self._runner.start(
+            (
+                str(self._host_bridge),
+                "--backend",
+                "stratovirt",
+                "--collector-port",
+                str(proxy_port),
+                "--vsock-port",
+                str(OPENCODE_VSOCK_PORT),
             )
-            time.sleep(CASE_CONSTANTS.start_opencode_egress_poll_seconds)
-            if bridge.poll() is not None:
-                result = bridge.wait(timeout=CASE_CONSTANTS.start_opencode_egress_timeout_seconds)
-                raise RuntimeError(
-                    "OpenCode Host VSOCK bridge exited before readiness: "
-                    + result.diagnostic
-                )
-        except Exception:
-            proxy.terminate(grace_seconds=CASE_CONSTANTS.start_opencode_egress_grace_seconds)
-            raise
-        return proxy, bridge
+        )
+        services.append(bridge)
+        time.sleep(CASE_CONSTANTS.start_opencode_egress_poll_seconds)
+        if bridge.poll() is not None:
+            result = bridge.wait(timeout=CASE_CONSTANTS.start_opencode_egress_timeout_seconds)
+            raise RuntimeError(
+                "OpenCode Host VSOCK bridge exited before readiness: "
+                + result.diagnostic
+            )
 
     def _wait_host_tcp(self, process: ManagedProcess, port: int) -> None:
         deadline = time.monotonic() + self._config.ready_timeout_seconds
@@ -522,55 +525,46 @@ class DualKataXiaooScenario:
                 ),
                 context=f"OpenCode workload {instance}",
             )
-        task_output = self._coord_root / instance / "task-output.txt"
-        require_markers(
-            task_output.read_text(encoding="utf-8"),
-            (f"ACTRAIL_KATA_XIAOO_{upper}_FILE_WRITE_OK",),
-            context=f"xiaoO task output {instance}",
-        )
+        task_output = self._coord_root / instance / f"task-output-{instance}.txt"
+        original = (self._assets / f"task-{instance}.txt").read_bytes()
+        marker = f"ACTRAIL_KATA_XIAOO_{upper}_FILE_WRITE_OK_{self._run_token}\n"
+        if task_output.read_bytes() != original + marker.encode():
+            raise RuntimeError(f"xiaoO task output mismatch in VM {instance}")
 
     def _validate_cross_instance_isolation(self, outputs: dict[str, str]) -> None:
-        reject_markers(
-            outputs["a"],
-            (
-                "ACTRAIL_KATA_XIAOO_B_FILE_WRITE_OK",
-            ),
-            context="VM A",
-        )
-        reject_markers(
-            outputs["b"],
-            (
-                "ACTRAIL_KATA_XIAOO_A_FILE_WRITE_OK",
-            ),
-            context="VM B",
-        )
+        for instance, output in outputs.items():
+            other = "B" if instance == "a" else "A"
+            reject_markers(output, (f"ACTRAIL_KATA_XIAOO_{other}_",), context=f"VM {instance}")
 
-    def _validate_trace(self, vm: KataTestContainer, instance: str) -> None:
-        title_prefix = self._trace_title(instance)
+    def _read_trace(self, vm: KataTestContainer, instance: str) -> str:
+        # Without --head/--tail the viewer returns the complete trace list.
+        traces = self._guest.capture(
+            vm.container_id,
+            "/usr/local/bin/actrailviewer --config /etc/actrail/operator.conf --output-format json traces",
+            timeout=self._config.runtime_timeout_seconds,
+        )
+        if traces.returncode:
+            raise RuntimeError(f"VM {instance} viewer traces failed: {traces.diagnostic}")
+        (self._run_dir / f"traces-{instance}.json").write_text(traces.stdout, encoding="utf-8")
+        peer = "b" if instance == "a" else "a"
+        return find_clean_trace(
+            traces.stdout, self._trace_title(instance), peer_title=self._trace_title(peer),
+        ).trace_id
+
+    def _validate_trace(self, vm: KataTestContainer, instance: str) -> str:
         deadline = time.monotonic() + self._config.ready_timeout_seconds
-        trace_id = None
         last_error = "trace not listed"
         while time.monotonic() < deadline:
-            traces = self._guest.capture(
-                vm.container_id,
-                "/usr/local/bin/actrailviewer --config "
-                "/etc/actrail/operator.conf --output-format json traces",
-                timeout=self._config.runtime_timeout_seconds,
-            )
-            if traces.returncode == 0:
-                try:
-                    trace_id = find_clean_trace(traces.stdout, title_prefix).trace_id
-                    (self._run_dir / f"traces-{instance}.json").write_text(traces.stdout, encoding="utf-8")
-                    break
-                except RuntimeError as error:
-                    last_error = str(error)
-            else:
-                last_error = traces.diagnostic
+            try:
+                trace_id = self._read_trace(vm, instance)
+                break
+            except PeerTraceError:
+                raise
+            except RuntimeError as error:
+                last_error = str(error)
             time.sleep(CASE_CONSTANTS.validate_trace_poll_seconds)
-        if trace_id is None:
-            raise RuntimeError(
-                f"timed out waiting for VM {instance} trace: {last_error}"
-            )
+        else:
+            raise RuntimeError(f"timed out waiting for VM {instance} trace: {last_error}")
         summary = self._guest.capture(
             vm.container_id,
             "/usr/local/bin/actrailviewer --config /etc/actrail/operator.conf "
@@ -589,6 +583,7 @@ class DualKataXiaooScenario:
                 f"events={counts.events} network_events={counts.network_events}"
             )
         self._validate_responses(vm, instance, trace_id)
+        return trace_id
 
     def _validate_responses(self, vm: KataTestContainer, instance: str, trace_id) -> None:
         result = self._guest.capture(
@@ -600,7 +595,16 @@ class DualKataXiaooScenario:
         if result.returncode:
             raise RuntimeError(f"VM {instance} actions query failed: {result.diagnostic}")
         document = json.loads(result.stdout)
-        replies = [(self._coord_root / instance / "xiaoo.stdout").read_text().strip()]
+        other = "b" if instance == "a" else "a"
+        reject_markers(result.stdout, (
+            f"ACTRAIL_KATA_XIAOO_{other.upper()}_", f"task-output-{other}.txt",
+        ), context=f"VM {instance} trace")
+        require_file_action(document["actions"], trace_id, f"/run/actrail-xiaoo/task-output-{instance}.txt")
+        reply = (self._coord_root / instance / "xiaoo.stdout").read_text().strip()
+        expected = f"ACTRAIL_KATA_XIAOO_{instance.upper()}_RESPONSE_OK_{self._run_token}"
+        if reply != expected:
+            raise RuntimeError(f"VM {instance} returned an unexpected Agent reply")
+        replies = [reply]
         if self._config.opencode_free_model is not None:
             events = (self._coord_root / instance / "opencode.stdout").read_text().splitlines()
             texts = [json.loads(line) for line in events if line.strip()]
@@ -612,7 +616,8 @@ class DualKataXiaooScenario:
             ).strip())
         for reply in replies:
             if not reply or not any(
-                action.get("kind") == "llm.response"
+                action.get("trace_id") == trace_id
+                and action.get("kind") == "llm.response"
                 and action.get("status") == "success"
                 and action.get("completeness") == "complete"
                 and reply in action.get("attributes", {}).get("llm.response.content_text", "")
@@ -629,8 +634,6 @@ class DualKataXiaooScenario:
     ) -> None:
         deadline = time.monotonic() + timeout_seconds
         while time.monotonic() < deadline:
-            if all(path.is_file() for path in paths):
-                return
             for instance, process in processes.items():
                 if process.poll() is not None:
                     result = process.wait(timeout=CASE_CONSTANTS.wait_for_paths_timeout_seconds)
@@ -638,6 +641,8 @@ class DualKataXiaooScenario:
                         f"xiaoO {instance} exited before {description}: "
                         + result.diagnostic
                     )
+            if all(path.is_file() for path in paths):
+                return
             time.sleep(CASE_CONSTANTS.wait_for_paths_poll_seconds)
         raise RuntimeError(f"timed out waiting for {description}")
 

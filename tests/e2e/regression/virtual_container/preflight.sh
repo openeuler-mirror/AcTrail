@@ -117,11 +117,11 @@ check "Kata runtime and shim versions match"       'check_runtime_shim_version_m
 check "Kata runtime config validator is available"     'test -x "$RUNTIME_CONFIG_VALIDATOR"'
 case "$BACKEND" in
   stratovirt)
-    check "StratoVirt is available"              'command -v stratovirt'
+    check "StratoVirt is available"              'command -v "${KATA_TEST_VMM:-stratovirt}"'
     check_runtime_config stratovirt
     ;;
   cloud-hypervisor)
-    check "Cloud Hypervisor is available"        'command -v cloud-hypervisor'
+    check "Cloud Hypervisor is available"        'command -v "${KATA_TEST_VMM:-cloud-hypervisor}"'
     check_runtime_config cloud-hypervisor
     ;;
   all)
@@ -133,22 +133,25 @@ case "$BACKEND" in
 esac
 check_host_cgroup
 
+show_version() {
+  echo "-- $*"
+  "$@" 2>/dev/null | head -3 || echo "(unavailable)"
+}
+
 echo
 echo "== Version snapshot for the acceptance report=="
-version_commands=(
-  "ctr version"
-  "kata-runtime version"
-  "$KATA_SHIM_BINARY --version"
-)
+show_version ctr version
+show_version kata-runtime version
+show_version "$KATA_SHIM_BINARY" --version
 case "$BACKEND" in
-  stratovirt) version_commands+=("stratovirt -V") ;;
-  cloud-hypervisor) version_commands+=("cloud-hypervisor --version") ;;
-  all) version_commands+=("stratovirt -V" "cloud-hypervisor --version") ;;
+  stratovirt) show_version "${KATA_TEST_VMM:-stratovirt}" -V ;;
+  cloud-hypervisor) show_version "${KATA_TEST_VMM:-cloud-hypervisor}" --version ;;
+  all)
+    show_version stratovirt -V
+    show_version cloud-hypervisor --version
+    ;;
 esac
-version_commands+=("uname -rm")
-for c in "${version_commands[@]}"; do
-  echo "-- $c"; eval "$c" 2>/dev/null | head -3 || echo "(unavailable)"
-done
+show_version uname -rm
 
 echo
 echo "preflight: pass=$pass fail=$fail"

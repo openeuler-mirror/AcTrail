@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 import os
 import secrets
 import shlex
+import tempfile
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -18,6 +20,7 @@ from tests.e2e.common.kata_runtime import (
     KataTestContainer,
     RequirementCheck,
 )
+from tests.e2e.common.kata_runtime.lifecycle_contract import check_lifecycle
 from tests.e2e.common.kata_runtime.process import (
     CommandResult,
     CommandTimeoutError,
@@ -26,7 +29,7 @@ from tests.e2e.common.kata_runtime.process import (
 from tests.e2e.common.core import TestResult, TestStatus
 from tests.e2e.common.runner import TestingContextSingleton
 
-from .assertions import find_clean_trace, parse_summary_counts, require_markers
+from .assertions import TraceView, find_clean_trace, parse_summary_counts, require_file_action, require_markers
 from .collector_evidence import wait_for_spans
 from .config import VirtualContainerConfig
 from .matrix import DATA_CASES, INTERFACE_CASES, TRACE_TITLE_TOKEN, DataCase
@@ -45,152 +48,77 @@ class VirtualContainerScenario:
         self._deployment = deployment
         self._config = config
         self._context = context
-        self._runner = SubprocessRunner()
+        self._runner = SubprocessRunner(search_path=config.search_path)
         self._guest = GuestConsole(self._runner)
         self._case_dir = Path(__file__).resolve().parents[1]
         self._tmp_dir = config.work_dir / "tmp"
-        self._guest_bundle = (
-            deployment.guest_bundle
-            if deployment is not None
-            else config.capability_bundle
-        )
-        self._workload_bundle = (
-            deployment.workload_bundle
-            if deployment is not None
-            else config.workload_bundle
-        )
+        self._guest_bundle = deployment.guest_bundle if deployment else None
+        self._workload_bundle = deployment.workload_bundle if deployment else None
         self._capabilities: CtrCapabilities | None = None
 
     def run_contracts(self) -> TestResult:
         self._tmp_dir.mkdir(parents=True, exist_ok=True)
-        environment = self._base_environment()
-        results: dict[str, TestResult] = {}
-        contract_bundle = self._tmp_dir / "contract-guest-bundle"
-        with self._context.step("Prepare the shared guest bundle") as progress_step:
-            results["guest_bundle_fixture"] = self._run_command(
-                [
-                    str(
-                        self._config.repo
-                        / "deploy/virtual-container/guest/prepare-guest-bundle.sh"
-                    )
-                ],
-                environment=environment
-                | {
-                    "ACTRAIL_BUILD": "0",
-                    "BUNDLE_DIR": str(contract_bundle),
-                },
-                timeout=self._config.command_timeout_seconds,
-            )
-            progress_step.details['guest_bundle_fixture'] = results['guest_bundle_fixture']
-            if results["guest_bundle_fixture"].has_failure():
-                phase_result = TestResult(
-                    TestStatus.COMPOSITE,
-                    "virtual-container static and fake-runtime contracts",
-                    results,
-                )
-                progress_step.status = phase_result.effective_status()
-                return phase_result
-            environment |= {"BUNDLE_DIR": str(contract_bundle)}
-        static_contracts = (
-            ("guest_systemd", "test-guest-systemd-contract.sh"),
-            ("guest_otel_endpoint", "test-guest-otel-endpoint-contract.sh"),
-            ("host_collector", "test-host-collector-contract.sh"),
-            ("vsock_egress", "test-vsock-egress-contract.sh"),
-            ("guest_rootfs_install", "test-install-guest-rootfs.sh"),
-            ("workload_interface", "test-workload-interface-contract.sh"),
-            ("workload_bundle", "test-prepare-workload-bundle.sh"),
-            ("pid_namespace_assertion", "test-assert-pid-namespace.sh"),
-            ("preflight_backend", "test-preflight-backend-contract.sh"),
-            ("preflight_cgroup", "test-preflight-cgroup-contract.sh"),
-            ("local_test_profile", "test-local-profile-contract.py"),
-            ("v2_runner_entrypoint", "test-run-v2-tests-entrypoint.sh"),
-            ("runtime_config_paths", "test-runtime-config-paths.sh"),
-            ("kata_3_32_host", "test-kata-3.32-host-contract.sh"),
-            ("openeuler_image_builder", "test-openeuler-image-builder-contract.sh"),
-            ("guest_bundle_rebuild", "test-prepare-guest-bundle.sh"),
-        )
-        contract_titles = {
-            "guest_systemd": "Check guest systemd services",
-            "guest_otel_endpoint": "Check the guest OTEL endpoint",
-            "host_collector": "Check the host collector",
-            "vsock_egress": "Check VSOCK egress",
-            "guest_rootfs_install": "Check guest root filesystem installation",
-            "workload_interface": "Check the workload interface",
-            "workload_bundle": "Check workload bundle preparation",
-            "pid_namespace_assertion": "Check PID namespace verification",
-            "preflight_backend": "Check VM backend prerequisites",
-            "preflight_cgroup": "Check cgroup prerequisites",
-            "local_test_profile": "Check the local test profile",
-            "v2_runner_entrypoint": "Check the V2 test entrypoint",
-            "runtime_config_paths": "Check runtime configuration paths",
-            "kata_3_32_host": "Check Kata 3.32 host support",
-            "openeuler_image_builder": "Check the openEuler image builder",
-            "guest_bundle_rebuild": "Check guest bundle rebuilding",
+        # The fixture is only for the contract scripts. Runtime VMs use the
+        # verified published bundle, never the temporary build or BUNDLE_DIR.
+        with tempfile.TemporaryDirectory(prefix="contracts-", dir=self._tmp_dir) as work:
+            return self._run_contracts(Path(work) / "guest-bundle")
+
+    def _run_contracts(self, bundle: Path) -> TestResult:
+        environment = self._base_environment() | {
+            "BUNDLE_DIR": str(bundle),
+            "BUNDLE_RUNTIME_ONLY": "0",
+            "COPY_MUSL_PROBE": "0",
         }
-        for name, script in static_contracts:
-            with self._context.step(contract_titles[name]) as progress_step:
-                results[name] = self._run_command(
-                    [str(self._case_dir / script)],
-                    environment=environment,
+        results: dict[str, TestResult] = {}
+        phase = TestResult(TestStatus.COMPOSITE, "virtual-container static and fake-runtime contracts", results)
+
+        with self._context.step("Check offline Kata lifecycle and ownership") as step:
+            try:
+                check_lifecycle()
+            except Exception as error:
+                lifecycle = TestResult(TestStatus.FAILED, str(error))
+            else:
+                lifecycle = TestResult(TestStatus.PASSED, "startup, teardown and ownership verified")
+            results["lifecycle"] = step.details["lifecycle"] = lifecycle
+
+        def check(name: str, title: str, command: list[str], **overrides: str) -> None:
+            with self._context.step(title) as step:
+                results[name] = step.details[name] = self._run_command(
+                    command,
+                    environment=environment | overrides,
                     timeout=self._config.command_timeout_seconds,
                 )
-                progress_step.details[str(name)] = results[name]
 
-        results["kata_runtime_manager"] = self._run_command(
-            [
-                "python3",
-                "-m",
-                "unittest",
-                "discover",
-                "-s",
-                "tests/e2e/common/kata_runtime",
-                "-p",
-                "test_*.py",
-                "-q",
-            ],
-            environment=environment,
-            timeout=self._config.command_timeout_seconds,
+        check(
+            "guest_bundle_fixture",
+            "Prepare the shared guest bundle",
+            [str(self._config.repo / "deploy/virtual-container/guest/prepare-guest-bundle.sh")],
+            ACTRAIL_BUILD="0",
         )
-        results["virtual_container_v2_modules"] = self._run_command(
-            [
-                "python3",
-                "-m",
-                "unittest",
-                "discover",
-                "-s",
-                "tests/e2e/regression/virtual_container/v2",
-                "-p",
-                "test_*.py",
-                "-q",
-            ],
-            environment=environment,
-            timeout=self._config.command_timeout_seconds,
-        )
-        results["virtual_container_xiaoo_v2_modules"] = self._run_command(
-            [
-                "python3",
-                "-m",
-                "unittest",
-                "discover",
-                "-s",
-                "tests/e2e/regression/virtual_container_xiaoo_concurrency/v2",
-                "-p",
-                "test_*.py",
-                "-q",
-            ],
-            environment=environment,
-            timeout=self._config.command_timeout_seconds,
-        )
-        return TestResult(
-            TestStatus.COMPOSITE,
-            "virtual-container static and fake-runtime contracts",
-            results,
-        )
+        if phase.has_failure():
+            return phase
+
+        for name, title, script in (
+            ("guest_systemd", "Check guest systemd services", "test-guest-systemd-contract.sh"),
+            ("guest_otel_endpoint", "Check the guest OTEL endpoint", "test-guest-otel-endpoint-contract.sh"),
+            ("host_collector", "Check the host collector", "test-host-collector-contract.sh"),
+            ("vsock_egress", "Check VSOCK egress", "test-vsock-egress-contract.sh"),
+            ("guest_rootfs_install", "Check guest root filesystem installation", "test-install-guest-rootfs.sh"),
+            ("workload_interface", "Check the workload interface", "test-workload-interface-contract.sh"),
+            ("workload_bundle", "Check workload bundle preparation", "test-prepare-workload-bundle.sh"),
+            ("pid_namespace_assertion", "Check PID namespace verification", "test-assert-pid-namespace.sh"),
+            ("preflight_backend", "Check VM backend prerequisites", "test-preflight-backend-contract.sh"),
+            ("preflight_cgroup", "Check cgroup prerequisites", "test-preflight-cgroup-contract.sh"),
+            ("runtime_config_paths", "Check runtime configuration paths", "test-runtime-config-paths.sh"),
+            ("kata_3_32_host", "Check Kata 3.32 host support", "test-kata-3.32-host-contract.sh"),
+            ("openeuler_image_builder", "Check the openEuler image builder", "test-openeuler-image-builder-contract.sh"),
+            ("guest_bundle_rebuild", "Check guest bundle rebuilding", "test-prepare-guest-bundle.sh"),
+        ):
+            check(name, title, [str(self._case_dir / script)])
+
+        return phase
 
     def run_backend(self, backend: ResolvedBackend) -> TestResult:
-        assert backend.problem is None
-        assert backend.runtime_config is not None
-        assert backend.data_config is not None
         results: dict[str, TestResult] = {}
         progress_backend = _progress_backend(backend.name)
         with self._context.step(f"Check {progress_backend} runtime prerequisites") as progress_step:
@@ -199,8 +127,9 @@ class VirtualContainerScenario:
                 environment=self._base_environment()
                 | {
                     "BACKEND": backend.name,
+                    "KATA_TEST_VMM": str(self._config.hypervisor or backend.name),
                     "CTR_RUNTIME": self._config.ctr_runtime,
-                    "RUNTIME_CONFIG_PATH": str(backend.runtime_config),
+                    "RUNTIME_CONFIG_PATH": str(backend.base_config),
                 },
                 timeout=self._config.command_timeout_seconds,
             )
@@ -225,8 +154,13 @@ class VirtualContainerScenario:
                     )
                     progress_step.details["matrix"] = results["interface"]
             except Exception as error:
-                results["interface"] = TestResult(TestStatus.FAILED, str(error))
-                progress_step.details['interface'] = results['interface']
+                details = "\n".join((str(error), *getattr(error, "__notes__", ())))
+                key = "interface_cleanup" if "interface" in results else "interface"
+                results[key] = progress_step.details[key] = TestResult(TestStatus.FAILED, details)
+                # Cell-level assertion failures are returned by the matrix. An
+                # exception here means Base startup or teardown was incomplete.
+                progress_step.status = TestStatus.FAILED
+                return TestResult(TestStatus.COMPOSITE, f"{backend.name} virtual-container acceptance", results)
 
             results["data_config"] = self._run_command(
                 [
@@ -258,8 +192,9 @@ class VirtualContainerScenario:
                     )
                     progress_step.details["matrix"] = results["data"]
             except Exception as error:
-                results["data"] = TestResult(TestStatus.FAILED, str(error))
-                progress_step.details['data'] = results['data']
+                details = "\n".join((str(error), *getattr(error, "__notes__", ())))
+                key = "data_cleanup" if "data" in results else "data"
+                results[key] = progress_step.details[key] = TestResult(TestStatus.FAILED, details)
             phase_result = TestResult(
                 TestStatus.COMPOSITE,
                 f"{backend.name} virtual-container acceptance",
@@ -273,10 +208,9 @@ class VirtualContainerScenario:
         backend: ResolvedBackend,
         network_namespace: Path | None = None,
     ) -> TestResult:
-        assert backend.runtime_config is not None
         requirements = self._requirements(
             backend.name,
-            backend.runtime_config,
+            backend.base_config,
             profile_name="base",
             data=False,
             network_namespace=network_namespace,
@@ -350,7 +284,6 @@ class VirtualContainerScenario:
         backend: ResolvedBackend,
         network_namespace: Path | None = None,
     ) -> TestResult:
-        assert backend.data_config is not None
         requirements = self._requirements(
             backend.name,
             backend.data_config,
@@ -359,6 +292,7 @@ class VirtualContainerScenario:
             network_namespace=network_namespace,
         )
         started_unix_nano = time.time_ns()
+        checked_traces: dict[str, int] = {}
         results: dict[str, TestResult] = {}
         assert self._capabilities is not None
         with KataTestContainer(
@@ -385,7 +319,9 @@ class VirtualContainerScenario:
             for case in DATA_CASES:
                 with self._context.step(f"{_progress_data_case(case.name)} with {_progress_backend(backend.name)}") as progress_step:
                     try:
-                        self._run_data_case(vm, backend.name, case)
+                        trace = self._run_data_case(vm, backend.name, case)
+                        if self._config.collector_traces_file is not None and trace.trace_id_raw is None:
+                            raise RuntimeError(f"missing trace_id_raw for Collector check: {trace.name}")
                     except Exception as error:
                         results[case.name] = TestResult(
                             TestStatus.FAILED,
@@ -393,10 +329,12 @@ class VirtualContainerScenario:
                         )
                         progress_step.details[str(case.name)] = results[case.name]
                     else:
-                        results[case.name] = TestResult(TestStatus.PASSED, "completed")
+                        if trace.trace_id_raw is not None:
+                            checked_traces[trace.name] = trace.trace_id_raw
+                        results[case.name] = TestResult(TestStatus.PASSED, trace.name)
                         progress_step.details[str(case.name)] = results[case.name]
-            # Checked while the VM is alive: the exporter still owns its queue.
-            collector = self._collector_evidence(backend.name, started_unix_nano)
+            # Check before VM shutdown. The warmup is never delivery evidence.
+            collector = self._collector_evidence(backend.name, started_unix_nano, checked_traces)
             if collector is not None:
                 results["collector_egress"] = collector
         return TestResult(
@@ -409,15 +347,18 @@ class VirtualContainerScenario:
         self,
         backend: str,
         since_unix_nano: int,
+        checked_traces: dict[str, int],
     ) -> TestResult | None:
         traces_file = self._config.collector_traces_file
         if traces_file is None:
             return None
+        if not checked_traces:
+            return TestResult(TestStatus.FAILED, "no verified data trace to check at the Collector")
         deployment = self._deployment
         if deployment is None or not deployment.otel_export_enabled:
             return TestResult(
                 TestStatus.FAILED,
-                "VIRTUAL_CONTAINER_E2E_COLLECTOR_TRACES_FILE is set, but the "
+                "collector_traces_file is set, but the "
                 "Guest artifact was prepared without --otel-endpoint",
             )
         with self._context.step(f"Wait for exported spans from {_progress_backend(backend)}") as progress_step:
@@ -426,8 +367,9 @@ class VirtualContainerScenario:
                     traces_file,
                     since_unix_nano,
                     self._config.collector_timeout_seconds,
+                    expected_traces=checked_traces,
                 )
-            except RuntimeError as error:
+            except (OSError, RuntimeError) as error:
                 hint = ""
                 if (
                     deployment.egress_mode == "network"
@@ -435,7 +377,7 @@ class VirtualContainerScenario:
                 ):
                     hint = (
                         "; network egress needs a Guest interface, set "
-                        "VIRTUAL_CONTAINER_E2E_NETWORK_NAMESPACE_HELPER"
+                        "cni_config in /etc/actrail/kata-test.toml"
                     )
                 phase_result = TestResult(TestStatus.FAILED, f"{error}{hint}")
                 progress_step.status = phase_result.effective_status()
@@ -457,8 +399,9 @@ class VirtualContainerScenario:
             yield None
             return
         name = f"actrail-v2-{secrets.token_hex(6)}"
+        env = {"ACTRAIL_TEST_CNI_CONFIG": str(self._config.cni_config)} if self._config.cni_config else {}
         created = self._runner.run(
-            [str(helper), "add", name],
+            [str(helper), "add", name], environment=env,
             timeout=self._config.command_timeout_seconds,
         )
         lines = created.stdout.strip().splitlines()
@@ -467,18 +410,28 @@ class VirtualContainerScenario:
                 f"network namespace helper failed exit={created.returncode}: "
                 + (created.diagnostic or "no namespace path was printed")
             )
-        try:
-            yield Path(lines[-1])
-        finally:
+
+        def remove() -> None:
             removed = self._runner.run(
-                [str(helper), "del", name],
+                [str(helper), "del", name], environment=env,
                 timeout=self._config.command_timeout_seconds,
             )
             if removed.returncode != 0:
-                self._context.output.line(
+                raise RuntimeError(
                     f"network namespace helper could not remove {name}: "
                     + removed.diagnostic
                 )
+
+        try:
+            yield Path(lines[-1])
+        except BaseException as failure:
+            try:
+                remove()
+            except Exception as cleanup:
+                failure.add_note(f"CNI cleanup failed: {cleanup}")
+            raise
+        else:
+            remove()
 
     def _run_data_case(
         self,
@@ -487,7 +440,7 @@ class VirtualContainerScenario:
         case: DataCase,
         *,
         discovery_only: bool = False,
-    ) -> None:
+    ) -> TraceView:
         cell = f"{case.name}-discovery" if discovery_only else case.name
         title = self._trace_title(backend, f"data-{cell}")
         server = None
@@ -516,12 +469,13 @@ class VirtualContainerScenario:
         workload = self._data_workload(case)
         launch = vm.exec(
             (
-                "/opt/actrail/bin/actrail-launch",
+                "/opt/actrail/cli/actrailctl",
+                "launch",
                 "--name",
                 title,
                 "--",
                 "/bin/sh",
-                "-c",
+                "-ec",
                 workload,
             ),
             uid=self._config.workload_uid,
@@ -543,7 +497,8 @@ class VirtualContainerScenario:
                 )
         if self._config.settle_seconds:
             time.sleep(self._config.settle_seconds)
-        trace_id = self._wait_for_clean_trace(vm, title)
+        trace = self._wait_for_clean_trace(vm, title)
+        trace_id = trace.trace_id
         if discovery_only:
             # Kept as evidence only: a missing first exchange here is the allowed discovery gap.
             payloads = self._guest_command(
@@ -553,7 +508,7 @@ class VirtualContainerScenario:
                 check=False,
             )
             (self._tmp_dir / f"{backend}-{cell}-payloads.txt").write_text(payloads.stdout, encoding="utf-8")
-            return
+            return trace
         summary = self._guest_command(
             vm,
             "/usr/local/bin/actrailviewer --config /etc/actrail/operator.conf "
@@ -563,20 +518,24 @@ class VirtualContainerScenario:
         (self._tmp_dir / f"{backend}-{case.name}-summary.txt").write_text(summary.stdout, encoding="utf-8")
         require_markers(
             launch.stdout + launch.stderr,
-            ("deployment_permissions_degraded=false",),
+            (
+                "deployment_permissions_degraded=false",
+                "deployment_permissions_selected=host_ebpf:enabled,seccomp_notify:disabled",
+            ),
             context=f"{case.name} launch",
         )
-        if case.needs_ebpf:
-            require_markers(
-                launch.stdout + launch.stderr,
-                (
-                    "deployment_permissions_selected="
-                    "host_ebpf:enabled,seccomp_notify:disabled",
-                ),
-                context=f"{case.name} launch",
+        if counts.events <= 0:
+            raise RuntimeError(f"{case.name} retained zero eBPF events")
+        if case.needs_network and counts.network_events <= 0:
+            raise RuntimeError(f"{case.name} trace {trace_id} retained zero network events")
+        if case.name in ("ebpf-only", "combo"):
+            actions = self._guest_command(
+                vm,
+                "/usr/local/bin/actrailviewer --config /etc/actrail/operator.conf "
+                f"--output-format json actions --trace-id {trace_id}",
             )
-            if counts.events <= 0:
-                raise RuntimeError(f"{case.name} retained zero eBPF events")
+            kind = "combo" if case.name == "combo" else "ebpf"
+            require_file_action(json.loads(actions.stdout)["actions"], trace_id, f"/tmp/actrail-{kind}/copy")
         if case.needs_tls:
             payloads = self._guest_command(
                 vm,
@@ -598,6 +557,7 @@ class VirtualContainerScenario:
                 (self._tmp_dir / f"{backend}-{case.name}-{function}.hex").write_text(content.stdout, encoding="utf-8")
                 if content.stdout.strip() != expected_hex:
                     raise RuntimeError(f"{case.name} {function} plaintext content differs from the fixed fixture")
+        return trace
 
     def _requirements(
         self,
@@ -699,7 +659,7 @@ class VirtualContainerScenario:
             refreshable=not non_refreshable,
         )
 
-    def _wait_for_clean_trace(self, vm: KataTestContainer, title: str) -> str:
+    def _wait_for_clean_trace(self, vm: KataTestContainer, title: str) -> TraceView:
         deadline = time.monotonic() + self._config.ready_timeout_seconds
         last_error = "trace was not listed"
         while time.monotonic() < deadline:
@@ -711,9 +671,9 @@ class VirtualContainerScenario:
             )
             if traces.returncode == 0:
                 try:
-                    trace_id = find_clean_trace(traces.stdout, title).trace_id
+                    trace = find_clean_trace(traces.stdout, title)
                     (self._tmp_dir / f"{title}-traces.json").write_text(traces.stdout, encoding="utf-8")
-                    return trace_id
+                    return trace
                 except RuntimeError as error:
                     last_error = str(error)
             else:
@@ -754,12 +714,14 @@ class VirtualContainerScenario:
                 "mkdir -p /tmp/actrail-ebpf; "
                 "printf 'GUEST_ROOT_EBPF_MARKER\\n' >/tmp/actrail-ebpf/source; "
                 "cp /tmp/actrail-ebpf/source /tmp/actrail-ebpf/copy; "
+                'test "$(cat /tmp/actrail-ebpf/copy)" = GUEST_ROOT_EBPF_MARKER; '
                 "rm -f /tmp/actrail-ebpf/source /tmp/actrail-ebpf/copy"
             )
         return (
             "mkdir -p /tmp/actrail-combo; "
             "printf 'GUEST_ROOT_COMBO_MARKER\\n' >/tmp/actrail-combo/source; "
             "cp /tmp/actrail-combo/source /tmp/actrail-combo/copy; "
+            'test "$(cat /tmp/actrail-combo/copy)" = GUEST_ROOT_COMBO_MARKER; '
             "printf 'CLIENT_SECRET_MARKER_7788\\n' | "
             "OPENSSL_CONF=/opt/actrail-test/openssl.cnf "
             "LD_LIBRARY_PATH=/opt/actrail-test/lib "
@@ -769,17 +731,15 @@ class VirtualContainerScenario:
         )
 
     def _base_environment(self) -> dict[str, str]:
-        environment = os.environ.copy()
-        environment.pop("RUNTIME_CONFIG_PATH", None)
+        environment = {
+            key: os.environ[key] for key in ("PATH", "HOME", "LANG", "LC_ALL", "TZ") if key in os.environ
+        }
         environment.update(
             {
                 "ACTRAIL_REPO_ROOT": str(self._config.repo),
                 "ACTRAIL_BIN_DIR": str(self._config.bin_dir),
                 "ACTRAIL_TEST_WORK_DIR": str(self._config.work_dir),
                 "TMPDIR": str(self._tmp_dir),
-                "KATA_CONFIG_DIRS": os.pathsep.join(
-                    str(path) for path in self._config.kata_config_dirs
-                ),
             }
         )
         return environment
@@ -821,6 +781,7 @@ class VirtualContainerScenario:
                 command,
                 cwd=self._config.repo,
                 environment=environment,
+                inherit_environment=False,
                 timeout=timeout,
             )
         except CommandTimeoutError as error:

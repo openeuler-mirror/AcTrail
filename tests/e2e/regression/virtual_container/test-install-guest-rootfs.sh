@@ -14,7 +14,7 @@ fail() {
 }
 
 [[ -f "$BUNDLE_DIR/MANIFEST.sha256" ]] \
-  || fail "guest bundle is missing; run the virtual_container V2 case first"
+  || fail "guest bundle is missing; prepare BUNDLE_DIR with deploy/virtual-container/guest/prepare-guest-bundle.sh"
 
 # Parse the production guest template through the real CLI. This catches
 # stale TOML fields before an image is built.

@@ -1,25 +1,36 @@
-"""Locked artifact replacement, activation and conservative garbage collection."""
+"""Locked artifact publication and atomic activation of a single deployment link."""
 
 from __future__ import annotations
 
+import ctypes
 import errno
 import fcntl
 import os
 import re
-import shutil
 import stat
+import sys
 import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterator
+from typing import Callable, Iterator, TypeVar
+
+_Published = TypeVar("_Published")
 
 
-_DIGEST = r"[0-9a-f]{64}"
-_MANAGED = re.compile(
-    rf"(?:{_DIGEST}|\.{_DIGEST}\.(?:backup|build\.[\w-]+|[a-z0-9_]{{8}}))"
-)
-_VALIDATION_ERRORS = (OSError, RuntimeError, ValueError)
+def _exchange(left: Path, right: Path) -> None:
+    """Repair an existing package without a window where current is dangling."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == "darwin":
+        result = libc.renamex_np(os.fsencode(left), os.fsencode(right), 2)  # RENAME_SWAP
+    elif hasattr(libc, "renameat2"):
+        # Absolute paths, AT_FDCWD, RENAME_EXCHANGE.
+        result = libc.renameat2(-100, os.fsencode(left), -100, os.fsencode(right), 2)
+    else:
+        raise RuntimeError("atomic directory exchange unavailable, keeping original artifact")
+    if result:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), str(right))
 
 
 @dataclass(frozen=True)
@@ -36,19 +47,42 @@ def process_references(
     """Find open, mapped, mounted and command-line references; fail closed."""
     names: set[str] = set()
     uncertain: str | None = None
-    prefixes = [root]
-    if current_root is not None:
-        prefixes.append(current_root)
-    patterns = [re.compile(re.escape(str(p)) + r"/([^/\s\x00\"']+)") for p in prefixes]
+
+    def reference_pattern(path: Path) -> re.Pattern[str]:
+        # Command lines can use the checkout path or the physical path of a relocated local/.
+        prefixes = {str(path), str(path.resolve())}
+        return re.compile(r"(?:" + "|".join(map(re.escape, prefixes)) + r")/([^/\s\x00\"']+)")
+
+    artifacts = reference_pattern(root)
+    links = reference_pattern(current_root) if current_root is not None else None
+    physical_root = root.resolve()
+
+    def collect_target(target: Path) -> None:
+        resolved = target.resolve()
+        if resolved != physical_root and resolved.is_relative_to(physical_root):
+            names.add(resolved.relative_to(physical_root).parts[0])
 
     def collect(value: str) -> None:
         value = value.replace(r"\040", " ")
-        names.update(patterns[0].findall(value))
-        if current_root is not None:
-            for name in patterns[1].findall(value):
-                target = (current_root / name).resolve()
-                if target.is_relative_to(root) and target != root:
-                    names.add(target.relative_to(root).parts[0])
+        names.update(artifacts.findall(value))
+        if current_root is not None and links is not None:
+            for name in links.findall(value):
+                collect_target(current_root / name)
+
+    def collect_arguments(cmdline: str, cwd: Path | None) -> None:
+        # A reader can use a relative path or another checkout's current link.
+        # Preserve spaces and recognize both --config=PATH and ctr's
+        # --mount type=bind,src=PATH,dst=... arguments.
+        for field in re.split(r"\x00|,(?=[\w.-]+=)", cmdline):
+            if "/" not in field:
+                continue
+            path = Path(re.sub(r"^[\w.-]+=", "", field))
+            if not path.is_absolute():
+                if cwd is None:
+                    continue
+                path = cwd / path
+            if "current" in path.parts or root.name in path.parts:
+                collect_target(path)
 
     def unavailable(path: Path, error: OSError) -> None:
         nonlocal uncertain
@@ -60,20 +94,40 @@ def process_references(
     except OSError as error:
         return ProcessReferences(uncertain=f"cannot inspect {proc_root}: {error}")
     for process in processes:
-        if not process.name.isdigit() or int(process.name) == os.getpid():
+        if not process.name.isdigit():
             continue
-        for name in ("cmdline", "maps", "mountinfo"):
+        cwd = None
+        try:
+            cwd = Path(os.readlink(process / "cwd"))
+            collect(str(cwd))
+        except OSError as error:
+            unavailable(process / "cwd", error)
+        files = ("mountinfo",) if int(process.name) == os.getpid() else ("cmdline", "maps", "mountinfo")
+        for name in files:
             path = process / name
             try:
-                collect(path.read_bytes().decode("utf-8", errors="surrogateescape"))
+                value = path.read_bytes().decode("utf-8", errors="surrogateescape")
+                collect(value)
+                if name == "cmdline":
+                    collect_arguments(value, cwd)
             except OSError as error:
+                if name == "mountinfo" and error.errno == errno.EINVAL:
+                    # Exited tasks have no mount namespace. Only ignore the
+                    # error if /proc confirms that the task is a zombie.
+                    try:
+                        status = (process / "status").read_bytes()
+                    except OSError:
+                        pass
+                    else:
+                        if re.search(rb"^State:\s+Z\b", status, re.MULTILINE):
+                            continue
                 unavailable(path, error)
         try:
             descriptors = list((process / "fd").iterdir())
         except OSError as error:
             unavailable(process / "fd", error)
             descriptors = []
-        for path in [*descriptors, process / "cwd", process / "root", process / "exe"]:
+        for path in [*descriptors, process / "root", process / "exe"]:
             try:
                 collect(os.readlink(path))
             except OSError as error:
@@ -85,10 +139,12 @@ class ArtifactStore:
     def __init__(self, root: Path, *, proc_root: Path = Path("/proc")) -> None:
         self.root = root
         self.proc_root = proc_root
-        self.current_root: Path | None = None
+        self.reference_root: Path | None = None
 
     @contextmanager
-    def locked(self, *, check_only: bool = False) -> Iterator[None]:
+    def locked(
+        self, *, check_only: bool = False, reference_root: Path | None = None,
+    ) -> Iterator[None]:
         # A check-only invocation must not create directories or a lock file.
         lock = self.root / ".prepare.lock"
         if check_only and not lock.exists():
@@ -104,12 +160,14 @@ class ArtifactStore:
             if not stat.S_ISREG(os.fstat(descriptor).st_mode):
                 raise RuntimeError(f"artifact lock is not a regular file: {lock}")
             fcntl.flock(descriptor, fcntl.LOCK_SH if check_only else fcntl.LOCK_EX)
+            self.reference_root = reference_root
             yield
         finally:
+            self.reference_root = None
             os.close(descriptor)
 
     def references(self) -> ProcessReferences:
-        return process_references(self.root, self.current_root, self.proc_root)
+        return process_references(self.root, self.reference_root, self.proc_root)
 
     def assert_unused(self, path: Path) -> None:
         references = self.references()
@@ -117,139 +175,62 @@ class ArtifactStore:
             reason = references.uncertain or "referenced by a running process"
             raise RuntimeError(f"cannot replace in-use artifact {path}: {reason}")
 
-    def backup(self, final: Path) -> Path:
-        return self.root / f".{final.name}.backup"
-
-    def recover(self, final: Path, validate: Callable[[Path], None]) -> None:
-        backup = self.backup(final)
-        if not os.path.lexists(backup):
-            return
-        if os.path.lexists(final):
-            try:
-                if final.is_symlink():
-                    raise RuntimeError("artifact directory is a symlink")
-                validate(final)
-            except _VALIDATION_ERRORS:
-                self.assert_unused(final)
-                self.assert_unused(backup)
-                self.remove(final)
-            else:
-                return  # Valid new publication; remove backup after success.
-        else:
-            self.assert_unused(backup)
-        os.replace(backup, final)
-        self.sync()
-        print(f"artifact_recovery=restored path={final}", flush=True)
-
     def publish(
         self,
         staging: Path,
         final: Path,
-        validate: Callable[[Path], None],
-    ) -> Path:
-        backup = self.backup(final)
-        if os.path.lexists(backup):
-            raise RuntimeError(f"unrecovered artifact backup exists: {backup}")
-        had_previous = os.path.lexists(final)
-        moved_previous = False
-        published = False
-        try:
-            if had_previous:
-                self.assert_unused(final)
-                os.replace(final, backup)
-                moved_previous = True
-                self.sync()
+        validate: Callable[[Path], _Published],
+    ) -> _Published:
+        # Never infer ownership from a .backup filename or replace an unknown tree.
+        replacing = os.path.lexists(final)
+        if replacing:
+            self.assert_unused(final)
+            _exchange(staging, final)
+        else:
             os.replace(staging, final)
-            published = True
+        try:
             self.sync()
-            validate(final)
+            published = validate(final)
         except BaseException:
-            if published:
-                self.remove(final)
-            if moved_previous:
-                os.replace(backup, final)
+            if replacing:
+                _exchange(staging, final)
+            else:
+                os.replace(final, staging)
             self.sync()
             raise
-        return final / "manifest.json"
+        if replacing:
+            # Leave damaged inputs intact for diagnosis, even if interrupted here.
+            print(f"artifact_repair=preserved old={staging}", flush=True)
+        return published
 
-    def activate(self, manifest: Path, *, backend: str, egress_mode: str) -> None:
-        current = self.current_root
-        if current is None:
-            return
-        if current == self.root or current.is_relative_to(self.root):
+    def activate(self, manifest: Path, *, current: Path, backend: str, egress_mode: str) -> None:
+        if current.is_symlink():
+            raise ValueError(f"unexpected symlink for deployment directory: {current}")
+        # Resolve ancestors before computing the relative link (e.g. local/ on another volume).
+        current = current.resolve()
+        if current.is_relative_to(self.root.resolve()):
             raise ValueError("current root must be outside the artifact root")
         current.mkdir(parents=True, exist_ok=True)
         mode = "vsock" if egress_mode == "vsock-bridge" else "network"
         link = current / f"{backend}-{mode}"
-        descriptor, name = tempfile.mkstemp(prefix=f".{link.name}.", dir=current)
-        os.close(descriptor)
-        temporary = Path(name)
+        if not link.is_symlink() and link.exists():
+            raise RuntimeError(f"refusing to replace non-link: {link}")
+        target = os.path.relpath(manifest.parent.resolve(strict=True), current)
+        if not link.is_symlink() or os.readlink(link) != target:
+            # Publish in one rename. Until it succeeds, readers still see the old link.
+            with tempfile.TemporaryDirectory(dir=current, prefix=".switch-") as tmp:
+                pending = Path(tmp) / "link"
+                pending.symlink_to(target)
+                os.replace(pending, link)
+        # Also retry a failed directory sync when the requested link is already in place.
         try:
-            temporary.unlink()
-            temporary.symlink_to(os.path.relpath(manifest.parent, current))
-            os.replace(temporary, link)
             self.sync(current)
-        finally:
-            temporary.unlink(missing_ok=True)
+        except OSError as error:
+            raise RuntimeError(
+                f"deployment link is in place: {link} -> {target}, "
+                f"but directory sync failed, durability unconfirmed: {error}"
+            ) from error
         print(f"artifact_current={link}", flush=True)
-
-    def cleanup(self, manifest: Path, *, inputs: list[Path]) -> None:
-        # Source/test callers only remove their own completed replacement backup.
-        candidates = (
-            list(self.root.iterdir())
-            if self.current_root is not None
-            else [self.backup(manifest.parent)]
-        )
-        candidates = [
-            p for p in candidates if _MANAGED.fullmatch(p.name) and os.path.lexists(p)
-        ]
-        preserved = {manifest.parent.name}
-        for path in inputs:
-            path = path.resolve()
-            if path.is_relative_to(self.root) and path != self.root:
-                preserved.add(path.relative_to(self.root).parts[0])
-        if self.current_root is not None:
-            for link in self.current_root.iterdir():
-                if link.name.startswith("."):
-                    continue
-                if not link.is_symlink():
-                    print(f"artifact_cleanup=skipped reason=unknown-current-entry path={link}", flush=True)
-                    return
-                target = link.resolve()
-                if target.is_relative_to(self.root) and target != self.root:
-                    preserved.add(target.relative_to(self.root).parts[0])
-        if not candidates:
-            return
-        references = self.references()
-        if references.uncertain is not None:
-            print(f"artifact_cleanup=skipped reason={references.uncertain}", flush=True)
-            return
-        preserved.update(references.names)
-        for path in sorted(candidates):
-            recovering_current = (
-                path.name.endswith(".backup")
-                and path.name[1:65] in preserved
-                and not os.path.lexists(self.root / path.name[1:65])
-            )
-            if path.name in preserved or recovering_current or (
-                path.is_symlink() and not path.name.endswith(".backup")
-            ):
-                print(f"artifact_cleanup=kept path={path}", flush=True)
-                continue
-            try:
-                self.remove(path)
-                self.sync()
-            except OSError as error:
-                raise RuntimeError(f"artifact cleanup failed for {path}: {error}") from error
-            print(f"artifact_cleanup=removed path={path}", flush=True)
-
-    def remove(self, path: Path) -> None:
-        if path.parent != self.root or not _MANAGED.fullmatch(path.name):
-            raise ValueError(f"refusing to remove unmanaged artifact path: {path}")
-        if path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path)
-        else:
-            path.unlink()
 
     def sync(self, directory: Path | None = None) -> None:
         descriptor = os.open(directory or self.root, os.O_RDONLY | os.O_DIRECTORY)

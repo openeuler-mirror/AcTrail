@@ -74,8 +74,7 @@ bridge 的 `POST /v1/traces` 到达 Host Collector 并返回 200。
 
 Guest bridge 不需要手工安装。构建或注入镜像时选择模式即可：
 
-V2 虚机容器验收优先走标准 artifact 准备器，它会注入 Guest 镜像（base/data 同源时共用一张）、生成
-runtime config 和本机 profile：
+普通部署使用下面的命令准备 Guest 镜像和运行配置。
 
 ```bash
 OPEN_EULER_2403_IMAGE=/path/to/openeuler-24.03-kata.image
@@ -85,17 +84,15 @@ sudo -E env "PATH=$PATH" \
     --backend cloud-hypervisor \
     --otel-endpoint http://127.0.0.1:14318/v1/traces \
     --egress-mode vsock-bridge \
-    --base-config-source /path/to/configuration-clh.toml \
-    --data-config-source /path/to/configuration-clh.toml \
-    --base-image-source "$OPEN_EULER_2403_IMAGE" \
-    --data-image-source "$OPEN_EULER_2403_IMAGE" \
-    --data-kernel /path/to/vmlinux-debug.container \
+    --config-source /path/to/configuration-clh.toml \
+    --image-source "$OPEN_EULER_2403_IMAGE" \
+    --kernel /path/to/vmlinux-debug.container \
     --workload-image docker.io/library/actrail-openeuler-workload:24.03 \
-    --xiaoo /path/to/xiaoo
+    --activate
 ```
 
-上例显式固定 Guest 与 workload 为 openEuler 24.03。StratoVirt 可省略 `--backend`，并换成对应的 base/data source config；
-同样传入这三个显式镜像参数即可验证相同组合。模式会写入内容寻址输入和
+上例使用 openEuler 24.03。使用 StratoVirt 时可省略 `--backend`，并换成对应的配置和内核。
+模式会写入内容寻址输入和
 `manifest.json`；同一 source image 的 `network` 与 `vsock-bridge` 产物不会错误命中
 同一个缓存。
 

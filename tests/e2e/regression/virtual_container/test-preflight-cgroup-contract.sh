@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Verify that virtual-container preflight accepts complete cgroup v1 and v2 hosts.
 set -euo pipefail
+export CTR_RUNTIME=io.containerd.kata332.v2
+unset KATA_TEST_VMM
 
 ROOT_DIR="${ACTRAIL_REPO_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../../.." && pwd)}"
 PREFLIGHT="$ROOT_DIR/tests/e2e/regression/virtual_container/preflight.sh"

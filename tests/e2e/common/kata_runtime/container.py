@@ -167,10 +167,17 @@ class KataTestContainer:
                 )
             self._state = _State.READY
             return self
-        except Exception as error:
-            diagnostic = self.diagnostics()
-            self._cleanup_after_start_failure()
-            raise RuntimeError(f"{error}\n{diagnostic}") from error
+        except BaseException as error:
+            # __exit__ is not called if __enter__ failed, even on Ctrl+C.
+            try:
+                error.add_note(self.diagnostics())
+            except Exception as diagnostic:
+                error.add_note(f"diagnostics failed: {diagnostic}")
+            try:
+                self.close()
+            except Exception as cleanup:
+                error.add_note(f"Kata startup cleanup failed: {cleanup}")
+            raise
 
     def _create(self, spec: KataCreateSpec) -> None:
         self._spec = spec
@@ -570,14 +577,6 @@ class KataTestContainer:
             raise RuntimeError(
                 f"ctr returned invalid container info for {self._container_id}"
             ) from error
-
-    def _cleanup_after_start_failure(self) -> None:
-        try:
-            self.close()
-        except Exception:
-            # Preserve the original create/validation failure. The ownership
-            # check in close still prevents deletion of a foreign resource.
-            pass
 
     def _ctr(self, *arguments: str) -> list[str]:
         if self._spec is None:

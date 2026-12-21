@@ -6,8 +6,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd -- "$SCRIPT_DIR/../../.." && pwd)"
 GUEST_BUNDLE="${BUNDLE_DIR:-$ROOT_DIR/.actrail-guest-bundle}"
 OUTPUT="${WORKLOAD_BUNDLE_DIR:-$ROOT_DIR/.actrail-workload-bundle}"
-GUEST_CONFIG="$ROOT_DIR/deploy/virtual-container/guest/operator.conf"
-SECCOMP_NOTIFY_PATCH="$ROOT_DIR/deploy/virtual-container/guest/seccomp-notify.toml"
+GUEST_CONFIG="$SCRIPT_DIR/../guest/operator.conf"
 SECCOMP_NOTIFY="disabled"
 SOCKET_GID=39000
 
@@ -20,7 +19,7 @@ Options:
   --output DIR        Output directory (default: .actrail-workload-bundle)
   --socket-gid GID    Supplemental GID used by the guest sockets (default: 39000)
   --seccomp-notify MODE
-                      AcTrail seccomp user-notify requested by actrail-launch:
+                      AcTrail seccomp user-notify used by actrailctl launch:
                       disabled, auto or required (default: disabled). Must
                       match the mode the Guest image was installed with.
   -h, --help          Show this help
@@ -79,13 +78,11 @@ done
 [[ -d "$GUEST_BUNDLE" ]] || fail "guest bundle is not a directory: $GUEST_BUNDLE"
 [[ -f "$GUEST_CONFIG" ]] || fail "guest operator config not found: $GUEST_CONFIG"
 case "$SECCOMP_NOTIFY" in
-  disabled) ;;
-  auto|required)
-    [[ -f "$SECCOMP_NOTIFY_PATCH" ]] \
-      || fail "seccomp-notify config not found: $SECCOMP_NOTIFY_PATCH"
-    ;;
+  disabled) SECCOMP_NOTIFY_PATCH="$SCRIPT_DIR/../guest/seccomp-disabled.toml" ;;
+  auto|required) SECCOMP_NOTIFY_PATCH="$SCRIPT_DIR/../guest/seccomp-notify.toml" ;;
   *) fail "--seccomp-notify must be disabled, auto or required" ;;
 esac
+[[ -f "$SECCOMP_NOTIFY_PATCH" ]] || fail "missing config: $SECCOMP_NOTIFY_PATCH"
 
 GUEST_BUNDLE="$(realpath "$GUEST_BUNDLE")"
 FINAL_OUTPUT="$(realpath -ms "$OUTPUT")"
@@ -136,6 +133,7 @@ trap cleanup_staging EXIT
 
 install -d -m 0755 \
   "$STAGING_DIR/bin" \
+  "$STAGING_DIR/cli" \
   "$STAGING_DIR/etc/actrail" \
   "$STAGING_DIR/lib"
 install -m 0755 "$GUEST_BUNDLE/actrailctl" "$STAGING_DIR/bin/actrailctl"
@@ -145,7 +143,7 @@ install -m 0755 \
 while IFS= read -r library; do
   install -m 0644 "$library" "$STAGING_DIR/lib/$(basename "$library")"
 done < <(find "$GUEST_BUNDLE/lib" -maxdepth 1 -type f -print | LC_ALL=C sort)
-install -m 0755 "$SCRIPT_DIR/actrail-launch" "$STAGING_DIR/bin/actrail-launch"
+install -m 0755 "$SCRIPT_DIR/actrailctl.sh" "$STAGING_DIR/cli/actrailctl"
 install -m 0755 "$SCRIPT_DIR/actrailctl-private" "$STAGING_DIR/bin/actrailctl-private"
 install -m 0755 "$SCRIPT_DIR/verify-interface.sh" "$STAGING_DIR/bin/verify-interface"
 
@@ -154,18 +152,11 @@ sed \
   -e 's|sync_event_socket_path = "/dev/actrail/tls-sync.sock"|sync_event_socket_path = "/run/actrail/tls-sync.sock"|' \
   -e 's|sync_runtime_library_path = "/usr/local/lib/actrail/libactrail_tls_payload_probe_sync.so"|sync_runtime_library_path = "/opt/actrail/lib/libactrail_tls_payload_probe_sync.so"|' \
   "$GUEST_CONFIG" >"$STAGING_DIR/etc/actrail/operator.conf"
-if [[ "$SECCOMP_NOTIFY" != "disabled" ]]; then
-  # The client derives the launch filter from its own config, so the workload
-  # copy must enable seccomp_notify together with the Guest daemon config.
-  {
-    printf '\n'
-    grep -Ev '^[[:space:]]*(#|$)' "$SECCOMP_NOTIFY_PATCH"
-  } >>"$STAGING_DIR/etc/actrail/operator.conf"
-  sed -i 's|^  --seccomp-notify disabled \\$|  --seccomp-notify '"$SECCOMP_NOTIFY"' \\|' \
-    "$STAGING_DIR/bin/actrail-launch"
-fi
-grep -Fqx -- "  --seccomp-notify $SECCOMP_NOTIFY \\" "$STAGING_DIR/bin/actrail-launch" \
-  || fail "failed to select the workload launcher seccomp-notify mode"
+# The launch filter must match the Guest even with clients that omit defaults.
+{
+  printf '\n'
+  grep -Ev '^[[:space:]]*(#|$)' "$SECCOMP_NOTIFY_PATCH"
+} >>"$STAGING_DIR/etc/actrail/operator.conf"
 chmod 0644 "$STAGING_DIR/etc/actrail/operator.conf"
 
 grep -Fqx 'socket_path = "/run/actrail/control.sock"' \

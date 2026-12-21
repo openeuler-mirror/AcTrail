@@ -16,7 +16,9 @@ Agent 运行在 Kata 虚拟机内的 workload 容器中。AcTrail 采集守护�
 
 **部署包**是 prepare 脚本生成的目录，代码中称为 artifact，包含 Guest 镜像、Kata 配置和 AcTrail 客户端。Collector 地址在生成时写入 Guest 镜像，因此每种「后端 × 外送方式」组合各需一个部署包，多个部署包可以在同一主机上并存。
 
-prepare 先校验已有部署包：有效就复用，不存在或校验失败就重建并覆盖同一哈希目录。部署包目录名是内容哈希，输入一变目录名就变，因此部署时加 `--activate`：成功后把固定链接 `$REPO/local/kata/current/<后端>-<network|vsock>` 指向本次部署包，后续启动命令始终通过这个固定路径使用最新的部署包，同时清理未使用的旧部署包。仍被引用或使用的部署包会保留，无法确认使用状态时也保留并记录原因。
+准备工具按输入摘要查找部署包，校验通过就直接复用，缺失或损坏时尝试重新生成。按本手册使用 `--activate`，成功后更新 `$REPO/local/kata/current/<后端>-<network|vsock>`，后续启动无需填写哈希目录名。不同后端、不同外送方式各有一个独立链接。不启用外送时使用同一后端的 network 链接。
+
+旧包保留在磁盘上。请监控可用空间，停机维护时暂停相关工作区的构建和启动，确认链接、配置、输入、挂载和进程均不再引用目标包后再清理。
 
 ### 1.1 通道
 
@@ -24,7 +26,7 @@ prepare 先校验已有部署包：有效就复用，不存在或校验失败就
 flowchart LR
   subgraph VM["虚拟机"]
     direction TB
-    AG["Agent<br/>workload 容器内，由 actrail-launch 启动"]
+    AG["Agent<br/>workload 容器内，由 actrailctl launch 启动"]
     D["actraild<br/>Guest 系统内，开机自启"]
     GSB["Guest socat<br/>127.0.0.1:$GUEST_PORT → vsock $VSOCK_PORT<br/>（仅 vsock 部署包）"]
     NIC["网卡 eth0"]
@@ -123,7 +125,7 @@ flowchart LR
 
 ### 3.1 部署参数
 
-生成部署参数文件。后续代码块均以 `source` 该文件开头：
+在宿主机生成部署参数文件。已有源码时，将 `REPO` 设为对应的仓库根目录。
 
 ```bash
 cat > /etc/actrail-test.env <<'EOF'
@@ -159,7 +161,7 @@ Guest socat 地址 `127.0.0.1` 固定，不可修改。
 
 ```bash
 dnf install -y containerd stratovirt containernetworking-plugins socat podman moby \
-  git python3 nodejs npm firewalld parted e2fsprogs util-linux curl binutils zstd file cpio
+  git python3 nodejs npm firewalld iproute sudo parted e2fsprogs util-linux curl binutils zstd file cpio
 systemctl enable --now containerd docker firewalld  # 启动容器运行时、Docker 和防火墙
 ```
 
@@ -188,11 +190,19 @@ StratoVirt 的 vsock 外送依赖 `vhost_vsock`；Cloud Hypervisor 经宿主机�
 
 ### 3.4 获取源码
 
+源码和手册应来自同一版本。上游 `master` 包含本版手册后，可直接使用下方命令。验证尚未合入的改动时，把仓库地址和分支替换为对应的 fork 和分支。已有源码时跳过克隆。
+
 ```bash
 source /etc/actrail-test.env
-git clone -b dev https://atomgit.com/openeuler/AcTrail.git $REPO  # 克隆 dev 分支
-git -C $REPO log -1 --oneline  # 记录当前版本
-test -f $REPO/deploy/virtual-container/host/prepare-artifacts.py && echo ok  # → ok；无输出说明版本过旧，不适用本文
+git clone --branch master https://atomgit.com/openeuler/AcTrail.git "$REPO"
+```
+
+在宿主机记录提交并核对部署工具。看到 `ok` 后再继续。如果帮助中只有 `--base-image-source` 和 `--data-image-source`，请使用该提交自带的手册，或切换到包含本文的版本。
+
+```bash
+source /etc/actrail-test.env
+git -C "$REPO" log -1 --oneline
+python3 "$REPO/deploy/virtual-container/host/prepare-artifacts.py" --help | grep -q -- --image-source && echo ok
 ```
 
 ### 3.5 安装 Kata 3.32 并构建 Guest 镜像
@@ -225,31 +235,42 @@ ls /opt/actrail-guest-kernel  # → config-6.18.56-208-debug、vmlinux-6.18.56-2
 ```bash
 source /etc/actrail-test.env
 install -d /opt/actrail-images
-# --rootfs：中间目录，必须不存在或为空；--output-image：输出镜像，必须不存在
+# 默认清理临时 rootfs。如需保留它用于排障，可加 --rootfs 并指定新目录或空目录。
 bash $REPO/deploy/virtual-container/guest/build-openeuler-image.sh \
-  --rootfs /var/tmp/actrail-guest-rootfs \
   --output-image /opt/actrail-images/openeuler-24.03-guest.image \
   --kata-initrd /opt/kata-3.32.0/share/kata-containers/kata-containers-initrd.img \
-  --expected-agent-version 3.32.0 \
+  --expected-agent-version 3.32.0 --require-agent-policy \
   > /var/tmp/build-guest-image.log 2>&1; echo "rc=$?"  # → rc=0
 grep -E '^(ACTRAIL_OPENEULER_GUEST_IMAGE_READY|agent=)' /var/tmp/build-guest-image.log  # → ACTRAIL_OPENEULER_GUEST_IMAGE_READY、agent=kata-agent version 3.32.0 …
-rm -rf /var/tmp/actrail-guest-rootfs  # 删除中间目录
 ```
 
 构建约 2 分钟，不需要挂载或特权容器。重新构建时先删除输出镜像；镜像变化后再执行第 4、5 节会生成新的部署包。
 
 ### 3.6 构建 AcTrail
 
+**首次准备宿主机构建环境。** 已配好环境的主机可直接执行下一段构建命令。若不确定，在源码根目录执行 `bash scripts/install-build-deps.sh --check`，只检查依赖。
+
+本版本要求 Rust 1.90.0 或更高版本。已有可用工具链时跳过 `rustup` 安装。`--install` 会安装缺失的编译工具、开发库和前端依赖，在 openEuler 上还会检查软件源并尝试升级 `binutils`。
+
 ```bash
 source /etc/actrail-test.env
-curl --proto '=https' -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.90.0  # 安装 Rust 1.90.0
+curl --proto '=https' -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.90.0
 export PATH=/root/.cargo/bin:$PATH
-cd $REPO
-ACTRAIL_SKIP_JAVA_AGENT_BUILD=1 bash scripts/install-release.sh  # 安装构建依赖并构建 release 产物
-ls target/release/actraild target/release/libactrail_tls_payload_probe_sync.so  # 确认产物存在
+cd "$REPO"
+bash scripts/install-build-deps.sh --install
 ```
 
-必须使用 `install-release.sh` 构建。单独执行 `cargo build` 可能生成不同的 TLS 采集模块，导致后续校验失败。中断构建后重新执行前，先确认没有残留的 `install-release.sh`、`cargo`、`npm` 进程：两个构建同时运行会使 `npm ci` 报 `ENOTEMPTY` 或 `ENOENT`。
+**构建或重新构建 AcTrail。** 以下示例跳过 Java 采集 Agent 的构建。第 4、5 节的部署工具默认从 `$REPO/target/release` 读取程序和 TLS 运行库。
+
+```bash
+source /etc/actrail-test.env
+export PATH=/root/.cargo/bin:$PATH
+cd "$REPO"
+ACTRAIL_SKIP_JAVA_AGENT_BUILD=1 bash scripts/install-release.sh
+ls target/release/{actraild,actrailctl,actrailviewer,libactrail_tls_payload_probe_sync.so}
+```
+
+`install-release.sh` 负责构建并安装 release 产物。单独执行 `cargo build` 默认输出到 `target/debug`，不会更新上述文件。若设置了自定义 `CARGO_TARGET_DIR`，请检查该目录的 `release/`，并在第 4、5 节的准备命令中加上 `--bin-dir "$CARGO_TARGET_DIR/release"`。
 
 ### 3.7 构建 workload 镜像
 
@@ -268,12 +289,14 @@ podman build --network=host --format oci --build-arg BASE_IMAGE=docker.io/openeu
 导入 containerd（Kata 使用 containerd 中的镜像）：
 
 ```bash
-install -d local/kata/workload
-# 导出为 OCI 归档文件，再导入 containerd
-podman save --format oci-archive -o local/kata/workload/actrail-openeuler-workload.oci.tar \
-  docker.io/library/actrail-openeuler-workload:24.03
-ctr -n default images import local/kata/workload/actrail-openeuler-workload.oci.tar  # 导入 default 命名空间
-ctr -n default images ls -q | grep actrail-openeuler-workload  # → docker.io/library/actrail-openeuler-workload:24.03
+(
+  set -e
+  tmp=$(mktemp -d /var/tmp/actrail-workload.XXXXXX)
+  trap 'rm -f -- "$tmp/workload.tar" && rmdir -- "$tmp"' EXIT
+  podman save --format oci-archive -o "$tmp/workload.tar" docker.io/library/actrail-openeuler-workload:24.03
+  ctr -n default images import "$tmp/workload.tar"
+)
+ctr -n default images ls -q | grep -Fx docker.io/library/actrail-openeuler-workload:24.03
 ```
 
 ### 3.8 配置 CNI 网络
@@ -405,22 +428,19 @@ case $BACKEND in   # 按后端选择 VMM、Kata 默认配置和 Guest 内核
 esac
 [ "$ARCH" = arm64 ] && KERN=vmlinux-6.18.56-208-debug  # aarch64 两种后端都用 vmlinux
 # 生成部署包，参数：
-#   --backend、--hypervisor、--*-config-source、--*-kernel：后端相关，取自上面的 case
+#   --backend、--hypervisor、--config-source、--kernel：后端相关，取自上面的 case
 #   --kata-prefix：Kata 安装目录
-#   --activate：设为当前使用的部署包，更新固定链接 $REPO/local/kata/current/<后端>-<外送方式>，并清理未使用的旧部署包
-#   --*-image-source：Guest 源镜像，即 3.5 构建的 openEuler 镜像
+#   --activate：设为当前使用的部署包，更新固定链接 $REPO/local/kata/current/<后端>-<外送方式>，保留旧部署包
+#   --image-source：Guest 源镜像，即 3.5 构建的 openEuler 镜像
 #   --workload-image：3.7 构建的镜像；--image-pull-policy never：只使用本地镜像
 #   --egress-mode network、--otel-endpoint：CNI 外送，Collector 地址为网桥地址
 #   输出写入日志，部署包生成在 $REPO/local/kata/artifacts/<哈希>/
 python3 deploy/virtual-container/host/prepare-artifacts.py \
   --backend $BACKEND --kata-prefix $K --hypervisor $HV \
   --activate \
-  --base-config-source $K/share/defaults/kata-containers/$CFG \
-  --data-config-source $K/share/defaults/kata-containers/$CFG \
-  --base-image-source /opt/actrail-images/openeuler-24.03-guest.image \
-  --data-image-source /opt/actrail-images/openeuler-24.03-guest.image \
-  --base-kernel /opt/actrail-guest-kernel/$KERN \
-  --data-kernel /opt/actrail-guest-kernel/$KERN \
+  --config-source $K/share/defaults/kata-containers/$CFG \
+  --image-source /opt/actrail-images/openeuler-24.03-guest.image \
+  --kernel /opt/actrail-guest-kernel/$KERN \
   --workload-image docker.io/library/actrail-openeuler-workload:24.03 --image-pull-policy never \
   --egress-mode network --otel-endpoint http://$GW:$COL_PORT/v1/traces \
   > /var/tmp/prepare-$BACKEND-network.log 2>&1; echo "rc=$?"  # → rc=0
@@ -437,8 +457,9 @@ test -f $REPO/local/kata/current/$BACKEND-network/configuration-data.toml && ech
 - **`--hypervisor`**：必须显式指定。Kata 默认配置中的 StratoVirt 路径 `/opt/kata/bin/stratovirt` 不存在。
 - **内核版本**：使用 3.5 取出的 6.18.56，位于 `/opt/actrail-guest-kernel`；不要指向 `/opt/kata-3.32.0/share/kata-containers/` 下的 6.18.35。
 - **内核格式**：x86_64 上 StratoVirt 使用压缩内核 `vmlinuz`，Cloud Hypervisor 使用 ELF 内核 `vmlinux`。aarch64 的 Kata 包中 `vmlinux-*` 为 ARM64 Image 格式，两种后端的默认配置都引用它，`vmlinuz-*` 只是它的 gzip 压缩版，因此两种后端都使用 `vmlinux`。均使用带 BTF 的 `-debug` 版本，数据采集需要。
-- **`--base-*`、`--data-*`**：prepare 会同时生成 base 和 data 两份虚拟机配置。本部署流程使用 data（`configuration-data.toml`），base 参数填与 data 相同的值即可。两份配置的源镜像相同，部署包中只有一张 Guest 镜像 `guest.img`，两份配置共用。
-- **`--activate`**：成功生成部署包后更新固定链接，并清理未使用的旧部署包。
+- 部署包包含 `guest.img`、`configuration-data.toml`、`workload-bundle/` 和 `manifest.json`。调试控制台沿用源配置，部署脚本不会主动开启。
+- 加 `--activate` 时，成功后更新当前链接。已有虚拟机不受影响。省略时只准备部署包，当前链接保持不变。
+- 要检查本次输入对应的缓存，把命令里的 `--activate` 换成 `--check-only`。它不构建部署包、不导入或拉取镜像，也不更新链接。
 - **外送属性**：不指定 `--otel-attribute-mode` 时为 `metadata-only`，只外送动作类型、状态和时间。需要外送命令行、消息预览等内容时见 4.2。
 - 再次执行本步时，输入未变且部署包有效则直接复用（日志含 `artifact_cache=hit`）。
 
@@ -510,12 +531,9 @@ esac
 python3 deploy/virtual-container/host/prepare-artifacts.py \
   --backend $BACKEND --kata-prefix $K --hypervisor $HV \
   --activate \
-  --base-config-source $K/share/defaults/kata-containers/$CFG \
-  --data-config-source $K/share/defaults/kata-containers/$CFG \
-  --base-image-source /opt/actrail-images/openeuler-24.03-guest.image \
-  --data-image-source /opt/actrail-images/openeuler-24.03-guest.image \
-  --base-kernel /opt/actrail-guest-kernel/$KERN \
-  --data-kernel /opt/actrail-guest-kernel/$KERN \
+  --config-source $K/share/defaults/kata-containers/$CFG \
+  --image-source /opt/actrail-images/openeuler-24.03-guest.image \
+  --kernel /opt/actrail-guest-kernel/$KERN \
   --workload-image docker.io/library/actrail-openeuler-workload:24.03 --image-pull-policy never \
   --egress-mode vsock-bridge --otel-endpoint http://127.0.0.1:$GUEST_PORT/v1/traces --vsock-port $VSOCK_PORT \
   > /var/tmp/prepare-$BACKEND-vsock.log 2>&1; echo "rc=$?"  # → rc=0
@@ -555,13 +573,13 @@ read -rs K; printf '%s\n' "$K" > /root/.anthropic-api-key; unset K; chmod 600 /r
 
 ## 7 冒烟测试
 
-定义测试函数：使用 `$BACKEND` 的部署包启动虚拟机，在容器中经 `actrail-launch` 执行一条命令，检查 Collector 是否收到记录，然后清理。Cloud Hypervisor 的 vsock 部署包还会检查本机是否已为虚拟机启动转发服务：
+定义测试函数：使用 `$BACKEND` 的部署包启动虚拟机，在容器中经 `actrailctl launch` 执行一条命令，检查 Collector 是否收到记录，然后清理。Cloud Hypervisor 的 vsock 部署包还会检查本机是否已为虚拟机启动转发服务：
 
 ```bash
 source /etc/actrail-test.env
 export PATH=/opt/kata-3.32.0/bin:/opt/kata-3.32.0/libexec:$PATH
 smoke() {  # 参数：network 或 vsock；成功返回 0，任一步失败返回非零
-  local MODE=${1:-} ART CID T0 OUT COUNT RC=0 NS=()
+  local MODE=${1:-} ART CID CNI_NETNS T0 OUT COUNT RC=0 STARTED=0 NS=()
   case "$MODE" in network|vsock) ;; *) echo "用法：smoke network|vsock" >&2; return 2 ;; esac
   # 选择部署包，生成虚拟机名，记录开始时间
   ART=$(readlink -f "$REPO/local/kata/current/$BACKEND-$MODE")
@@ -571,26 +589,23 @@ smoke() {  # 参数：network 或 vsock；成功返回 0，任一步失败返回
   CID=smoke-$BACKEND-$MODE-$(date +%H%M%S); T0=$(date +%s)
   # CNI 模式接入网络命名空间；vsock 模式不配置 CNI 网络
   if [ "$MODE" = network ]; then
-    if ACTRAIL_TEST_CNI_CONFIG=/etc/actrail-cni-test/net.json \
-      "$REPO/deploy/virtual-container/host/cni-netns.sh" add "$CID" >/dev/null; then
-      NS=(--with-ns network:/run/netns/$CID)
-    else
-      RC=1
-    fi
+    CNI_NETNS=$(ACTRAIL_TEST_CNI_CONFIG=/etc/actrail-cni-test/net.json \
+      "$REPO/deploy/virtual-container/host/cni-netns.sh" add "$CID") || return 1
+    NS=(--with-ns "network:$CNI_NETNS")
   fi
   # 依次启动虚机、等待控制接口（最多 60 秒）、执行命令；失败后跳过后续测试，但仍执行清理
-  if [ "$RC" -eq 0 ] &&
-    ctr -n default run -d --runtime io.containerd.kata332.v2 --runtime-config-path "$ART/configuration-data.toml" "${NS[@]}" \
+  if ctr -n default run -d --runtime io.containerd.kata332.v2 --runtime-config-path "$ART/configuration-data.toml" "${NS[@]}" \
       --mount type=bind,src=$ART/workload-bundle,dst=/opt/actrail,options=rbind:ro \
       --mount type=bind,src=/dev/actrail,dst=/run/actrail,options=rbind:ro \
       docker.io/library/actrail-openeuler-workload:24.03 "$CID" /bin/sleep 600 < /dev/null &&
+    STARTED=1 &&
     ctr -n default tasks exec --exec-id w$$ --user 1000:39000 "$CID" \
       /bin/sh -c 'n=0; until [ -S /run/actrail/control.sock ]; do
         n=$((n + 1)); [ "$n" -lt 60 ] || { echo control.sock-timeout >&2; exit 1; }
         sleep 1
       done; echo control.sock-ready' < /dev/null &&
     ctr -n default tasks exec --exec-id l$$ --user 1000:39000 "$CID" \
-      /opt/actrail/bin/actrail-launch --name "$CID" -- /bin/sh -c 'echo hello; sleep 1' < /dev/null; then
+      /usr/bin/env actrailctl launch --name "$CID" -- /bin/sh -c 'echo hello; sleep 1' < /dev/null; then
     # 等待外送，检查查看工具是否成功，以及收到的 span 数是否大于 0
     sleep 15
     if OUT=$(actrail-otel-spans "$T0" "$CID"); then
@@ -610,9 +625,11 @@ smoke() {  # 参数：network 或 vsock；成功返回 0，任一步失败返回
   else
     RC=1
   fi
-  # 无论测试成功或失败，都清理本次虚机；仅 CNI 模式清理网络命名空间
-  if ! ctr -n default tasks rm -f "$CID" >/dev/null 2>&1; then RC=1; fi
-  if ! ctr -n default containers rm "$CID"; then RC=1; fi
+  # 只清理本次成功创建的资源，避免误删同名任务
+  if [ "$STARTED" = 1 ]; then
+    if ! ctr -n default tasks rm -f "$CID" >/dev/null 2>&1; then RC=1; fi
+    if ! ctr -n default containers rm "$CID"; then RC=1; fi
+  fi
   if [ "$MODE" = network ]; then
     if ! ACTRAIL_TEST_CNI_CONFIG=/etc/actrail-cni-test/net.json \
       "$REPO/deploy/virtual-container/host/cni-netns.sh" del "$CID"; then RC=1; fi
@@ -621,7 +638,7 @@ smoke() {  # 参数：network 或 vsock；成功返回 0，任一步失败返回
 }
 ```
 
-对已生成的部署包执行：
+只执行已生成部署包对应的命令。
 
 ```bash
 smoke network; echo "rc=$?"  # → control.sock-ready … hello … spans = N（N > 0），rc=0
@@ -688,7 +705,7 @@ echo $! > $WORK/proxy.pid  # 记录代理进程号，清理时使用
 | 方式 | 说明 |
 | --- | --- |
 | **A 挂载凭据文件** | 宿主机复制一份凭据，8.5 启动虚拟机时挂载到容器的 `/run/agent-secret/key`，8.7 从文件读取。无需每次输入，适合重复测试和脚本化 |
-| **B 进入后粘贴** | 宿主机不保存凭据，8.7 进入虚拟机后、启动 Agent 前粘贴。输入发生在 `actrail-launch` 之前，不会被采集 |
+| **B 进入后粘贴** | 宿主机不保存凭据，8.7 进入虚拟机后、启动 Agent 前粘贴。输入发生在 `actrailctl launch` 之前，不会被采集 |
 
 方式 A：复制一份仅容器内 Agent 用户可读的凭据：
 
@@ -729,7 +746,7 @@ ctr -n default run -d --runtime io.containerd.kata332.v2 --runtime-config-path $
 
 | 来源 | 容器内路径 | 内容 |
 | --- | --- | --- |
-| `$ART/workload-bundle` | `/opt/actrail` | 部署包中的 AcTrail 客户端（`actrail-launch`、`actrailctl` 及其依赖） |
+| `$ART/workload-bundle` | `/opt/actrail` | 部署包中的 AcTrail 客户端（`actrailctl` 及其依赖） |
 | `/dev/actrail` | `/run/actrail` | `actraild` 的控制接口。来源是 Guest 系统中的目录，宿主机上不存在 |
 | `$AGENT_DIR` | `/opt/agent` | Agent 程序 |
 | `/run/$CID-secret` | `/run/agent-secret` | 凭据（8.4 方式 A 为 key 文件，方式 B 为空目录） |
@@ -786,10 +803,10 @@ read -rsp "API key: " ANTHROPIC_API_KEY; echo; export ANTHROPIC_API_KEY  # 方�
 
 方式 B 在虚拟机的 shell 中输入 key，不要在 Agent 界面中输入：Agent 启动后的输入会被采集。
 
-经 `actrail-launch` 启动 Agent，`--name` 为 trace 标题：
+经 `actrailctl launch` 启动 Agent，`--name` 为 trace 标题：
 
 ```bash
-/opt/actrail/bin/actrail-launch --name cc-tui-1 -- /opt/agent/claude.exe
+actrailctl launch --name cc-tui-1 -- claude.exe
 ```
 
 在 Agent 会话中输入：
@@ -798,11 +815,18 @@ read -rsp "API key: " ANTHROPIC_API_KEY; echo; export ANTHROPIC_API_KEY  # 方�
 用一句话介绍你自己
 ```
 
-Claude Code 询问是否使用检测到的 API key 时选择 Yes。完成后输入 `/exit` 退出 Agent，再执行 `exit` 返回宿主机。
+Claude Code 询问是否使用检测到的 API key 时选择 Yes。收到回复后输入 `/exit` 退出 Agent，在终端 B 的 workload 容器内检查 Guest 服务连接。
 
-### 8.8 查看 Guest 数据（终端 A）
+```bash
+actrailctl doctor  # → 输出包含 storage_ready=true
+```
 
-经 Kata debug console 进入 Guest 的 root shell：
+执行 `exit` 返回宿主机。后台容器继续运行，在终端 A 完成验收和清理。
+
+### 8.8 可选，在调试环境查看 Guest 数据（终端 A）
+
+只有源配置已启用 Kata 调试控制台时才能执行本节。默认部署可直接跳到 8.9，通过 Collector 查看数据。
+在调试环境中，经 Kata debug console 进入 Guest 的 root shell：
 
 ```bash
 kata-runtime exec $CID
@@ -816,7 +840,7 @@ $V traces  # 列出所有 trace（编号、标题、状态），按标题 cc-tui
 $V actions --trace-id trace-1 | grep -E ' (llm|agent)[.]'  # 查看该 trace 的模型调用和 Agent 识别记录
 ```
 
-示例中的编号为 `trace-1`。同一台虚拟机中多次执行 `actrail-launch` 时编号递增，替换为 `traces` 输出的实际编号。去掉 `| grep …` 可查看该 trace 的全部动作。
+示例中的编号为 `trace-1`。同一台虚拟机中多次执行 `actrailctl launch` 时编号递增，替换为 `traces` 输出的实际编号。去掉 `| grep …` 可查看该 trace 的全部动作。
 
 Guest 数据随虚拟机删除而清除。需要保留时，在清理前执行 `$V export-json --trace-id trace-1 --output /run/actrail/private/export/trace-1.json`。
 
@@ -825,7 +849,7 @@ Guest 数据随虚拟机删除而清除。需要保留时，在清理前执行 `
 Agent 退出后等待几秒（记录分批发送），并在 8.10 清理前执行。第一条按 8.5 记录的开始时间和 8.7 的 trace 标题列出 span；第二条检查凭据是否出现在 Collector 数据中：
 
 ```bash
-actrail-otel-spans $(cat $WORK/start-time) cc-tui-1  # 列出本次 trace 的 span
+actrail-otel-spans "$(cat "$WORK/start-time")" cc-tui-1  # → spans = N（N > 0）
 grep -c -F -f /run/$CID-secret/key /var/lib/actrail/otelcol/actrail-traces.json  # 方式 A：凭据出现次数 → 0
 ```
 

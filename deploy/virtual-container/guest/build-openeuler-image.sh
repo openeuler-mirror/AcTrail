@@ -15,11 +15,11 @@ usage() {
   cat <<'EOF'
 Usage:
   build-openeuler-image.sh \
-    --rootfs DIR \
     --output-image FILE \
     --kata-initrd FILE [options]
 
 Options:
+  --rootfs DIR                Keep the unpacked rootfs here for inspection
   --expected-agent-version V  Require `kata-agent --version` to contain V
   --require-agent-policy      Require and install default-policy.rego from initrd
   --size-mib N                First-partition ext4 size in MiB (default: 1024);
@@ -31,8 +31,9 @@ openEuler repositories plus the Kata agent, its systemd units and policy taken
 from the given Kata release initrd. AcTrail is not installed;
 prepare-artifacts.py injects it into a copy of this image.
 
-Run as root on an openEuler 24.03 host or container. Both output paths must
-not exist (an existing empty rootfs directory is accepted). The script uses
+Run as root on an openEuler 24.03 host or container. The image must not exist.
+The default installroot is temporary. An explicit rootfs must be absent or empty
+and is never removed by the builder. The script uses
 dnf --installroot, `mkfs.ext4 -d`, sfdisk, and dd; it never mounts a filesystem
 and does not require a privileged container. The ext4 filesystem is placed in
 the first partition for Kata's `root=/dev/vda1` layout.
@@ -97,32 +98,23 @@ case "${VERSION_ID:-}" in
   *) fail "build environment must be openEuler 24.03, found VERSION_ID=${VERSION_ID:-unknown}" ;;
 esac
 
-[[ -n "$ROOTFS" ]] || fail "--rootfs is required"
 [[ -n "$OUTPUT_IMAGE" ]] || fail "--output-image is required"
 [[ -n "$KATA_INITRD" ]] || fail "--kata-initrd is required"
 [[ -f "$KATA_INITRD" ]] || fail "Kata initrd not found: $KATA_INITRD"
 (( SIZE_MIB >= 512 )) || fail "--size-mib must be at least 512"
 
 for command_name in \
-  cpio dd dnf file gzip install mkfs.ext4 mktemp readlink rm sfdisk truncate; do
+  cpio dd dnf file gzip install ln mkfs.ext4 mktemp readlink rm sfdisk truncate; do
   command -v "$command_name" >/dev/null 2>&1 \
     || fail "missing build command: $command_name"
 done
 
-ROOTFS="$(readlink -m "$ROOTFS")"
+[[ ! -L "$OUTPUT_IMAGE" ]] || fail "output image must not be a symlink: $OUTPUT_IMAGE"
 OUTPUT_IMAGE="$(readlink -m "$OUTPUT_IMAGE")"
 KATA_INITRD="$(readlink -f "$KATA_INITRD")"
-[[ "$ROOTFS" != "/" ]] || fail "refusing to use / as the rootfs"
 [[ ! -e "$OUTPUT_IMAGE" ]] || fail "output image already exists: $OUTPUT_IMAGE"
 [[ -d "$(dirname "$OUTPUT_IMAGE")" ]] \
   || fail "output image directory does not exist: $(dirname "$OUTPUT_IMAGE")"
-if [[ -e "$ROOTFS" ]]; then
-  [[ -d "$ROOTFS" ]] || fail "rootfs path is not a directory: $ROOTFS"
-  [[ -z "$(find "$ROOTFS" -mindepth 1 -print -quit)" ]] \
-    || fail "rootfs directory must be empty: $ROOTFS"
-else
-  install -d -m 0755 "$ROOTFS"
-fi
 
 cleanup() {
   local rc=$?
@@ -130,7 +122,26 @@ cleanup() {
   [[ -z "$TEMP_DIR" ]] || rm -rf -- "$TEMP_DIR"
   exit "$rc"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# Keep all builder-owned files on the output filesystem. The final link
+# publishes a complete disk without overwriting an image created concurrently.
+TEMP_DIR="$(mktemp -d "$(dirname "$OUTPUT_IMAGE")/.actrail-guest.XXXXXX")"
+if [[ -n "$ROOTFS" ]]; then
+  ROOTFS="$(readlink -m "$ROOTFS")"
+  [[ "$ROOTFS" != "/" ]] || fail "refusing to use / as the rootfs"
+else
+  ROOTFS="$TEMP_DIR/rootfs"
+fi
+if [[ -e "$ROOTFS" ]]; then
+  [[ -d "$ROOTFS" ]] || fail "rootfs path is not a directory: $ROOTFS"
+  [[ -z "$(find "$ROOTFS" -mindepth 1 -print -quit)" ]] \
+    || fail "rootfs directory must be empty: $ROOTFS"
+else
+  install -d -m 0755 "$ROOTFS"
+fi
 
 echo "== create openEuler 24.03 guest installroot =="
 # socat carries the VSOCK egress bridge; it is always installed so that one
@@ -163,7 +174,6 @@ rm -rf -- "$ROOTFS/var/cache/dnf"
 echo "== extract matching Kata agent assets from the reference initrd =="
 gzip -t "$KATA_INITRD" \
   || fail "only a gzip-compressed Kata initrd is supported"
-TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/actrail-kata-agent.XXXXXX")"
 (
   cd "$TEMP_DIR"
   gzip -dc "$KATA_INITRD" | cpio -idm --quiet \
@@ -236,8 +246,9 @@ mkfs.ext4 -F -L kataRootfs -d "$ROOTFS" "$rootfs_image"
 
 # Keep the runtime's standard root=/dev/vda1 command line by placing the
 # filesystem at a 1 MiB aligned first partition.
-truncate -s "$((SIZE_MIB + 1))M" "$OUTPUT_IMAGE"
-sfdisk "$OUTPUT_IMAGE" >/dev/null <<'EOF'
+disk_image="$TEMP_DIR/guest.img"
+truncate -s "$((SIZE_MIB + 1))M" "$disk_image"
+sfdisk "$disk_image" >/dev/null <<'EOF'
 label: dos
 unit: sectors
 
@@ -245,20 +256,19 @@ start=2048, type=83
 EOF
 dd \
   if="$rootfs_image" \
-  of="$OUTPUT_IMAGE" \
+  of="$disk_image" \
   bs=1M \
   seek=1 \
   conv=notrunc,sparse \
   status=none
-chmod 0644 "$OUTPUT_IMAGE"
-
-trap - EXIT INT TERM
-rm -rf -- "$TEMP_DIR"
-TEMP_DIR=""
+chmod 0644 "$disk_image"
+ln -T -- "$disk_image" "$OUTPUT_IMAGE"
 
 echo "ACTRAIL_OPENEULER_GUEST_IMAGE_READY"
 echo "builder_os=${PRETTY_NAME:-openEuler 24.03}"
-echo "rootfs=$ROOTFS"
+if [[ "$ROOTFS" != "$TEMP_DIR/rootfs" ]]; then
+  echo "rootfs=$ROOTFS"
+fi
 echo "output_image=$OUTPUT_IMAGE"
 echo "rootfs_partition_size_mib=$SIZE_MIB"
 echo "disk_image_size_mib=$((SIZE_MIB + 1))"

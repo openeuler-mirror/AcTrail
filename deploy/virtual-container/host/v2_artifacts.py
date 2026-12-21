@@ -1,42 +1,70 @@
-"""Content-addressed deployment preparation for Kata V2 acceptance tests."""
+"""Content-addressed packages for Kata deployment and regression runs."""
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
-from pathlib import Path, PurePosixPath
+import time
+from contextlib import suppress
+from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from v2_artifacts_support import (
-    PreparationInputs,
-    PreparedWorkloadImage,
-    V2TestProfile,
-    atomic_json,
-    build_input_document,
-    cache_key_for,
-    default_tool_inputs,
-    fsync_tree,
-    infer_runtime_path,
-    prepare_firecracker_workload_image,
-    release_hashes,
-    restore_invoking_user_ownership,
-    shell_display,
-    source_commit,
-)
+from v2_artifacts_support import OTEL_PLUGIN, TOOLS, deployment_state_dir
 from v2_artifacts_support.backend import kata_backend
 from v2_artifacts_support.checksums import sha256_file
 from v2_artifacts_support.containerd_image import (
     containerd_image_check_ready,
     verified_image_archive_snapshot,
 )
-from v2_artifacts_support.manifest import DeploymentArtifacts
+from v2_artifacts_support.manifest import RuntimeArtifacts, verify_guest_inputs
+from v2_artifacts_support.io import atomic_json
+from v2_artifacts_support.metadata import (
+    build_input_document, bundle_dependencies, cache_key_for, display_path, fsync_tree,
+    restore_invoking_user_ownership, shell_display, source_commit,
+)
+from v2_artifacts_support.model import PreparationInputs
 from v2_artifacts_support.store import ArtifactStore
 
 
 class CommandExecutor:
+    @staticmethod
+    def _stop_group(child: subprocess.Popen[str]) -> str:
+        # Let the injector's EXIT trap detach its loop device. A grandchild
+        # can hold the pipes open even after the shell itself has exited.
+        diagnostic = None
+        for sig, timeout in ((signal.SIGTERM, 5), (signal.SIGKILL, 2)):
+            deadline = time.monotonic() + timeout
+            with suppress(ProcessLookupError):
+                os.killpg(child.pid, sig)
+            if diagnostic is None:
+                try:
+                    _, diagnostic = child.communicate(timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    continue
+            # A worker that redirects its output can outlive both pipes.
+            # Give it only the remainder of this signal's grace period.
+            while True:
+                try:
+                    os.killpg(child.pid, 0)
+                except ProcessLookupError:
+                    return diagnostic
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                time.sleep(min(0.05, remaining))
+        for stream in (child.stdout, child.stderr):
+            if stream is not None:
+                stream.close()
+        child.poll()
+        return f"{diagnostic or ''}failed to drain process group {child.pid} after SIGKILL"
+
+    def __init__(self, *, search_path: str | None = None):
+        self.search_path = search_path
+
     def run(
         self,
         command: Sequence[str],
@@ -44,50 +72,42 @@ class CommandExecutor:
         environment: Mapping[str, str] | None = None,
         capture: bool = False,
     ) -> subprocess.CompletedProcess[str]:
-        printable = " ".join(shell_display(value) for value in command)
-        print(f"+ {printable}", flush=True)
-        result = subprocess.run(
-            list(command),
-            cwd=None,
-            env=dict(environment) if environment is not None else None,
-            text=True,
-            stdout=subprocess.PIPE if capture else None,
-            stderr=subprocess.PIPE if capture else None,
-            check=False,
+        endpoint = command[command.index("--otel-endpoint") + 1] if "--otel-endpoint" in command else None
+        printable = " ".join(
+            "<redacted>" if value == endpoint else shell_display(value) for value in command
         )
+        print(f"+ {printable}", flush=True)
+        if self.search_path:
+            environment = dict(environment or os.environ, PATH=self.search_path)
+        child = subprocess.Popen(
+            list(command), env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, start_new_session=True,
+        )
+        try:
+            stdout, stderr = child.communicate()
+        except BaseException:
+            diagnostic = self._stop_group(child)
+            if diagnostic:
+                print(diagnostic.replace(endpoint, "<redacted>") if endpoint else diagnostic, file=sys.stderr)
+            raise
+        result = subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
+        if endpoint:
+            result.stdout = result.stdout.replace(endpoint, "<redacted>")
+            result.stderr = result.stderr.replace(endpoint, "<redacted>")
+        if not capture:
+            print(result.stdout, end="", flush=True)
+            print(result.stderr, end="", file=sys.stderr, flush=True)
         if result.returncode != 0:
-            if capture:
-                diagnostic = (
-                    (result.stderr or "") + (result.stdout or "")
-                ).strip() or "no diagnostic output"
-            else:
-                diagnostic = "child output was streamed above"
-            raise RuntimeError(
-                f"command failed exit={result.returncode}: {printable}: "
-                f"{diagnostic}"
-            )
+            diagnostic = (result.stderr or result.stdout).strip() or "no diagnostic output"
+            raise RuntimeError(f"command failed exit={result.returncode}: {printable}: {diagnostic}")
         return result
 
 
-def _profile_manifests(profiles: Sequence[Path]) -> list[Path] | Path:
-    """Artifact manifests V2 test profiles point at, or the unreadable profile."""
-    manifests: list[Path] = []
-    for profile in profiles:
-        try:
-            environment = json.loads(profile.read_text(encoding="utf-8"))[
-                "environment"
-            ]
-            manifests.extend(
-                Path(value)
-                for key, value in environment.items()
-                if key.endswith("_ARTIFACT_MANIFEST") and isinstance(value, str)
-            )
-        except (OSError, KeyError, TypeError, AttributeError, ValueError):
-            return profile
-    return manifests
-
-
 class ArtifactPreparer:
+    artifact_type = RuntimeArtifacts
+    ready_marker = "ACTRAIL_ARTIFACTS_READY"
+    missing_image_hint = "provide --workload-image-archive"
+
     def __init__(
         self,
         inputs: PreparationInputs,
@@ -99,50 +119,57 @@ class ArtifactPreparer:
         self.executor = executor or CommandExecutor()
         self.store = store or ArtifactStore(inputs.output_root)
 
-    def prepare(
+    def prepare(self, **options: Any) -> Path:
+        return self.prepare_package(**options).manifest
+
+    def prepare_package(
         self,
         *,
-        profile_path: Path | None,
         check_only: bool = False,
         ensure_workload_image: bool = True,
         current_root: Path | None = None,
-        keep_profiles: Sequence[Path] = (),
-        profile_environment: Mapping[str, str] | None = None,
-    ) -> Path:
-        self.inputs.validate()
-        with self.store.locked(check_only=check_only):
-            self.store.current_root = current_root
-            return self._prepare(
-                profile_path=profile_path,
-                check_only=check_only,
-                ensure_workload_image=ensure_workload_image,
-                keep_profiles=keep_profiles,
-                profile_environment=profile_environment,
-            )
+    ) -> RuntimeArtifacts:
+        if self.inputs.runtime_only != self.artifact_type.runtime_only:
+            raise ValueError("artifact inputs do not match the selected package type")
+        if current_root is not None and not self.inputs.runtime_only:
+            raise ValueError("only deployment packages may be activated")
+        # Repair must recognize readers of current/ even without --activate.
+        references = current_root
+        if self.inputs.runtime_only and references is None:
+            references = deployment_state_dir(self.inputs.repo) / "current"
+        with self.store.locked(check_only=check_only, reference_root=references):
+            return self._prepare(check_only, ensure_workload_image, current_root)
+
+    def _bundle_environment(self) -> dict[str, str]:
+        return os.environ | {
+            "ACTRAIL_REPO_ROOT": str(self.inputs.repo),
+            "ACTRAIL_OTEL_PLUGIN_DIR": str(OTEL_PLUGIN),
+            "ACTRAIL_BIN_DIR": str(self.inputs.bin_dir),
+            "ACTRAIL_BUILD": "0",
+            # Only deployment can supply a separately built musl probe.
+            "COPY_MUSL_PROBE": "1" if self.inputs.runtime_only else "0",
+            "BUNDLE_RUNTIME_ONLY": "0" if self.inputs.sandbox_observer or "base" in self.inputs.profiles else "1",
+            "COPY_OPENSSL": os.environ.get("COPY_OPENSSL", "1") if "base" in self.inputs.profiles else "0",
+        }
 
     def _prepare(
-        self,
-        *,
-        profile_path: Path | None,
-        check_only: bool,
-        ensure_workload_image: bool,
-        keep_profiles: Sequence[Path],
-        profile_environment: Mapping[str, str] | None,
-    ) -> Path:
+        self, check_only: bool, ensure_workload_image: bool, current_root: Path | None,
+    ) -> RuntimeArtifacts:
         print("artifact_inputs=hashing", flush=True)
-        input_document = build_input_document(self.inputs)
+        guest = TOOLS / "guest/prepare-guest-bundle.sh"
+        result = self.executor.run(
+            [str(guest), "--print-inputs", "--with-targets"],
+            environment=self._bundle_environment(), capture=True,
+        )
+        input_document = build_input_document(self.inputs, dependencies=bundle_dependencies(result.stdout))
         cache_key = cache_key_for(input_document)
         final = self.inputs.output_root / cache_key
         manifest = final / "manifest.json"
-        def validate(path: Path) -> None:
-            self._validate_published(path / "manifest.json")
 
-        if not check_only:
-            self.store.recover(final, validate)
+        if final.is_symlink() or manifest.is_symlink():
+            raise RuntimeError(f"refusing linked artifact or manifest: {manifest}")
         try:
-            if final.is_symlink():
-                raise RuntimeError(f"artifact directory is a symlink: {final}")
-            self._validate_published(manifest)
+            published = self._validate_published(manifest)
         except (OSError, RuntimeError, ValueError) as error:
             if check_only:
                 if not manifest.is_file():
@@ -153,230 +180,154 @@ class ArtifactPreparer:
                 raise
             state = "invalid" if os.path.lexists(final) else "miss"
             print(f"artifact_cache={state} digest={cache_key} reason={error}", flush=True)
-            if os.path.lexists(final):
+            repairing = os.path.lexists(final)
+            if repairing:
                 self.store.assert_unused(final)
-            manifest = self._build(final, cache_key, input_document)
+                paths = [self.inputs.bin_dir, *map(Path, input_document["paths"].values())]
+                if any(p.resolve().is_relative_to(final.resolve()) for p in paths):
+                    raise RuntimeError(f"refusing to replace artifact containing an input: {final}")
+                if not manifest.is_file() or final.is_mount():
+                    raise RuntimeError(f"unrecognized artifact: {final}") from error
+                try:
+                    old = self.artifact_type.read_manifest(manifest)
+                    if old.get("cache_key") != cache_key or old.get("inputs") != input_document:
+                        raise ValueError("unexpected inputs")
+                except (RuntimeError, ValueError) as invalid:
+                    raise RuntimeError(f"unrecognized artifact: {final}: {invalid}") from invalid
+            published = self._build(final, cache_key, input_document, repairing, ensure_workload_image)
+            if repairing:
+                ensure_workload_image = False
         else:
+            # Cache hits skip the bundle build that normally reports optional inputs.
+            for line in result.stderr.splitlines():
+                if line.startswith("warning:"):
+                    print(line, file=sys.stderr)
             print(f"artifact_cache=hit digest={cache_key}", flush=True)
+        manifest = published.manifest
         try:
-            (
-                workload_image,
-                workload_image_archive,
-                workload_image_archive_sha256,
-            ) = self._workload_image_settings(manifest)
             if ensure_workload_image:
-                self._ensure_workload_image(
-                    reference=workload_image,
-                    archive=workload_image_archive,
-                    archive_sha256=workload_image_archive_sha256,
-                )
-            if profile_path is not None:
-                if check_only:
-                    V2TestProfile.validate(profile_path, manifest)
-                else:
-                    V2TestProfile.write(
-                        self.inputs,
-                        manifest,
-                        profile_path,
-                        workload_image=workload_image,
-                        workload_image_archive=workload_image_archive,
-                        extra_environment=profile_environment,
-                    )
-            if not check_only:
+                self._ensure_image(published, input_document, check_only)
+            if not check_only and current_root is not None:
                 self.store.activate(
                     manifest,
+                    current=current_root,
                     backend=self.inputs.backend,
                     egress_mode=self.inputs.egress_mode,
                 )
-                profile_manifests = (
-                    _profile_manifests(keep_profiles)
-                    if self.store.current_root is not None
-                    else []
-                )
-                if isinstance(profile_manifests, Path):
-                    print(
-                        "artifact_cleanup=skipped reason=unreadable V2 test "
-                        f"profile {profile_manifests}",
-                        flush=True,
-                    )
-                else:
-                    self.store.cleanup(
-                        manifest,
-                        inputs=[
-                            Path(value)
-                            for value in input_document["paths"].values()
-                        ]
-                        + [self.inputs.bin_dir]
-                        + profile_manifests,
-                    )
         finally:
-            restore_invoking_user_ownership(
-                self.inputs.output_root,
-                manifest,
-                profile_path,
-            )
-        print("ACTRAIL_V2_ARTIFACTS_READY", flush=True)
+            if not check_only:
+                restore_invoking_user_ownership(self.inputs.output_root, manifest)
+        print(self.ready_marker, flush=True)
         print(f"artifact_digest={cache_key}", flush=True)
         print(f"artifact_manifest={manifest}", flush=True)
-        if profile_path is not None:
-            print(f"test_profile={profile_path}", flush=True)
-        return manifest
+        return published
 
     def _build(
         self,
         final: Path,
         cache_key: str,
         input_document: dict[str, Any],
-    ) -> Path:
+        repairing: bool,
+        ensure_workload_image: bool,
+    ) -> RuntimeArtifacts:
         output_root = self.inputs.output_root
         output_root.mkdir(parents=True, exist_ok=True)
         staging = Path(
             tempfile.mkdtemp(prefix=f".{cache_key}.build.", dir=output_root)
         )
+        owned = staging.stat()
         try:
             guest_bundle = staging / "guest-bundle"
-            host_bundle = staging / "host-bundle"
             workload_bundle = staging / "workload-bundle"
-            # Both profiles boot the same injected image when their sources are
-            # identical; the Guest mounts its rootfs read-only.
-            shared_image = (
-                input_document["files"]["base_image_source"]
-                == input_document["files"]["data_image_source"]
-            )
-            if shared_image:
-                base_image = data_image = staging / "guest.img"
-            else:
-                base_image = staging / "guest-base.img"
-                data_image = staging / "guest-data.img"
-            base_config = staging / "configuration-base.toml"
-            data_config = staging / "configuration-data.toml"
-            final_base_image = final / base_image.name
-            final_data_image = final / data_image.name
-
-            environment = os.environ.copy()
-            environment.update(
-                {
-                    "ACTRAIL_REPO_ROOT": str(self.inputs.repo),
-                    "ACTRAIL_BIN_DIR": str(self.inputs.bin_dir),
-                    "BUNDLE_DIR": str(guest_bundle),
-                    "ACTRAIL_BUILD": "0",
-                }
-            )
-            self.executor.run(
-                [
-                    str(
-                        self.inputs.repo
-                        / "deploy/virtual-container/guest/prepare-guest-bundle.sh"
-                    )
-                ],
-                environment=environment,
-            )
-            self._prepare_host_bundle(host_bundle)
-            self.executor.run(
-                [
-                    str(
-                        self.inputs.repo
-                        / "deploy/virtual-container/workload/prepare-bundle.sh"
-                    ),
-                    "--guest-bundle",
-                    str(guest_bundle),
-                    "--output",
-                    str(workload_bundle),
-                    "--socket-gid",
-                    str(self.inputs.socket_gid),
-                    "--seccomp-notify",
-                    self.inputs.seccomp_notify,
-                ],
-                environment=environment,
-            )
-            self._inject(self.inputs.base_image_source, base_image, guest_bundle)
-            if not shared_image:
-                self._inject(
-                    self.inputs.data_image_source,
-                    data_image,
-                    guest_bundle,
+            environment = self._bundle_environment() | {"BUNDLE_DIR": str(guest_bundle)}
+            guest = TOOLS / "guest/prepare-guest-bundle.sh"
+            self.executor.run([str(guest)], environment=environment)
+            files = input_document["files"]
+            verify_guest_inputs(guest_bundle, files, otel_source=display_path(OTEL_PLUGIN, self.inputs.repo))
+            if self.inputs.backend != "firecracker":
+                self.executor.run(
+                    [
+                        str(TOOLS / "workload/prepare-bundle.sh"),
+                        "--guest-bundle",
+                        str(guest_bundle),
+                        "--output",
+                        str(workload_bundle),
+                        "--socket-gid",
+                        str(self.inputs.socket_gid),
+                        "--seccomp-notify",
+                        self.inputs.seccomp_notify,
+                    ],
+                    environment=environment,
                 )
-            self._make_config(
-                self.inputs.base_config_source,
-                self.inputs.base_kernel,
-                base_image,
-                final_base_image,
-                base_config,
-                data=False,
+            sources = self.inputs.source_files()
+            shared = "base" not in self.inputs.profiles or (
+                files["base_image_source"] == files["data_image_source"]
             )
-            self._make_config(
-                self.inputs.data_config_source,
-                self.inputs.data_kernel,
-                data_image,
-                final_data_image,
-                data_config,
-                data=True,
-            )
-            if self.inputs.xiaoo is not None:
-                shutil.copy2(self.inputs.xiaoo, staging / "xiaoo")
-                (staging / "xiaoo").chmod(0o755)
-
-            prepared_workload_image = self._prepare_workload_image(
-                staging,
-                cache_key,
-                input_document,
-            )
-
+            images: dict[str, str] = {}
+            configs: dict[str, str] = {}
+            for profile in self.inputs.profiles:
+                image = "guest.img" if shared else f"guest-{profile}.img"
+                if image not in images.values():
+                    source_key = f"{profile}_image_source"
+                    self._inject(sources[source_key], files[source_key], staging / image, guest_bundle)
+                images[profile] = image
+                configs[profile] = f"configuration-{profile}.toml"
+                self._make_config(
+                    sources[f"{profile}_config_source"],
+                    sources[f"{profile}_kernel"],
+                    staging / image,
+                    final / image,
+                    staging / configs[profile],
+                    source_digest=files[f"{profile}_config_source"],
+                    data=profile == "data",
+                )
             manifest_document = self._manifest_document(
                 cache_key,
                 input_document,
                 staging,
-                prepared_workload_image,
-                images={"base": base_image.name, "data": data_image.name},
+                images=images,
+                configs=configs,
             )
+            self._finish_package(staging, manifest_document)
             atomic_json(staging / "manifest.json", manifest_document)
             fsync_tree(staging)
+            if os.path.lexists(final) != repairing or final.is_symlink():
+                raise RuntimeError(f"artifact destination changed during build: {final}")
+            if repairing:
+                # A damaged package can have missing files. An unexpected member
+                # might instead belong to the operator. Never move such a tree.
+                for item in final.rglob("*"):
+                    expected = staging / item.relative_to(final)
+                    if item.is_symlink() or item.is_mount() or not expected.exists() or item.is_dir() != expected.is_dir():
+                        raise RuntimeError(f"unclassified artifact content: {item}")
+                candidate = self._validate_published(staging / "manifest.json", destination=final)
+                if ensure_workload_image:
+                    self._ensure_image(candidate, input_document, False)
             return self.store.publish(
                 staging,
                 final,
                 lambda path: self._validate_published(path / "manifest.json"),
             )
-        except Exception:
-            if staging.exists():
-                shutil.rmtree(staging)
-            raise
+        finally:
+            if staging.exists() and os.path.samestat(staging.lstat(), owned):
+                # A failed injector leaves its private directory only when it
+                # could not release the loop device or remove the disk safely.
+                if any(staging.glob(".inject.*")):
+                    print(f"artifact_cleanup=kept path={staging} reason=incomplete-injection", flush=True)
+                else:
+                    shutil.rmtree(staging)
 
-    def _prepare_host_bundle(self, output: Path) -> None:
-        output.mkdir()
-        source = self.inputs.bin_dir / "actrail-vsock-gateway"
-        destination = output / source.name
-        shutil.copy2(source, destination)
-        destination.chmod(0o755)
-        plugin_source = (
-            self.inputs.repo
-            / "examples/plugins/builtin/sandbox-resource-alert"
-        )
-        plugin_output = output / "sandbox-resource-alert"
-        plugin_output.mkdir()
-        for name in (
-            "sandbox-resource-alert.plugin.toml",
-            "sandbox-resource-alert.config.json",
-            "sandbox-resource-alert.config.v1.schema.json",
-        ):
-            shutil.copy2(plugin_source / name, plugin_output / name)
-        manifest = output / "MANIFEST.sha256"
-        lines = []
-        for path in sorted(output.rglob("*")):
-            if not path.is_file() or path == manifest:
-                continue
-            relative = path.relative_to(output).as_posix()
-            lines.append(f"{sha256_file(path)}  ./{relative}\n")
-        manifest.write_text("".join(lines), encoding="utf-8")
-        manifest.chmod(0o644)
+    def _finish_package(self, staging: Path, document: dict[str, Any]) -> None:
+        # After injection and client packaging the guest bundle is no longer needed.
+        shutil.rmtree(staging / "guest-bundle")
 
-    def _inject(self, source: Path, output: Path, guest_bundle: Path) -> None:
+    def _inject(self, source: Path, digest: str, output: Path, guest_bundle: Path) -> None:
         command = [
-            str(
-                self.inputs.repo
-                / "deploy/virtual-container/guest/inject-image.sh"
-            ),
+            str(TOOLS / "guest/inject-image.sh"),
             "--source-image",
             str(source),
+            "--source-sha256",
+            digest,
             "--output-image",
             str(output),
             "--bundle",
@@ -414,20 +365,20 @@ class ArtifactPreparer:
         final_image: Path,
         output: Path,
         *,
+        source_digest: str,
         data: bool,
     ) -> None:
         command = [
-            "python3",
-            str(
-                self.inputs.repo
-                / "deploy/virtual-container/host/prepare-kata-config.py"
-            ),
+            sys.executable,
+            str(TOOLS / "host/prepare-kata-config.py"),
             "--kata-prefix",
             str(self.inputs.kata_prefix),
             "--backend",
             self.inputs.backend,
             "--base-config",
             str(source),
+            "--base-config-sha256",
+            source_digest,
             "--output",
             str(output),
             "--hypervisor",
@@ -444,9 +395,9 @@ class ArtifactPreparer:
         if self.inputs.jailer is not None:
             command.extend(["--jailer", str(self.inputs.jailer)])
         if data:
-            command.extend(
-                ["--default-vcpus", str(self.inputs.data_vcpus), "--debug"]
-            )
+            command.extend(["--default-vcpus", str(self.inputs.data_vcpus)])
+            if not self.inputs.runtime_only:
+                command.append("--debug")
         self.executor.run(command)
 
     def _manifest_document(
@@ -454,15 +405,14 @@ class ArtifactPreparer:
         cache_key: str,
         input_document: dict[str, Any],
         staging: Path,
-        prepared_workload_image: PreparedWorkloadImage | None,
         *,
         images: dict[str, str],
+        configs: dict[str, str],
     ) -> dict[str, Any]:
-        guest_bundle = staging / "guest-bundle"
-        host_bundle = staging / "host-bundle"
         workload_bundle = staging / "workload-bundle"
-        document: dict[str, Any] = {
-            "format": 2,
+        document = {
+            "format": self.artifact_type.manifest_format,
+            "runtime_only": self.inputs.runtime_only,
             "cache_key": cache_key,
             "source_commit": source_commit(self.inputs.repo),
             "backend": self.inputs.backend,
@@ -473,36 +423,22 @@ class ArtifactPreparer:
             "otel_attribute_mode": self.inputs.otel_attribute_mode,
             "sandbox_observer_enabled": self.inputs.sandbox_observer,
             "seccomp_notify": self.inputs.seccomp_notify,
-            "release": release_hashes(self.inputs.bin_dir),
-            "guest_bundle": {
-                "path": "guest-bundle",
-                "manifest_sha256": sha256_file(
-                    guest_bundle / "MANIFEST.sha256"
-                ),
+            "release": {
+                name: input_document["files"][f"release.{name}"]
+                for name in self.inputs.release_files
             },
-            "host_bundle": {
-                "path": "host-bundle",
-                "manifest_sha256": sha256_file(
-                    host_bundle / "MANIFEST.sha256"
-                ),
-                "gateway_sha256": sha256_file(
-                    host_bundle / "actrail-vsock-gateway"
-                ),
-                "sandbox_resource_alert_manifest_sha256": sha256_file(
-                    host_bundle
-                    / "sandbox-resource-alert/sandbox-resource-alert.plugin.toml"
-                ),
-                "sandbox_resource_alert_config_sha256": sha256_file(
-                    host_bundle
-                    / "sandbox-resource-alert/sandbox-resource-alert.config.json"
-                ),
-                "sandbox_resource_alert_schema_sha256": sha256_file(
-                    host_bundle
-                    / "sandbox-resource-alert"
-                    / "sandbox-resource-alert.config.v1.schema.json"
-                ),
+            "images": images,
+            "runtime_configs": configs,
+            "integrity": {
+                name: sha256_file(staging / name)
+                for name in sorted(set(images.values()) | set(configs.values()))
             },
-            "workload_bundle": {
+            "workload_image": {"reference": self.inputs.workload_image},
+            "inputs": input_document,
+        }
+
+        if self.inputs.backend != "firecracker":
+            document["workload_bundle"] = {
                 "path": "workload-bundle",
                 "manifest_sha256": sha256_file(
                     workload_bundle / "MANIFEST.sha256"
@@ -510,142 +446,24 @@ class ArtifactPreparer:
                 "actrailctl_sha256": sha256_file(
                     workload_bundle / "bin/actrailctl"
                 ),
-            },
-            "images": images,
-            "runtime_configs": {
-                "base": "configuration-base.toml",
-                "data": "configuration-data.toml",
-            },
-            "integrity": {
-                "configuration-base.toml": sha256_file(
-                    staging / "configuration-base.toml"
-                ),
-                "configuration-data.toml": sha256_file(
-                    staging / "configuration-data.toml"
-                ),
-            },
-            "workload_image": self._workload_image_document(
-                prepared_workload_image
-            ),
-            "inputs": input_document,
-        }
-        if self.inputs.xiaoo is not None:
-            document["xiaoo"] = {
-                "path": "xiaoo",
-                "sha256": sha256_file(staging / "xiaoo"),
             }
         return document
 
-    def _prepare_workload_image(
-        self,
-        staging: Path,
-        cache_key: str,
-        input_document: dict[str, Any],
-    ) -> PreparedWorkloadImage | None:
-        if (
-            self.inputs.backend != "firecracker"
-            or self.inputs.xiaoo is None
-            or self.inputs.workload_image_archive is None
-        ):
-            return None
-        files = input_document.get("files")
-        if not isinstance(files, dict):
-            raise RuntimeError("artifact input file digests are missing")
-        archive_sha256 = files.get("workload_image_archive")
-        xiaoo_sha256 = files.get("xiaoo")
-        if not isinstance(archive_sha256, str) or not isinstance(
-            xiaoo_sha256,
-            str,
-        ):
-            raise RuntimeError(
-                "Firecracker workload image input digests are missing"
-            )
-        machine = os.uname().machine.lower()
-        expected_architecture = {
-            "aarch64": "arm64",
-            "x86_64": "amd64",
-        }.get(machine, machine)
-        prepared = prepare_firecracker_workload_image(
-            self.inputs.workload_image_archive,
-            staging / "xiaoo",
-            staging / "workload-image-firecracker.docker.tar",
-            cache_key,
-            source_reference=self.inputs.workload_image,
-            source_archive_sha256=archive_sha256,
-            xiaoo_sha256=xiaoo_sha256,
-            expected_architecture=expected_architecture,
-        )
-        if prepared.xiaoo_sha256 != xiaoo_sha256:
-            raise RuntimeError(
-                "prepared Firecracker workload image xiaoO digest does not "
-                "match the artifact inputs"
-            )
-        return prepared
-
-    def _workload_image_document(
-        self,
-        prepared: PreparedWorkloadImage | None,
-    ) -> dict[str, Any]:
-        if prepared is None:
-            return {"reference": self.inputs.workload_image}
-        return {
-            "reference": prepared.reference,
-            "archive": prepared.archive.name,
-            "archive_sha256": prepared.archive_sha256,
-            "preinstalled_xiaoo_path": prepared.xiaoo_path,
-            "preinstalled_xiaoo_sha256": prepared.xiaoo_sha256,
-        }
-
-    def _validate_published(self, manifest: Path) -> None:
-        DeploymentArtifacts.load(
-            manifest,
+    def _validate_published(self, manifest: Path, *, destination: Path | None = None) -> RuntimeArtifacts:
+        return self.artifact_type.load(
+            manifest, destination=destination,
             bin_dir=self.inputs.bin_dir,
             expected_backend=self.inputs.backend,
             expected_runtime=self.inputs.runtime,
-            require_xiaoo=self.inputs.xiaoo is not None,
-            require_preinstalled_xiaoo=(
-                self.inputs.backend == "firecracker"
-                and self.inputs.xiaoo is not None
-            ),
         )
 
-    def _workload_image_settings(
-        self,
-        manifest: Path,
-    ) -> tuple[str, Path | None, str | None]:
-        try:
-            document = json.loads(manifest.read_text(encoding="utf-8"))
-            workload = document["workload_image"]
-            reference = workload["reference"]
-        except (OSError, KeyError, TypeError, json.JSONDecodeError) as error:
-            raise RuntimeError(
-                f"cannot resolve workload image from artifact manifest {manifest}"
-            ) from error
-        if not isinstance(reference, str) or not reference:
-            raise RuntimeError("artifact workload image reference is invalid")
-        archive_name = workload.get("archive")
-        if archive_name is None:
-            return (
-                reference,
-                self.inputs.workload_image_archive,
-                None,
-            )
-        if not isinstance(archive_name, str):
-            raise RuntimeError("artifact workload image archive path is invalid")
-        relative = PurePosixPath(archive_name)
-        if relative.is_absolute() or ".." in relative.parts:
-            raise RuntimeError("artifact workload image archive path is unsafe")
-        archive = manifest.parent / Path(*relative.parts)
-        expected_sha256 = workload.get("archive_sha256")
-        if not archive.is_file() or not isinstance(expected_sha256, str):
-            raise RuntimeError("artifact workload image archive is invalid")
-        actual_sha256 = sha256_file(archive)
-        if actual_sha256 != expected_sha256:
-            raise RuntimeError(
-                "artifact workload image archive digest mismatch: "
-                f"expected={expected_sha256} actual={actual_sha256}"
-            )
-        return reference, archive, expected_sha256
+    def _ensure_image(self, package: RuntimeArtifacts, inputs: dict[str, Any], check_only: bool) -> None:
+        self._ensure_workload_image(
+            reference=package.workload_image,
+            archive=package.workload_image_archive or self.inputs.workload_image_archive,
+            archive_sha256=package.workload_image_archive_sha256 or inputs["files"].get("workload_image_archive"),
+            check_only=check_only,
+        )
 
     def _ensure_workload_image(
         self,
@@ -653,6 +471,7 @@ class ArtifactPreparer:
         reference: str | None = None,
         archive: Path | None = None,
         archive_sha256: str | None = None,
+        check_only: bool = False,
     ) -> None:
         reference = self.inputs.workload_image if reference is None else reference
         if archive is None:
@@ -662,7 +481,12 @@ class ArtifactPreparer:
             [] if snapshotter is None else ["--snapshotter", snapshotter]
         )
         present = self._workload_image_present(snapshotter, reference)
-        if present and self.inputs.image_pull_policy != "always":
+        # Shared-filesystem tests use the deployment's containerd namespace.
+        # Only Firecracker tests import a separately tagged, derived image.
+        read_only = check_only or (not self.inputs.runtime_only and self.inputs.backend != "firecracker")
+        if read_only and not present:
+            raise RuntimeError(f"workload image is not ready: {reference}; {self.missing_image_hint}")
+        if present and (read_only or self.inputs.image_pull_policy != "always"):
             print("workload_image_cache=hit", flush=True)
             return
         if archive is not None:
@@ -696,7 +520,7 @@ class ArtifactPreparer:
                 )
             raise RuntimeError(
                 f"workload image is {state} and pull policy is never: "
-                f"{reference}; provide --workload-image-archive"
+                f"{reference}; {self.missing_image_hint}"
             )
         print("workload_image_cache=pull", flush=True)
         self.executor.run(
@@ -735,38 +559,24 @@ class ArtifactPreparer:
         reference: str | None = None,
     ) -> bool:
         reference = self.inputs.workload_image if reference is None else reference
+        prefix = ["ctr", "-n", "default", "images"]
+        selector = f"name=={reference}"
         if snapshotter is None:
-            command = [
-                "ctr",
-                "-n",
-                "default",
-                "images",
-                "list",
-                "--quiet",
-                f"name=={reference}",
-            ]
-        else:
-            command = [
-                "ctr",
-                "-n",
-                "default",
-                "images",
-                "check",
-                "--snapshotter",
-                snapshotter,
-                f"name=={reference}",
-            ]
-        listed = self.executor.run(command, capture=True)
-        if snapshotter is None:
-            return reference in {
-                line.strip()
-                for line in listed.stdout.splitlines()
-                if line.strip()
+            listing = self.executor.run([*prefix, "list", selector], capture=True)
+            machine = os.uname().machine.lower()
+            arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine, machine)
+            platforms = {
+                platform
+                for line in listing.stdout.splitlines()
+                if (fields := line.split()) and fields[0] == reference
+                for column in fields[3:] for platform in column.split(",")
+                if platform.startswith("linux/")
             }
-        return containerd_image_check_ready(
-            listed.stdout,
-            reference,
-        )
+            if not any(item.split("/")[:2] == ["linux", arch] for item in platforms):
+                return False
+        options = [] if snapshotter is None else ["--snapshotter", snapshotter]
+        checked = self.executor.run([*prefix, "check", *options, selector], capture=True)
+        return containerd_image_check_ready(checked.stdout, reference)
 
     def _verify_snapshotter_image_ready(
         self,
@@ -774,12 +584,10 @@ class ArtifactPreparer:
         operation: str,
         reference: str | None = None,
     ) -> None:
-        if snapshotter is None:
-            return
         reference = self.inputs.workload_image if reference is None else reference
         if not self._workload_image_present(snapshotter, reference):
             raise RuntimeError(
                 f"workload image {operation} completed but {reference} "
-                "is incomplete or not unpacked "
-                f"for snapshotter {snapshotter}"
+                "is missing, incompatible, incomplete or not unpacked "
+                f"for snapshotter {snapshotter or 'default'}"
             )

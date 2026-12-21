@@ -15,30 +15,20 @@ from tests.e2e.regression.constants import DEFAULTS
 
 from tests.e2e.common.core import TestOutput
 from tests.e2e.common.runner import TestCaseFactory, add_common_arguments, run_selected
-from tests.e2e.regression.local_profile import (  # noqa: E402
-    load_local_test_profile,
-)
+from tests.e2e.regression.local_profile import read_profile_environment
+
+
 def main(argv: list[str] | None = None) -> int:
     tests = TestCaseFactory.discover(Path(__file__).parent)
     effective_argv = list(sys.argv[1:] if argv is None else argv)
-    bootstrap_parser = argparse.ArgumentParser(add_help=False)
-    bootstrap_parser.add_argument("--profile", type=Path)
-    bootstrap, _ = bootstrap_parser.parse_known_args(effective_argv)
-    try:
-        loaded_profile = (
-            load_local_test_profile(REPO, bootstrap.profile)
-            if bootstrap.profile is not None
-            else None
-        )
-    except ValueError as error:
-        bootstrap_parser.error(str(error))
-
     parser = argparse.ArgumentParser(description="Run AcTrail end-to-end regression tests")
     add_common_arguments(parser)
+    default_bin_dir = parser.get_default("bin_dir")
+    parser.set_defaults(bin_dir=None)
     parser.add_argument(
         "--profile",
         type=Path,
-        help="explicit machine-local test profile (none loaded by default)",
+        help="optional JSON profile for non-Kata cases only",
     )
     parser.add_argument(
         "--case",
@@ -66,23 +56,28 @@ def main(argv: list[str] | None = None) -> int:
         selected = tests
     else:
         selected = [test for test in tests if test.default_enabled]
-    if loaded_profile is not None:
-        TestOutput(color_mode=arguments.color).line(
-            f"test_profile={loaded_profile}"
-        )
     if arguments.list_cases:
         output = TestOutput(color_mode=arguments.color)
         for test in selected:
             output.line(f"{test.case_id}: {test.description}")
         return 0
+    environment = {}
+    if arguments.profile:
+        if all(case.kata_case for case in selected):
+            parser.error("Kata cases use /etc/actrail/kata-test.toml, not --profile")
+        try:
+            environment = read_profile_environment(REPO, arguments.profile)
+        except ValueError as error:
+            parser.error(str(error))
     return run_selected(
         selected,
         REPO,
-        arguments.bin_dir,
+        arguments.bin_dir or Path(environment.get("ACTRAIL_BIN_DIR", default_bin_dir)),
         arguments.color,
         arguments.log_dir,
         arguments.work_root,
         show_details=DEFAULTS.show_details,
+        case_environment=environment,
         cleanup_cases=arguments.cleanup,
         fail_fast=arguments.fail_fast,
         lock_path=arguments.lock_path,

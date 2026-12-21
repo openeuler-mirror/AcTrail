@@ -13,7 +13,7 @@ AcTrail 提供四个命令行工具，执行命令时需要 `sudo` 权限。
 | `actrailviewer` | 查询轨迹明细、主机和工作负载资源采样，导出 JSON 或 OTLP JSON 轨迹 |
 | `actrailweb` | 本地 Web 控制台，提供轨迹分析、统计报表与插件管理界面 |
 
-已有部署时，可从[日常使用](#日常使用)开始，并在工具名后添加 `--config '<该实例的配置文件路径>'`，沿用部署时的配置。普通容器的采集服务和查询工具在宿主机运行；Kata 工作负载中的启动与诊断继续使用[虚机容器部署](../deploy_guide/virtual_container.md#启动与检查)定义的 `actrail_ctl`。
+已有部署时，可从[日常使用](#日常使用)开始，并在工具名后添加 `--config '<该实例的配置文件路径>'`，沿用部署时的配置。普通容器的采集服务和查询工具在宿主机运行；Kata 工作负载中的启动与诊断见[虚机容器部署](../deploy_guide/virtual_container.md#启动与检查)。
 
 ## 快速上手
 
@@ -574,16 +574,16 @@ actrailctl --config "$CONF" launch --name <NAME> \
 
 以 Kata 虚机容器为例，Agent 运行在 Guest 内的工作负载容器中，`actraild` 与本地存储位于 Guest。
 
-沿用[虚机容器部署](../deploy_guide/virtual_container.md)中已定义 `actrail_ctl` 的 **容器 actrail 用户终端**，将 `<NAME>` 与 `<AGENT_COMMAND>` 替换为本次 Trace 名称与 Agent 启动命令：
+沿用[虚机容器部署](../deploy_guide/virtual_container.md)中的 **容器 actrail 用户终端**，将 `<NAME>` 与 `<AGENT_COMMAND>` 替换为本次 Trace 名称与 Agent 启动命令：
 
 ```bash
-actrail_ctl launch --name <NAME> \
-  --host-ebpf required --seccomp-notify disabled --exit-settle -- <AGENT_COMMAND>
+actrailctl launch --name <NAME> \
+  --host-ebpf required -- <AGENT_COMMAND>
 ```
 
 查看观测数据时有两种方式：
 
-- **Guest 本地查看**：在虚拟机存续期间，在 Guest 内使用 `actrailviewer` 查询本次轨迹（需先安装同版本程序及其运行库）。
+- **Guest 本地查看**：在虚拟机存续期间，在 Guest 内使用 `actrailviewer` 查询本次轨迹。
 - **宿主机汇总查看**：启用 `otel-http` 并配置 OTLP/HTTP 端点后，Guest 内的 Trace 可经 CNI 网络或 VSOCK 通道外送至宿主机 Collector，随后在宿主机 Collector 输出或下游观测系统中按 Trace 名称核对行为与退出记录。
 
 ## 命令参考

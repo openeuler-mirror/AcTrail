@@ -1,0 +1,39 @@
+# Copy to /etc/actrail/kata-test.toml on the regression host only.
+# Use absolute paths. Omit unused backends. Other optional settings:
+# kata_prefix = "/opt/kata"
+# runtime = "io.containerd.kata332.v2"
+# otel_endpoint = "http://127.0.0.1:14318/v1/traces"
+# egress_mode = "vsock-bridge"
+# vsock_port = 43180  # Host VSOCK port, 1027-65535, vsock-bridge only
+# collector_traces_file = "/var/lib/actrail/otelcol/actrail-traces.json"
+# cni_config = "/etc/cni/net.d/actrail.conf"  # network only
+backend = "stratovirt"
+image_source = "/opt/actrail-images/openeuler-24.03-guest.image"
+# 按架构和后端选择内核。这里以 aarch64 为例
+kernel = "/opt/actrail-guest-kernel/vmlinux-6.18.56-208-debug"
+
+# 仅并发和隔离用例需要 xiaoO
+xiaoo = "/opt/actrail-agents/xiaoo/xiaoo"
+# 隔离用例可以单独指定镜像，省略时使用 image_source
+isolation_image_source = "/opt/kata/share/kata-containers/kata-containers.img"
+
+[stratovirt]
+# x86_64 请覆盖为匹配的压缩内核，例如
+# kernel = "/opt/actrail-guest-kernel/vmlinuz-6.18.56-208-debug"
+hypervisor = "/usr/bin/stratovirt"
+
+[cloud-hypervisor]
+hypervisor = "/opt/kata/bin/cloud-hypervisor"
+
+[firecracker]
+hypervisor = "/opt/kata/bin/firecracker"
+# 仅 Firecracker 隔离使用该归档。其他后端只检查已导入的 workload 镜像。
+# 首次准备或源镜像更新时重新导出。
+workload_image_archive = "/opt/actrail-images/workload.docker.tar"
+
+# Base 和 Data 默认共用顶层输入。只有实际不同时才填写覆盖项
+[base]
+# image_source = "/opt/actrail-images/base.image"
+
+[data]
+# kernel = "/opt/actrail-guest-kernel/vmlinux-data"

@@ -19,6 +19,7 @@ cleanup() {
         kill "$BRIDGE_PID" 2>/dev/null || true
         wait "$BRIDGE_PID" 2>/dev/null || true
     fi
+    rm -rf -- "$TEST_ROOT"
 }
 trap cleanup EXIT
 

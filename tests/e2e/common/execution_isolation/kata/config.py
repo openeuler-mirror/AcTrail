@@ -6,11 +6,9 @@ from pathlib import Path
 from typing import ClassVar, Self
 
 from tests.e2e.common.core import CommonTestConfig, TestRunDirectories
-from tests.e2e.common.kata_runtime import shim_binary
 from tests.e2e.common.kata_runtime.environment import (
     absolute_path,
     bounded_environment_int,
-    optional_absolute_path,
     positive_environment_int,
 )
 from tests.e2e.common.kata_runtime.image import PullPolicy
@@ -25,19 +23,14 @@ class KataExecutionIsolationConfig(CommonTestConfig):
     CONFIG_NAMESPACE: ClassVar[str]
     ENVIRONMENT_PREFIX: ClassVar[str]
     BACKEND: ClassVar[str]
-    VMM_COMMAND: ClassVar[str]
-    PROFILE_RUNTIME_CONFIG: ClassVar[str]
     DEFAULT_VM_ROOT: ClassVar[str]
     SUPPORTED_ARCHITECTURES: ClassVar[frozenset[str]]
     IDENTITY: ClassVar[type[ExecutionIsolationIdentity]]
 
-    runtime_config: Path | None
     ctr_runtime: str
     image: str
     image_pull_policy: PullPolicy
     image_archive: Path | None
-    artifact_manifest: Path | None
-    xiaoo_binary: Path | None
     vm_root: Path
     vsock_host_cid: int
     vsock_port: int
@@ -57,59 +50,12 @@ class KataExecutionIsolationConfig(CommonTestConfig):
             cls.CONFIG_NAMESPACE,
         )
         prefix = cls.ENVIRONMENT_PREFIX
-        backend = os.environ.get(f"{prefix}BACKEND", cls.BACKEND)
-        if backend != cls.BACKEND:
-            raise ValueError(
-                f"{prefix}BACKEND must be {cls.BACKEND} for this harness"
-            )
-
-        ctr_runtime = os.environ.get(
-            f"{prefix}CTR_RUNTIME",
-            os.environ.get("CTR_RUNTIME", CASE_CONSTANTS.ctr_runtime),
-        )
-        shim_binary(ctr_runtime)
-        pull_value = os.environ.get(
-            f"{prefix}IMAGE_PULL_POLICY",
-            os.environ.get("VIRTUAL_CONTAINER_E2E_IMAGE_PULL_POLICY", CASE_CONSTANTS.image_pull_policy),
-        )
-        try:
-            pull_policy = PullPolicy(pull_value)
-        except ValueError as error:
-            raise ValueError(
-                f"{prefix}IMAGE_PULL_POLICY must be never, missing or always"
-            ) from error
-
-        runtime_config = optional_absolute_path(
-            os.environ.get(f"{prefix}RUNTIME_CONFIG")
-            or os.environ.get(cls.PROFILE_RUNTIME_CONFIG),
-            f"{prefix}RUNTIME_CONFIG",
-        )
         return cls(
             **common.as_kwargs(),
-            runtime_config=runtime_config,
-            ctr_runtime=ctr_runtime,
-            image=os.environ.get(
-                f"{prefix}IMAGE",
-                os.environ.get(
-                    "VIRTUAL_CONTAINER_E2E_IMAGE",
-                    CASE_CONSTANTS.image,
-                ),
-            ),
-            image_pull_policy=pull_policy,
-            image_archive=optional_absolute_path(
-                os.environ.get(f"{prefix}IMAGE_ARCHIVE")
-                or os.environ.get("VIRTUAL_CONTAINER_E2E_IMAGE_ARCHIVE"),
-                f"{prefix}IMAGE_ARCHIVE",
-            ),
-            artifact_manifest=optional_absolute_path(
-                os.environ.get(f"{prefix}ARTIFACT_MANIFEST"),
-                f"{prefix}ARTIFACT_MANIFEST",
-            ),
-            xiaoo_binary=optional_absolute_path(
-                os.environ.get(f"{prefix}XIAOO_BINARY")
-                or os.environ.get("XIAOO_E2E_BINARY"),
-                f"{prefix}XIAOO_BINARY",
-            ),
+            ctr_runtime="io.containerd.kata332.v2",
+            image=CASE_CONSTANTS.image,
+            image_pull_policy=PullPolicy("never"),
+            image_archive=None,
             vm_root=absolute_path(
                 os.environ.get(f"{prefix}VM_ROOT", cls.DEFAULT_VM_ROOT),
                 f"{prefix}VM_ROOT",

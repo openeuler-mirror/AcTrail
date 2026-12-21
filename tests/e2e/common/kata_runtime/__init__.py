@@ -13,11 +13,9 @@ if _DEPLOY_HOST_TOOLS not in sys.path:
 
 from .artifacts import (
     CompositeArtifactRequirement,
-    DeploymentArtifacts,
     DirectoryManifestRequirement,
-    resolve_deployment_artifacts,
-    validate_release_bundle_consistency,
 )
+from .manifest import DeploymentArtifacts
 from .backend import (
     KataBackend,
     kata_backend,
@@ -78,11 +76,11 @@ __all__ = [
     "kata_backend",
     "load_hypervisor_table",
     "missing_kernel_config_entries",
-    "resolve_deployment_artifacts",
+
     "shared_filesystem_backends",
     "shim_binary",
     "supported_backends",
     "runtime_path",
     "sha256_file",
-    "validate_release_bundle_consistency",
+
 ]

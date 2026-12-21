@@ -5,7 +5,7 @@ ARG OPENCODE_VERSION
 
 # openEuler containerd 1.6 has no `ctr run --user`; the regression runner uses
 # setpriv inside the workload to preserve the numeric non-root UID/GID boundary.
-RUN dnf install -y ca-certificates nodejs npm shadow socat util-linux \
+RUN dnf install -y bash ca-certificates nodejs npm shadow socat util-linux \
     && groupadd --gid 39000 actrail \
     && useradd --uid 1000 --gid 39000 --create-home \
       --home-dir /home/actrail --shell /bin/sh actrail \
@@ -23,4 +23,5 @@ RUN install -d -m 0755 /opt/opencode-bootstrap-cache \
     && test -s /opt/opencode-bootstrap-cache/models.json \
     && chmod 0644 /opt/opencode-bootstrap-cache/models.json
 
+ENV PATH="/opt/actrail/cli:${PATH}:/opt/agent"
 CMD ["/bin/sh"]

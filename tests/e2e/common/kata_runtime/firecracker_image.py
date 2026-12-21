@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import gzip
 import hashlib
 import io
 import json
@@ -14,7 +15,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO
 
 from .checksums import sha256_file
-from .containerd_image import firecracker_workload_reference
+from .image import firecracker_workload_reference
 
 
 XIAOO_CONTAINER_PATH = "/opt/actrail-execution/xiaoo-real"
@@ -412,6 +413,10 @@ def _validate_docker_layers(
             "Docker image rootfs.diff_ids count does not match its layers"
         )
     layer_sources = manifest.get("LayerSources")
+    # ctr exports without LayerSources carry the authoritative descriptors
+    # in the OCI manifest, validated against the same config and layer list below.
+    if "LayerSources" not in manifest and {"index.json", "oci-layout"} <= members.keys():
+        return
     if not isinstance(layer_sources, dict):
         raise ValueError("Docker archive LayerSources must be an object")
     for position, (layer_path, diff_id) in enumerate(
@@ -489,7 +494,8 @@ def _updated_manifest(
         "size": layer_size,
         "digest": f"sha256:{layer_sha256}",
     }
-    updated["LayerSources"] = updated_sources
+    if "LayerSources" in manifest:
+        updated["LayerSources"] = updated_sources
     return updated
 
 
@@ -530,7 +536,7 @@ def _updated_oci_metadata(
     )
     if (
         index.get("schemaVersion") != 2
-        or index.get("mediaType") != _INDEX_MEDIA_TYPE
+        or index.get("mediaType", _INDEX_MEDIA_TYPE) != _INDEX_MEDIA_TYPE
     ):
         raise ValueError("OCI image index schema or media type is unsupported")
     descriptors = index.get("manifests")
@@ -560,8 +566,8 @@ def _updated_oci_metadata(
             f"archive={annotations.get('org.opencontainers.image.ref.name')}"
         )
     platform = descriptor.get("platform")
-    if not isinstance(platform, dict) or (
-        platform.get("os") != config_os
+    if platform is not None and (
+        not isinstance(platform, dict) or platform.get("os") != config_os
         or platform.get("architecture") != config_architecture
     ):
         raise ValueError(
@@ -597,8 +603,8 @@ def _updated_oci_metadata(
     if config_descriptor.get("mediaType") != _CONFIG_MEDIA_TYPE:
         raise ValueError("OCI image config descriptor media type is unsupported")
     config_platform = config_descriptor.get("platform")
-    if not isinstance(config_platform, dict) or (
-        config_platform.get("os") != config_os
+    if config_platform is not None and (
+        not isinstance(config_platform, dict) or config_platform.get("os") != config_os
         or config_platform.get("architecture") != config_architecture
     ):
         raise ValueError(
@@ -628,17 +634,6 @@ def _updated_oci_metadata(
         raise ValueError(
             "OCI image layer count does not match config rootfs.diff_ids"
         )
-    for position, (layer_descriptor, diff_id) in enumerate(
-        zip(layer_descriptors, config_diff_ids, strict=True),
-        start=1,
-    ):
-        if (
-            layer_descriptor.get("mediaType") != _LAYER_MEDIA_TYPE
-            or layer_descriptor.get("digest") != diff_id
-        ):
-            raise ValueError(
-                f"OCI image layer {position} must be an uncompressed diffID tar"
-            )
     docker_layers = docker_manifest.get("Layers")
     if not isinstance(docker_layers, list) or [
         _sha256_blob_path(_required_string(value, "digest"))
@@ -658,6 +653,21 @@ def _updated_oci_metadata(
             docker_layer,
             f"OCI image layer {position}",
         )
+
+        media = layer_descriptor.get("mediaType")
+        expected = config_diff_ids[position - 1]
+        if media == _LAYER_MEDIA_TYPE:
+            actual = layer_descriptor["digest"]
+        elif media == _LAYER_MEDIA_TYPE + "+gzip":
+            # The OCI descriptor covers compressed bytes. The rootfs diffID
+            # covers the uncompressed stream. Both must match before reuse.
+            with archive.extractfile(members[docker_layer]) as stream:
+                with gzip.GzipFile(fileobj=stream) as layer:
+                    actual = "sha256:" + hashlib.file_digest(layer, "sha256").hexdigest()
+        else:
+            raise ValueError(f"unsupported OCI image layer {position} type: {media}")
+        if actual != expected:
+            raise ValueError(f"OCI image layer {position} does not match its diffID")
 
     updated_config_descriptor = copy.deepcopy(config_descriptor)
     updated_config_descriptor["digest"] = (
@@ -894,4 +904,3 @@ def _require_sha256(value: str, label: str) -> None:
         raise ValueError(
             f"{label} digest must be 64 lowercase hexadecimal digits"
         )
-

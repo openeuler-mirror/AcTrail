@@ -15,13 +15,13 @@
 | Python | Python ≥ 3.11 | 运行测试执行器 |
 | AcTrail | 当前 release 产物 | 采集、存储和查询观测记录 |
 | 主机 | Linux、root、KVM、containerd、Kata 与所选 VMM | 创建和管理虚机容器 |
-| 部署产物 | 与当前 checkout 匹配的 Guest 镜像、配置、manifest 和本机 profile | 启动 Guest 采集环境 |
+| 部署产物 | 与当前 checkout 匹配的 Guest 镜像、配置、manifest 和机器配置 | 启动 Guest 采集环境 |
 | Guest observer | artifact 注入 actrail-sb 服务，Guest kernel 支持 BTF/eBPF | 采集 Guest 活动 |
 | xiaoO | artifact manifest 指定真实 CLI | 执行文件读写任务 |
 
 ## 测试步骤摘要
 
-1. 检查宿主能力和对应 backend 的本机 profile、artifact。
+1. 检查宿主能力和对应 backend 的机器配置与隔离制品。
 2. 启动 VM，等待 observer control socket 和 ready marker，确认初始未连接。
 3. 启动 Host gateway，等待传输端点就绪，再执行 Guest actrail-sb connect。
 4. 以 workload 身份启动真实 xiaoO，完成文件读写及资源告警场景。
@@ -33,117 +33,31 @@
 | 连接顺序 | Guest observer 就绪，Host gateway 已监听 | 显式 connect 成功后启动 workload |
 | 实际任务 | 真实 xiaoO 运行 | 完成一次文件读取和一次文件写入 |
 | 告警覆盖 | 资源和文件场景完成 | 产生 high_cpu、oom_killed、oom_risk、high_read、high_write 五类告警 |
-| 告警一致性 | SQLite 已落盘且 subscriber 收到记录 | 对应告警的 source 与 extras 一致 |
+| 告警一致性 | SQLite 已落盘且 subscriber 收到记录 | 五类告警均属于本轮握手的 `gateway_id` 和 `sb_id`，两端的 source 与 extras 一致 |
 | 外部条件 | KVM、Kata/containerd 或所选 VMM 不可用 | 报告 SKIPPED 并说明原因 |
-| 测试配置 | 未配置 ARTIFACT_MANIFEST | 报告 SKIPPED，并提示准备本机 V2 测试 profile |
+| 测试配置 | 未创建 `/etc/actrail/kata-test.toml` | 报告 SKIPPED 并提示配置路径 |
 
 ## 快速运行
 
-完成下文的宿主前置条件并构建当前 checkout 的 release 后，从仓库根目录
-先生成 Firecracker 本机 profile：
+按 [Kata 回归](../../README.md#kata-回归)完成首次配置，在仓库根目录用 root 运行。
 
 ```bash
-ACTRAIL_HOST_PATH="$HOME/.cargo/bin:$HOME/.local/bin"
-ACTRAIL_HOST_PATH="$ACTRAIL_HOST_PATH:/usr/local/bin:/usr/bin"
-ACTRAIL_HOST_PATH="$ACTRAIL_HOST_PATH:/usr/local/sbin:/usr/sbin:/sbin:/bin"
-
-sudo -E /usr/bin/env \
-  "PATH=$ACTRAIL_HOST_PATH" \
-  /usr/bin/python3.11 \
-  deploy/virtual-container/host/prepare-artifacts.py \
-  --backend firecracker \
-  --data-kernel /absolute/path/to/bootable-debug-kernel \
-  --base-image-source /opt/kata/share/kata-containers/kata-containers.img \
-  --data-image-source /opt/kata/share/kata-containers/kata-containers.img \
-  --with-sandbox-observer \
-  --xiaoo /absolute/path/to/xiaoo \
-  --workload-image-archive /absolute/path/to/workload.docker.tar \
-  --write-profile "$PWD/local/kata/v2-test-profile-firecracker.json"
+python3.11 tests/e2e/regression/test_all.py --case execution_isolation_firecracker
 ```
-
-这里显式使用 Kata 自带的 Guest 镜像 `kata-containers.img`，与之前不传镜像参数时相同；openEuler Guest 镜像尚未在本用例上验证。
-
-只有准备器打印 `ACTRAIL_V2_ARTIFACTS_READY` 后才能运行 case。准备失败时 profile
-不会更新；继续使用旧 profile 只会产生 release checksum mismatch。
-
-再运行告警用例：
-
-```bash
-deploy/virtual-container/host/run-v2-tests.sh \
-  --profile local/kata/v2-test-profile-firecracker.json \
-  --case execution_isolation_firecracker \
-  --color never
-```
-
-`run-v2-tests.sh` 会在需要时申请 sudo，并保留调用用户的 `CARGO_HOME`、
-`RUSTUP_HOME`、`~/.cargo/bin`、`~/.local/bin` 和现有 `PATH`。它不会生成
-profile。
-
-`local/kata/` 是本机且被 Git 忽略的目录。profile 和 artifact 绑定生成它们的
-机器与 checkout，不得从其他机器或其他 checkout 复制使用。
-
-该测例不再直接执行 `firecracker --no-api`，也不复制并手工启动 rootfs。它与 Cloud
-Hypervisor、StratoVirt 共用同一个 alert 场景，由 containerd 和 Kata 创建 Firecracker
-VM，再验证真实 xiaoO 的 Guest 采集链：
-
-```text
-Guest system actrail-sb → Firecracker hybrid VSOCK → Host gateway → actraild
-```
-
-Firecracker 的 Kata hybrid-VSOCK base socket 位于
-`/run/vc/firecracker/<sandbox>/root/kata.hvsock`。测例只接受 VM 启动后本轮新增的一个
-socket，并把 base UDS 与 port `43182` 交给 Firecracker gateway adapter。
-
-场景与另两个 VMM 验证相同的五类告警、独立 SQLite 记录和公开订阅投递。由于
-Firecracker 不提供 virtio-fs，测试资产会在 VM 启动后通过受校验的 `ctr tasks exec`
-输入送进 workload；真实 xiaoO 已在 artifact 准备阶段写入派生 workload image，运行时
-stdin 只传小型脚本、配置和 manifest，不会把 200+ MiB 二进制重复传入。测试也不会把
-Host 目录作为普通共享文件系统挂载。workload 容器仍保持非特权，eBPF observer 由
-artifact 注入的 Guest systemd 服务运行。
 
 ## 手动测试
 
-### 准备
-
-目标 Linux/KVM 主机需要 Kata 3.32 的 `configuration-fc.toml`、Firecracker、可供
-Firecracker 使用的 Guest kernel/image，以及 containerd devmapper snapshotter。先从
-同一 checkout 构建 release，再制备 Firecracker 内容寻址 artifact；真实 xiaoO 路径
-必须显式提供，alert 场景还必须注入 Guest observer。快速运行第一步的
-`prepare-artifacts.py` 命令会生成内容寻址 artifact 和本机 profile。
-
-artifact 输出位于 `local/kata/artifacts/<digest>/`，输入未变化时会命中缓存，不需要在
-每次 `test_all` 前重复生成。输入必须是 containerd `ctr images export` 生成的单平台
-combined Docker/OCI archive，保留 `manifest.json` 和 content-addressed `LayerSources`，
-且所有 layer 都是未压缩 OCI tar；旧式 `<layer-id>/layer.tar` 的 `docker save` archive
-不受支持。例如：
+检查 `[firecracker]` 中的 VMM、同目录的 `jailer` 以及 containerd devmapper 状态。只有 devmapper 可用才能完成真实 VM 验收。首次准备或 workload 源镜像更新后导出归档。以下以 arm64 为例，其他架构需替换平台。
 
 ```bash
-sudo ctr -n default images export \
-  --platform "linux/$(uname -m | sed 's/aarch64/arm64/;s/x86_64/amd64/')" \
-  /absolute/path/to/workload.docker.tar \
+ctr plugins ls | grep devmapper
+ctr -n default images export --platform linux/arm64 \
+  /opt/actrail-images/workload.docker.tar \
   docker.io/library/actrail-openeuler-workload:24.03
 ```
 
-archive 的 Docker/OCI 镜像身份与 platform 必须一致。devmapper 是当前 Kata 3.32
-Firecracker 无共享文件系统配置下采用的块 rootfs 路径，并非 Firecracker VMM 本身的
-固有要求。
+将 `workload_image_archive` 指向导出的文件。归档需要单平台 Docker `manifest.json` 和匹配的镜像名、操作系统及架构。若 `ctr` 没有写入 `LayerSources`，则需有完整的 OCI 索引和镜像描述。带 `LayerSources` 的归档仅支持未压缩层。无 `LayerSources` 且具备完整 OCI 描述时也支持 gzip 层，同时校验层摘要和解压后的 diffID。只含 OCI 索引的转运包无法用于此步骤。
 
-### 直接运行公共 `test_all.py`（仅调试）
+用例将 xiaoO 预装到派生镜像。工作文件通过 `ctr exec` 传输，不需要共享挂载。核对 gateway 的 `--uds-path` 和 VSOCK 端口。镜像生成成功只说明制品就绪。
 
-如需绕过推荐 wrapper，复用本页快速运行开头定义的 `ACTRAIL_HOST_PATH`，
-并显式将它传给 sudo：
-
-```bash
-sudo -E /usr/bin/env \
-  "PATH=$ACTRAIL_HOST_PATH" \
-  /usr/bin/python3.11 tests/e2e/regression/test_all.py \
-  --profile local/kata/v2-test-profile-firecracker.json \
-  --case execution_isolation_firecracker
-```
-
-manifest、派生 workload image/archive、runtime config、Guest observer 或 xiaoO
-摘要不一致属于部署错误并返回 `FAILED`；缺少 KVM、Kata/containerd、devmapper 或
-Firecracker 属于外部条件并返回 `SKIPPED`。
-
-xgovernor 不在本测例内启动。测试 subscriber 使用与 xgovernor 相同的公开告警出口，
-用于证明 Firecracker/Kata 的采集和订阅链已经成立。
+查看 `kata_logs` 下的 `execution_isolation_firecracker.log`。确认 Guest `actrail-sb` 已就绪且起初未连接，随后 Host gateway 监听、Guest 显式连接成功，最后启动 xiaoO。按本轮沙箱标识对照文件操作和五类告警，检查 SQLite 与 subscriber 记录中的来源及附加字段。结束后检查 VM、gateway 和代理的清理结果。

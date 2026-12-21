@@ -5,7 +5,7 @@
 本目录说明 **guest 根中的 `actraild` 如何被非 root workload 使用**。workload
 通过只读挂载获得客户端、TLS probe 和 control socket。启用 TLS sync 时还提供 TLS event socket。
 
-> 当前 `actrail-launch` 使用共享的通用 launch 语义，观测建立失败仍可能阻止
+> 当前 `actrailctl launch` 使用共享的通用 launch 语义，观测建立失败仍可能阻止
 > Agent。当前实现不提供 Kata 专用的 fail-open；普通容器与 Kata 的共享 launcher
 > fail-open、seccomp 运行期接管和显式 Required observation 均尚未实现。
 
@@ -23,8 +23,9 @@ Kata guest root
     └── tls-sync.sock           启用 TLS sync 时提供，0660 root:actrail
 
 workload mount namespace (UID 1000，GID 39000)
-├── /opt/actrail/               只读：actrailctl、launcher、probe、依赖和配置
-│   ├── bin/actrail-launch      workload 入口，可直接作为容器主进程
+├── /opt/actrail/               只读：actrailctl、probe、依赖和配置
+│   ├── cli/actrailctl          用户命令入口，已加入镜像的 PATH
+│   ├── bin/actrailctl          原始客户端程序
 │   └── bin/actrailctl-private  仅为 actrailctl 应用 bundle 私有动态库搜索路径
 └── /run/actrail/               只读挂载 guest /dev/actrail
     ├── control.sock
@@ -63,8 +64,7 @@ eBPF 采集路由限制。
 workload 镜像基于 openEuler 24.03 构建，并安装提供 `setpriv` 的 `util-linux`。
 镜像还固定安装 OpenCode CLI `1.18.18`，并创建 UID `1000`、GID `39000` 的
 `actrail` passwd/group 条目；后者保证 OpenCode/Bun 在非 root Kata workload 中能
-解析可写 HOME，而不是回退到 `/`。xiaoO 不烘进 OCI 层，由内容寻址 artifact 在测试
-启动时只读挂载，因此 xiaoO 二进制和 provider key 都不会进入镜像历史。
+解析可写 HOME，而不是回退到 `/`。基础镜像不含 xiaoO。共享文件系统后端只读挂载 xiaoO。Firecracker 隔离测试使用预装 xiaoO 的派生镜像，详见 [Firecracker 操作说明](../../../tests/e2e/regression/execution_isolation_firecracker/v2/README.zh.md)。Provider 密钥仅在启动时传入。
 
 这既保证容器内部 `/etc/os-release` 是 openEuler，也兼容没有 `ctr run --user`
 的 openEuler containerd 1.6：
@@ -86,7 +86,11 @@ CLI 本体和同版本 `@opencode-ai/plugin` 都在镜像构建时固定安装�
 OpenCode 模型目录；每次验收将这些只读 bootstrap 缓存复制到隔离 HOME，因此运行时
 无需访问 npm registry，也无需重新下载完整模型目录。
 
-然后生成并验证 guest bundle，再生成不含 daemon/viewer 的 workload bundle：
+正式部署由 `host/prepare-artifacts.py` 自动生成版本配套的 `workload-bundle/`。源码版读取
+`target/release/`，RPM 版读取 `/usr/bin/`。同目录的可选 musl TLS 探针通过架构和 ABI
+检查后才纳入缓存校验和客户端目录。检查失败时会告警并跳过该探针，仍可部署 glibc 版本。
+[RPM 部署手册](../../../docs/zh/guide/deploy_guide/virtual_container.md)
+说明了如何挂载它。仅在单独开发和验证组件时执行以下命令。
 
 ```bash
 ./deploy/virtual-container/guest/prepare-guest-bundle.sh
@@ -109,15 +113,7 @@ Agent 保留调用前的动态库环境，不会优先加载 AcTrail bundle 中�
 
 ## Kata 验证
 
-先按[虚机容器部署](../../../docs/zh/operations/deployment/virtual_container.md)第 4、5 节生成内容寻址
-artifact 和本机 profile，再通过唯一的公共 V2 入口运行接口矩阵：
-
-```bash
-deploy/virtual-container/host/run-v2-tests.sh \
-  --profile local/kata/v2-test-profile.json \
-  --case virtual_container \
-  --color never
-```
+配置和命令见 [Kata 回归](../../../tests/e2e/regression/README.md#kata-回归)。
 
 V2 runner 默认使用 `docker.io/library/actrail-openeuler-workload:24.03`，并断言
 `/etc/os-release` 中 `ID=openEuler`。其他发行版属于独立 Profile，必须重新生成
@@ -138,19 +134,20 @@ namespace 比较。该断言工具不进入正式 workload bundle。公共生命
 生成唯一 container ID，并用 ownership label 约束定向清理；该 ID 不参与授权，也不
 作为测试通过判据。
 
-**采集配置**：Guest 使用默认 eBPF 采集，关闭 enforcement。`actrail-launch` 默认使用
+**采集配置**：Guest 使用默认 eBPF 采集，关闭 enforcement。`actrailctl launch` 默认使用
 `--seccomp-notify disabled`。`prepare-bundle.sh --seccomp-notify auto|required` 会在
-workload 配置中启用 `[seccomp_notify]` 和 `[process_seccomp]` 并把该档位写入 launcher，必须与 Guest 镜像安装时
+workload 配置中启用 `[seccomp_notify]` 和 `[process_seccomp]` 并把该档位写入 `WORKLOAD-INTERFACE`，必须与 Guest 镜像安装时
 的 `--seccomp-notify` 一致；通过 `host/prepare-artifacts.py --seccomp-notify` 准备时两者
 自动保持一致。
 
-workload 入口是 `/opt/actrail/bin/actrail-launch <launch-args>`，可以直接作为容器主进程
-（OCI init），也可以在已运行的容器中经 exec 启动。launcher 校验接口后用 `exec` 替换为
-`actrailctl`，因此 launch 的退出码就是容器的退出码，launcher 退出前不做任何定时等待。
+workload 镜像将 `/opt/actrail/cli` 和 `/opt/agent` 加入 `PATH`，可直接运行
+`actrailctl doctor`、`actrailctl probe` 或 `actrailctl launch --name demo -- xiaoo`。
+只有 `launch` 会先校验接口，再用 `exec` 启动客户端。作为容器主进程（OCI init）时，
+launch 的退出码就是容器的退出码。
 
-launcher 作容器主进程时，它一退出 sandbox VM 即停止，而 Guest 中的 `actraild` 还要处理
-根进程退出、完成 trace 收尾并发送最后一批记录。launcher 因此给 `actrailctl launch` 传入
-`--exit-settle`：workload 退出后，`actrailctl` 发出的 `TrackRemove` 由 `actraild`
+`actrailctl launch` 默认不等待轨迹导出。若它作为容器主进程，退出后虚机会立即停止，
+建议在 `--` 前加上 `--exit-settle`，避免最后一批记录来不及发出。
+启用后，workload 退出时，`actrailctl` 发出的 `TrackRemove` 由 `actraild`
 延后应答，直到该 trace 完成 finalization、内置导出插件把此前收到的记录全部发出，或到达
 `--exit-settle-deadline-ms`（默认 5000 毫秒）为止。Collector 正常时这一步只增加数百毫秒；
 握手失败或超时只在标准错误输出告警，不改变 workload 的退出码。Wasm 与 NativeDylib 插件

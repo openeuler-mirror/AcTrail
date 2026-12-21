@@ -8,10 +8,7 @@ INSTALLER="$ROOT_DIR/deploy/virtual-container/host/install-kata-3.32.sh"
 CONFIGURATOR="$ROOT_DIR/deploy/virtual-container/host/prepare-kata-config.py"
 PREPARER="$ROOT_DIR/deploy/virtual-container/host/prepare-artifacts.py"
 PREPARER_MODULE="$ROOT_DIR/deploy/virtual-container/host/v2_artifacts.py"
-STORE_MODULE="$ROOT_DIR/deploy/virtual-container/host/v2_artifacts_support/store.py"
-V2_RUNNER="$ROOT_DIR/deploy/virtual-container/host/run-v2-tests.sh"
 BUILDER="$ROOT_DIR/deploy/virtual-container/guest/build-openeuler-image.sh"
-DEPLOY_README="$ROOT_DIR/deploy/virtual-container/README.md"
 
 fail() {
   echo "FAIL: $*" >&2
@@ -19,9 +16,11 @@ fail() {
 }
 
 bash -n "$INSTALLER" || fail "Kata 3.32 installer has invalid shell syntax"
-bash -n "$V2_RUNNER" || fail "V2 one-command runner has invalid shell syntax"
-"$PREPARER" --help | grep -Fq -- '--otel-endpoint' \
-  || fail "V2 artifact preparer does not expose optional OTLP/HTTP export"
+prepare_help="$("$PREPARER" --help)"
+for option in '--backend {stratovirt,cloud-hypervisor}' '--egress-mode {network,vsock-bridge}' \
+  --image-source --otel-endpoint --vsock-port --activate --check-only; do
+  grep -Fq -- "$option" <<<"$prepare_help" || fail "deployment CLI is missing $option"
+done
 python3 - "$CONFIGURATOR" "$PREPARER" "$PREPARER_MODULE" <<'PY' \
   || fail "virtual-container host tools have invalid Python syntax"
 from pathlib import Path
@@ -31,18 +30,6 @@ for name in sys.argv[1:]:
     source = Path(name).read_text(encoding="utf-8")
     compile(source, name, "exec")
 PY
-python3 - "$DEPLOY_README" <<'PY' \
-  || fail "deployment README does not install release before preparing artifacts"
-from pathlib import Path
-import sys
-
-source = Path(sys.argv[1]).read_text(encoding="utf-8")
-release = source.find("bash scripts/install-release.sh")
-prepare = source.find("prepare-artifacts.py")
-if release < 0 or prepare < 0 or release > prepare:
-    raise SystemExit(1)
-PY
-
 grep -Fqx 'VERSION="3.32.0"' "$INSTALLER" \
   || fail "installer does not pin Kata 3.32.0"
 grep -Fqx \
@@ -93,8 +80,6 @@ if grep -Eq "(^|[[:space:]])(mv|install|ln)[[:space:]].*[/]usr/bin" "$INSTALLER"
 fi
 grep -Fq 'existing prefix has the wrong Kata version' "$INSTALLER" \
   || fail "installer does not protect an existing versioned prefix"
-grep -Fq 'EXPECTED_KATA_VERSION = "3.32.0"' "$CONFIGURATOR" \
-  || fail "configurator does not require the matching Kata release"
 grep -Fq -- '--image-config-path' "$CONFIGURATOR" \
   || fail "configurator cannot publish a config from a staging image"
 for setting in \
@@ -109,11 +94,5 @@ grep -Fq -- '--require-agent-policy' "$BUILDER" \
   || fail "openEuler guest builder does not require the 3.32 policy asset"
 grep -Fq 'sbin/init' "$BUILDER" \
   || fail "openEuler guest builder does not extract the 3.32 agent"
-grep -Fq 'artifact_cache=hit' "$PREPARER_MODULE" \
-  || fail "V2 artifact preparer does not expose cache hits"
-grep -Fq 'os.replace(staging, final)' "$STORE_MODULE" \
-  || fail "V2 artifact preparer does not atomically publish staging"
-grep -Fq -- '--case virtual_container_xiaoo_concurrency' "$V2_RUNNER" \
-  || fail "V2 one-command runner does not select both virtual-container cases"
 
 echo "KATA_3_32_HOST_CONTRACT_OK"

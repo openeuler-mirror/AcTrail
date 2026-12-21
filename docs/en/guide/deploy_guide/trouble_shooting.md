@@ -63,12 +63,12 @@ The examples use Docker. For Podman, follow the same steps and replace `docker` 
 
 | Symptom | What to check |
 | --- | --- |
-| VM fails to start | Review `journalctl -u containerd -n 50 --no-pager`. Check KVM, the Kata shim, and the executable, kernel, and image paths in `$SB/$MODE/configuration-data.toml`. `MODE` is `network` or `vsock` |
+| VM fails to start | Review `journalctl -u containerd -n 50 --no-pager`. Check KVM, the Kata shim, and the executable, kernel, and image paths in `$ART/configuration-data.toml` |
 | Timeout waiting for a socket or permission denied | Check `actraild.service` in the guest. The `actrail` group must have the same GID in the guest and container. Permissions should be 0750 for the shared directory and 0660 for the sockets |
 | Cannot reach the model service or export over CNI | Check the bridge, subnet, firewall, proxy variables, and domains allowed by Squid. For export, also check the Collector's listening address and the plugin endpoint |
 | Export over vsock fails with StratoVirt | Check `ss -l --vsock -p` and `$SB/vsock.log` on the host and verify the forwarding port |
 | Export over vsock fails with CH | Check `actrail-vsock-host-cloud-hypervisor-reconcile.path`, the forwarding service logs for the VM, and the `clh.sock_<port>` Unix socket |
-| The service is running normally but no records appear | Complete a real task and search for records by trace name (`MODE-TASK_NAME`). Check `$SB/collector/service.log` and the plugin logs in the guest |
+| The service is running normally but no records appear | Complete a real task and search for records by trace name (`$TRACE`). Check `$SB/collector/service.log` and the plugin logs in the guest |
 
 Both vsock options require a forwarding service in the guest. Run `journalctl -u actrail-vsock-guest-bridge.service -n 50 --no-pager` to view its logs.
 

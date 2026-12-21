@@ -63,12 +63,12 @@ findmnt -t tracefs
 
 | 现象 | 主要检查项 |
 | --- | --- |
-| VM 无法启动 | 查看 `journalctl -u containerd -n 50 --no-pager`，核对 KVM、Kata shim，以及 `$SB/$MODE/configuration-data.toml` 中的程序、内核和镜像路径；`MODE` 为 `network` 或 `vsock` |
+| VM 无法启动 | 查看 `journalctl -u containerd -n 50 --no-pager`，核对 KVM、Kata shim，以及 `$ART/configuration-data.toml` 中的程序、内核和镜像路径 |
 | 等待 socket 超时或权限被拒绝 | 在 Guest 检查 `actraild.service`；Guest 与容器的 `actrail` 组 GID 应一致，共享目录权限为 0750，socket 权限为 0660 |
 | 模型网络或 CNI 外送不通 | 核对网桥、网段、防火墙、代理变量和 Squid 允许的域名；外送还需核对 Collector 监听地址与插件端点 |
 | StratoVirt 的 vsock 外送失败 | 查看宿主 `ss -l --vsock -p` 和 `$SB/vsock.log`，核对转发端口 |
 | CH 的 vsock 外送失败 | 检查 `actrail-vsock-host-cloud-hypervisor-reconcile.path`、对应 VM 的转发服务日志及 `clh.sock_<端口>` Unix socket |
-| 服务正常但查不到记录 | 完成一次实际任务后，按本次 Trace 名称（`MODE-TASK_NAME`）查找记录；查看 `$SB/collector/service.log` 和 Guest 插件日志 |
+| 服务正常但查不到记录 | 完成一次实际任务后，按本次 Trace 名称（`$TRACE`）查找记录；查看 `$SB/collector/service.log` 和 Guest 插件日志 |
 
 两种 vsock 方式都需要 Guest 转发服务，可用 `journalctl -u actrail-vsock-guest-bridge.service -n 50 --no-pager` 查看日志。
 
