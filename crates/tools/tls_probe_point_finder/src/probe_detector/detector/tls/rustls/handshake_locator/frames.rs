@@ -3,7 +3,7 @@ use gimli::{BaseAddresses, EhFrame, EhFrameHdr, LittleEndian, UnwindSection};
 use super::Rejection;
 use crate::elf::ElfImage;
 
-pub(super) struct FunctionLookup<'a> {
+pub(in crate::probe_detector::detector::tls::rustls) struct FunctionLookup<'a> {
     image: &'a ElfImage,
     header: &'a [u8],
     frame: &'a [u8],
@@ -11,7 +11,9 @@ pub(super) struct FunctionLookup<'a> {
 }
 
 impl<'a> FunctionLookup<'a> {
-    pub(super) fn new(image: &'a ElfImage) -> Result<Self, Rejection> {
+    pub(in crate::probe_detector::detector::tls::rustls) fn new(
+        image: &'a ElfImage,
+    ) -> Result<Self, Rejection> {
         let header = image
             .section_data(".eh_frame_hdr")
             .ok()
@@ -47,7 +49,10 @@ impl<'a> FunctionLookup<'a> {
         })
     }
 
-    pub(super) fn range(&self, address: u64) -> Result<(u64, u64), Rejection> {
+    pub(in crate::probe_detector::detector::tls::rustls) fn range(
+        &self,
+        address: u64,
+    ) -> Result<(u64, u64), Rejection> {
         let header = EhFrameHdr::new(self.header, LittleEndian)
             .parse(&self.bases, 8)
             .map_err(|_| Rejection::MissingBoundaries)?;
@@ -60,7 +65,9 @@ impl<'a> FunctionLookup<'a> {
         let end = start
             .checked_add(fde.len())
             .ok_or(Rejection::MissingBoundaries)?;
-        if start % 4 != 0 || end <= start || end % 4 != 0 {
+        if end <= start
+            || (self.image.arch() == crate::elf::Arch::Aarch64 && (start % 4 != 0 || end % 4 != 0))
+        {
             return Err(Rejection::MissingBoundaries);
         }
         Ok((start, end))

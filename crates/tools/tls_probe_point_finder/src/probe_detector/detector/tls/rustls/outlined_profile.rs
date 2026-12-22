@@ -1,144 +1,99 @@
-//! Build-specific ARM64 profiles for outlined Rustls 0.23.43 functions.
-
-use super::config::verified_build_id;
+//! The two outlined Rustls layouts have different stack frames. Resolve
+//! every PC-relative call in the target ELF, including the handshake caller.
 use super::handshake_locator::HandshakeLocation;
+use super::layout::LayoutCode;
 use super::static_pattern::{PatternPairProbeDetector, StaticPatternSpec};
 use super::{RUNTIME_BUFFER_PLAINTEXT_SYMBOL, RUNTIME_TAKE_RECEIVED_PLAINTEXT_SYMBOL};
 use crate::elf::ElfImage;
 use crate::plan::ProbePoint;
 use crate::probe_detector::contract::candidate::verification::VerifiedTarget;
-use crate::probe_detector::contract::detector::DetectorConfigError;
 
-const BUFFER_0_2_3: &[u8] = &[
-    0xff, 0x83, 0x01, 0xd1, 0xfd, 0x7b, 0x05, 0xa9, 0xfd, 0x43, 0x01, 0x91, 0xe0, 0x0b, 0x00, 0xf9,
-    0xe1, 0x07, 0x00, 0xf9, 0xe2, 0x0f, 0x00, 0xf9, 0xe8, 0x03, 0x00, 0xaa, 0xe8, 0x13, 0x00, 0xf9,
-    0xe2, 0x17, 0x00, 0xf9, 0x13, 0xfa, 0xff, 0x97, 0xe8, 0x07, 0x40, 0xf9, 0xe0, 0x0b, 0x40, 0xf9,
-    0xe3, 0x0f, 0x40, 0xf9, 0x00, 0x01, 0xc0, 0x3d, 0xa1, 0x83, 0x00, 0xd1, 0xa0, 0x03, 0x9e, 0x3c,
-    0x00, 0x05, 0xc0, 0x3d, 0xa0, 0x03, 0x9f, 0x3c, 0xe8, 0x03, 0x1f, 0x2a, 0x02, 0x01, 0x00, 0x12,
-    0xb4, 0xff, 0xff, 0x97,
-];
-const TAKE_0_2_3: &[u8] = &[
-    0xff, 0x03, 0x02, 0xd1, 0xfd, 0x7b, 0x07, 0xa9, 0xfd, 0xc3, 0x01, 0x91, 0xe0, 0x07, 0x00, 0xf9,
-    0xe1, 0x0b, 0x00, 0xf9, 0xa0, 0x83, 0x1e, 0xf8, 0xbf, 0x73, 0x1e, 0x38, 0x28, 0x00, 0x80, 0x52,
-    0xa8, 0x73, 0x1e, 0x38, 0x00, 0xb0, 0x0c, 0x91, 0xfc, 0x03, 0x00, 0x94, 0x08, 0x00, 0x00, 0x14,
-    0xa8, 0x73, 0x5e, 0x38,
-];
-
-const BUFFER_0_3_0: &[u8; 72] = &[
-    0xff, 0x43, 0x01, 0xd1, 0xfd, 0x7b, 0x04, 0xa9, 0xfd, 0x03, 0x01, 0x91, 0xe0, 0x0b, 0x00, 0xf9,
-    0xe1, 0x07, 0x00, 0xf9, 0xe2, 0x0f, 0x00, 0xf9, 0x6b, 0xf9, 0xff, 0x97, 0xe8, 0x07, 0x40, 0xf9,
-    0xe0, 0x0b, 0x40, 0xf9, 0xe3, 0x0f, 0x40, 0xf9, 0x00, 0x01, 0xc0, 0x3d, 0xe1, 0x83, 0x00, 0x91,
-    0xe0, 0x0b, 0x80, 0x3d, 0x00, 0x05, 0xc0, 0x3d, 0xe0, 0x0f, 0x80, 0x3d, 0xe8, 0x03, 0x1f, 0x2a,
-    0x02, 0x01, 0x00, 0x12, 0xbb, 0xff, 0xff, 0x97,
-];
-const TAKE_0_3_0: &[u8; 48] = &[
-    0xff, 0xc3, 0x01, 0xd1, 0xfd, 0x7b, 0x06, 0xa9, 0xfd, 0x83, 0x01, 0x91, 0xe0, 0x07, 0x00, 0xf9,
-    0xe1, 0x0b, 0x00, 0xf9, 0xbf, 0xf3, 0x1e, 0x38, 0x28, 0x00, 0x80, 0x52, 0xa8, 0xf3, 0x1e, 0x38,
-    0x00, 0xb0, 0x0c, 0x91, 0xc9, 0x04, 0x00, 0x94, 0x08, 0x00, 0x00, 0x14, 0xa8, 0xf3, 0x5e, 0x38,
-];
-
-// Each 0.3.0 entry differs by the low byte of one PC-relative BL instruction.
-const BUFFER_0_3_0_D42AF52F: &[u8] = &{
-    let mut bytes = *BUFFER_0_3_0;
-    bytes[24] = 0x88; // 0x1d5db20: bl 0x1d5c140
-    bytes
-};
-const TAKE_0_3_0_D42AF52F: &[u8] = &{
-    let mut bytes = *TAKE_0_3_0;
-    bytes[36] = 0xac; // 0x1d5c0b4: bl 0x1d5d364
-    bytes
-};
-const HANDSHAKE_0_3_0: &[u32] = &[
-    0xd10083ff, 0xa9017bfd, 0x910043fd, 0xf90003e0, 0xf90007e1, 0x52800028, 0x390cd808, 0xf9400028,
-    0xf1000108,
-];
-const HANDSHAKE_CALLER_0_3_0: &[u32] = &[0x52800028, 0x390cdc08, 0x94000252];
-const CERTIFICATE_STORE_0_3_0: &[u32] = &[0x3d80bd20, 0xf94413e8, 0xf9018128];
-
-// The certificate chain is stored as three Vec words at CommonState + 0x2f0.
-// The Option destructor ignores the -1 capacity niche.
+const CALLER: &[u8] = &[0x28, 0x00, 0x80, 0x52, 0x08, 0xdc, 0x0c, 0x39]; // may_receive = 1
+const MAX_LAYOUT_HITS: usize = 64;
 const CERTIFICATE_OFFSET: u64 = 0x2f0;
-const CERTIFICATE_OPTION: &[u32] = &[0xf9400008, 0xb1000508, 0x9a9f07e8];
+const OPTION_TEST: &[u32] = &[0xf9400008, 0xb1000508, 0x9a9f07e8];
 
 pub(super) struct OutlinedRustlsProfile {
-    build_id: &'static str,
     candidate_id: &'static str,
     buffer_pattern_id: &'static str,
     take_pattern_id: &'static str,
     runtime_version: &'static str,
-    buffer_entry: u64,
     buffer: &'static [u8],
-    take_entry: u64,
+    copy_chunks: &'static [u32],
     take: &'static [u8],
-    handshake_entry: u64,
-    handshake: &'static [u32],
-    handshake_caller: (u64, &'static [u32]),
-    certificate_drop: (u64, &'static [u32]),
-    certificate_store: (u64, &'static [u32]),
-    certificate_option: u64,
+    drop_flag_load: u32,
+    drop_flag_clear: u32,
+    handshake: &'static [u8],
+    certificate_drop: &'static [u8],
+    certificate_store: &'static [u8],
 }
 
 impl OutlinedRustlsProfile {
-    // The caller sets may_receive at +823, then the outgoing entry sets may_send at +822.
-    pub(super) const PROFILES: &[Self] = &[
-        Self {
-            build_id: "bcf409a1125acd7aad8f2f122b272af8df9f4fbb",
-            candidate_id: "aarch64-rustls-common-state-pair-outlined-84-52",
-            buffer_pattern_id: "aarch64-rustls-outlined-buffer-plaintext-84",
-            take_pattern_id: "aarch64-rustls-outlined-take-received-plaintext-52",
-            runtime_version: "Rustls 0.23.43 in xiaoO 0.2.3-1.oe2403sp5",
-            buffer_entry: 0x1fdcc48,
-            buffer: BUFFER_0_2_3,
-            take_entry: 0x1fdb404,
-            take: TAKE_0_2_3,
-            handshake_entry: 0x1fdb328,
-            handshake: &[
-                0xd10103ff, 0xa9037bfd, 0x9100c3fd, 0xf90007e0, 0xf9000be1, 0xaa0003e8, 0xf9000fe8,
-                0xaa0103e8, 0xf81f03a8, 0x52800028, 0x390cd808, 0xf9400028, 0xf1000108,
-            ],
-            handshake_caller: (0x1fda910, &[0x52800028, 0x390cdc08, 0x94000284]),
-            certificate_drop: (0x1fa2b90, &[0xf94003e8, 0x910bc100, 0x97ffed3e]),
-            certificate_store: (0x2034088, &[0x3d80bd20, 0xf94623e8, 0xf9018128]),
-            certificate_option: 0x1f9e0a8,
-        },
-        Self {
-            build_id: "147091c32e19f4e50043d1f74c3b704e73c4a212",
-            candidate_id: "aarch64-rustls-common-state-pair-outlined-72-48",
-            buffer_pattern_id: "aarch64-rustls-outlined-buffer-plaintext-72",
-            take_pattern_id: "aarch64-rustls-outlined-take-received-plaintext-48",
-            runtime_version: "Rustls 0.23.43 in xiaoO 0.3.0-1.oe2403sp5",
-            buffer_entry: 0x1dc4dd0,
-            buffer: BUFFER_0_3_0,
-            take_entry: 0x1dc32e4,
-            take: TAKE_0_3_0,
-            handshake_entry: 0x1dc3228,
-            handshake: HANDSHAKE_0_3_0,
-            handshake_caller: (0x1dc28d8, HANDSHAKE_CALLER_0_3_0),
-            certificate_drop: (0x1d77b40, &[0xf94007e8, 0x910bc100, 0x97fff180]),
-            certificate_store: (0x1db3cd0, CERTIFICATE_STORE_0_3_0),
-            certificate_option: 0x1d74158,
-        },
-        Self {
-            build_id: "d42af52f09979b216cef3ab3d5af775044cbdd8f",
-            candidate_id: "aarch64-rustls-common-state-pair-outlined-72-48",
-            buffer_pattern_id: "aarch64-rustls-outlined-buffer-plaintext-72",
-            take_pattern_id: "aarch64-rustls-outlined-take-received-plaintext-48",
-            runtime_version: "Rustls 0.23.43 in xiaoO 0.3.0-1.oe2403sp5",
-            buffer_entry: 0x1d5db08,
-            buffer: BUFFER_0_3_0_D42AF52F,
-            take_entry: 0x1d5c090,
-            take: TAKE_0_3_0_D42AF52F,
-            handshake_entry: 0x1d5bfd4,
-            handshake: HANDSHAKE_0_3_0,
-            handshake_caller: (0x1d5b684, HANDSHAKE_CALLER_0_3_0),
-            certificate_drop: (0x1d4cbf0, &[0xf94007e8, 0x910bc100, 0x97fff17b]),
-            certificate_store: (0x1d98314, CERTIFICATE_STORE_0_3_0),
-            certificate_option: 0x1d491f4,
-        },
-    ];
+    pub(super) const STACK_96: Self = Self {
+        candidate_id: "aarch64-rustls-common-state-pair-outlined-84-52",
+        buffer_pattern_id: "aarch64-rustls-outlined-buffer-plaintext-84",
+        take_pattern_id: "aarch64-rustls-outlined-take-received-plaintext-52",
+        runtime_version: "Rustls 0.23.43 in xiaoO 0.2.3",
+        buffer: &[
+            0xff, 0x83, 0x01, 0xd1, 0xfd, 0x7b, 0x05, 0xa9, 0xfd, 0x43, 0x01, 0x91, 0xe0, 0x0b,
+            0x00, 0xf9, 0xe1, 0x07, 0x00, 0xf9, 0xe2, 0x0f, 0x00, 0xf9, 0xe8, 0x03, 0x00, 0xaa,
+            0xe8, 0x13, 0x00, 0xf9, 0xe2, 0x17, 0x00, 0xf9,
+        ],
+        copy_chunks: &[
+            0xf94007e8, 0xf9400be0, 0xf9400fe3, 0x3dc00100, 0xd10083a1, 0x3c9e03a0, 0x3dc00500,
+            0x3c9f03a0, 0x2a1f03e8, 0x12000102,
+        ],
+        take: &[
+            0xff, 0x03, 0x02, 0xd1, 0xfd, 0x7b, 0x07, 0xa9, 0xfd, 0xc3, 0x01, 0x91, 0xe0, 0x07,
+            0x00, 0xf9, 0xe1, 0x0b, 0x00, 0xf9, 0xa0, 0x83, 0x1e, 0xf8, 0xbf, 0x73, 0x1e, 0x38,
+            0x28, 0x00, 0x80, 0x52, 0xa8, 0x73, 0x1e, 0x38, 0x00, 0xb0, 0x0c, 0x91,
+        ],
+        drop_flag_load: 0x385e73a8,
+        drop_flag_clear: 0x381e73bf,
+        handshake: &[
+            0xff, 0x03, 0x01, 0xd1, 0xfd, 0x7b, 0x03, 0xa9, 0xfd, 0xc3, 0x00, 0x91, 0xe0, 0x07,
+            0x00, 0xf9, 0xe1, 0x0b, 0x00, 0xf9, 0xe8, 0x03, 0x00, 0xaa, 0xe8, 0x0f, 0x00, 0xf9,
+            0xe8, 0x03, 0x01, 0xaa, 0xa8, 0x03, 0x1f, 0xf8, 0x28, 0x00, 0x80, 0x52, 0x08, 0xd8,
+            0x0c, 0x39, 0x28, 0x00, 0x40, 0xf9, 0x08, 0x01, 0x00, 0xf1,
+        ],
+        certificate_drop: &[0xe8, 0x03, 0x40, 0xf9, 0x00, 0xc1, 0x0b, 0x91],
+        certificate_store: &[
+            0x20, 0xbd, 0x80, 0x3d, 0xe8, 0x23, 0x46, 0xf9, 0x28, 0x81, 0x01, 0xf9,
+        ],
+    };
 
-    pub(super) fn plaintext_pair(&self) -> Result<PatternPairProbeDetector, DetectorConfigError> {
-        let identity = verified_build_id(self.build_id)?;
+    pub(super) const STACK_80: Self = Self {
+        candidate_id: "aarch64-rustls-common-state-pair-outlined-72-48",
+        buffer_pattern_id: "aarch64-rustls-outlined-buffer-plaintext-72",
+        take_pattern_id: "aarch64-rustls-outlined-take-received-plaintext-48",
+        runtime_version: "Rustls 0.23.43 in xiaoO 0.3.0",
+        buffer: &[
+            0xff, 0x43, 0x01, 0xd1, 0xfd, 0x7b, 0x04, 0xa9, 0xfd, 0x03, 0x01, 0x91, 0xe0, 0x0b,
+            0x00, 0xf9, 0xe1, 0x07, 0x00, 0xf9, 0xe2, 0x0f, 0x00, 0xf9,
+        ],
+        copy_chunks: &[
+            0xf94007e8, 0xf9400be0, 0xf9400fe3, 0x3dc00100, 0x910083e1, 0x3d800be0, 0x3dc00500,
+            0x3d800fe0, 0x2a1f03e8, 0x12000102,
+        ],
+        take: &[
+            0xff, 0xc3, 0x01, 0xd1, 0xfd, 0x7b, 0x06, 0xa9, 0xfd, 0x83, 0x01, 0x91, 0xe0, 0x07,
+            0x00, 0xf9, 0xe1, 0x0b, 0x00, 0xf9, 0xbf, 0xf3, 0x1e, 0x38, 0x28, 0x00, 0x80, 0x52,
+            0xa8, 0xf3, 0x1e, 0x38, 0x00, 0xb0, 0x0c, 0x91,
+        ],
+        drop_flag_load: 0x385ef3a8,
+        drop_flag_clear: 0x381ef3bf,
+        handshake: &[
+            0xff, 0x83, 0x00, 0xd1, 0xfd, 0x7b, 0x01, 0xa9, 0xfd, 0x43, 0x00, 0x91, 0xe0, 0x03,
+            0x00, 0xf9, 0xe1, 0x07, 0x00, 0xf9, 0x28, 0x00, 0x80, 0x52, 0x08, 0xd8, 0x0c, 0x39,
+            0x28, 0x00, 0x40, 0xf9, 0x08, 0x01, 0x00, 0xf1,
+        ],
+        certificate_drop: &[0xe8, 0x07, 0x40, 0xf9, 0x00, 0xc1, 0x0b, 0x91],
+        certificate_store: &[
+            0x20, 0xbd, 0x80, 0x3d, 0xe8, 0x13, 0x44, 0xf9, 0x28, 0x81, 0x01, 0xf9,
+        ],
+    };
+
+    pub(super) fn plaintext_pair(&self) -> PatternPairProbeDetector {
         PatternPairProbeDetector::new(
             self.candidate_id,
             "aarch64",
@@ -157,11 +112,109 @@ impl OutlinedRustlsProfile {
             vec![VerifiedTarget {
                 runtime_version: self.runtime_version,
                 compiler_shape: "aarch64 build with outlined Rustls functions",
-                identity: Some(identity),
+                identity: None,
                 evidence_source: "entry, caller and certificate layout disassembly",
             }],
         )
-        .require_verified_identity()
+        .with_layout_check(Self::verify_pair)
+    }
+
+    const LAYOUTS: &[Self] = &[Self::STACK_80, Self::STACK_96];
+
+    pub(super) fn register(image: &ElfImage) {
+        image.register_pattern_scan(CALLER);
+        for layout in Self::LAYOUTS {
+            for pattern in [
+                layout.handshake,
+                layout.certificate_drop,
+                layout.certificate_store,
+            ] {
+                image.register_pattern_scan(pattern);
+            }
+        }
+    }
+
+    fn for_entry(entry: &[u8]) -> Option<&'static Self> {
+        Self::LAYOUTS
+            .iter()
+            .find(|layout| entry.starts_with(layout.buffer))
+    }
+
+    pub(super) fn for_points(image: &ElfImage, points: &[ProbePoint]) -> Option<&'static Self> {
+        let buffer = points
+            .iter()
+            .find(|point| point.symbol == RUNTIME_BUFFER_PLAINTEXT_SYMBOL)?;
+        Self::for_entry(
+            image
+                .data()
+                .get(usize::try_from(buffer.file_offset).ok()?..)?,
+        )
+    }
+
+    fn verify_pair(image: &ElfImage, buffer: u64, take: u64) -> Option<()> {
+        let code = LayoutCode::new(image)?;
+        let outbound = code.function(buffer)?;
+        let inbound = code.function(take)?;
+        let layout = Self::for_entry(outbound)?;
+        if !inbound.starts_with(layout.take) {
+            return None;
+        }
+        let first = layout.buffer.len();
+        let flush = code.function(call(buffer, outbound, first)?)?;
+        let copy = first + 4;
+        // Flush self+0x308 and copy both 16-byte halves of OutboundChunks
+        // from the saved x1. The send helper tests may_send at self+822.
+        let send = code.function(call(buffer, outbound, copy + layout.copy_chunks.len() * 4)?)?;
+        if !matches_words(outbound.get(copy..)?, layout.copy_chunks)
+            || !contains_words(flush, &[0x910023e8, 0x910c2000])
+            || !contains_words(send, &[0x394cd808, 0x370000e8])
+        {
+            return None;
+        }
+
+        // The reset helper writes 32 at (self+0x32c)+2. Follow the normal
+        // branch past the unwind handler to the copy of the 3-word Payload.
+        let reset_at = layout.take.len();
+        let reset = code.function(call(take, inbound, reset_at)?)?;
+        let resume = branch(take, inbound, reset_at + 4, 0x14000000)?;
+        let copy = usize::try_from(resume.checked_sub(take)?).ok()?;
+        if !contains_words(reset, &[0x52800408, 0x39000808])
+            || word(inbound, reset_at + 8)? != layout.drop_flag_load
+            || !matches_words(
+                inbound.get(copy..)?,
+                &[
+                    0xf9400be8,
+                    0xf94007e9,
+                    0x91014129,
+                    0xf90003e9,
+                    layout.drop_flag_clear,
+                    0x3dc00100,
+                    0x9100c3e0,
+                    0x3d800fe0,
+                    0xf9400908,
+                    0xf90023e8,
+                    0x910063e8,
+                ],
+            )
+        {
+            return None;
+        }
+        // Borrowed payload: the -1 tag selects pointer and length at +8/+16.
+        let convert = code.function(call(take, inbound, copy + 44)?)?;
+        if !matches_words(convert.get(20..)?, OPTION_TEST)
+            || !matches_words(
+                convert.get(84..)?,
+                &[0xf94003e8, 0xf94007e9, 0xf9400520, 0xf9400921],
+            )
+            || !matches_words(
+                inbound.get(copy + 48..)?,
+                &[0x14000001, 0xf94003e0, 0x910063e1],
+            )
+        {
+            return None;
+        }
+        code.function(call(take, inbound, copy + 60)?)?;
+        Some(())
     }
 
     pub(super) fn connection_layout(
@@ -169,43 +222,144 @@ impl OutlinedRustlsProfile {
         image: &ElfImage,
         points: &[ProbePoint],
     ) -> Option<(HandshakeLocation, u64)> {
-        let matches_entry = |symbol: &str, address| {
-            points
-                .iter()
-                .any(|point| point.symbol == symbol && point.virtual_address == address)
-        };
+        let code = LayoutCode::new(image)?;
+        // Symbol discovery can also supply the pair. Check that both
+        // functions match this layout before assigning the certificate cookie.
+        for (symbol, prefix) in [
+            (RUNTIME_BUFFER_PLAINTEXT_SYMBOL, self.buffer),
+            (RUNTIME_TAKE_RECEIVED_PLAINTEXT_SYMBOL, self.take),
+        ] {
+            let point = points.iter().find(|point| point.symbol == symbol)?;
+            if !code.function(point.virtual_address)?.starts_with(prefix) {
+                return None;
+            }
+        }
         let ranges = image.executable_file_ranges().ok()?;
-        let matches_code = |(address, expected): (u64, &[u32])| {
-            let Ok(offset) = image.file_offset_for_virtual_address(address) else {
-                return false;
-            };
-            ranges.iter().any(|(start, bytes)| {
-                (offset as usize)
-                    .checked_sub(*start)
-                    .and_then(|index| bytes.get(index..index.checked_add(expected.len() * 4)?))
-                    .is_some_and(|bytes| {
-                        bytes
-                            .chunks_exact(4)
-                            .zip(expected)
-                            .all(|(bytes, word)| bytes == word.to_le_bytes())
-                    })
-            })
+        let hits = image.pattern_offsets_for(
+            &[
+                self.handshake,
+                CALLER,
+                self.certificate_drop,
+                self.certificate_store,
+            ],
+            &ranges,
+        );
+        let [handshakes, callers, drops, stores] = hits.as_slice() else {
+            return None;
         };
-        (points.len() == 2
-            && matches_entry(RUNTIME_BUFFER_PLAINTEXT_SYMBOL, self.buffer_entry)
-            && matches_entry(RUNTIME_TAKE_RECEIVED_PLAINTEXT_SYMBOL, self.take_entry)
-            && matches_code((self.handshake_entry, self.handshake))
-            && matches_code(self.handshake_caller)
-            && matches_code(self.certificate_drop)
-            && matches_code(self.certificate_store)
-            && matches_code((self.certificate_option, CERTIFICATE_OPTION)))
-        .then_some((
+        let [entry] = handshakes.as_slice() else {
+            return None;
+        };
+        let entry = image.virtual_address_for_file_offset(*entry as u64).ok()?;
+        let address = |offset: &usize| image.virtual_address_for_file_offset(*offset as u64).ok();
+        if points.len() != 2
+            || !code.function(entry)?.starts_with(self.handshake)
+            || [callers, drops, stores]
+                .iter()
+                .any(|hits| hits.len() > MAX_LAYOUT_HITS)
+        {
+            return None;
+        }
+        let callers = callers
+            .iter()
+            .filter_map(address)
+            .filter(|&pc| code.block(pc, 12).and_then(|body| call(pc, body, 8)) == Some(entry));
+        if callers.count() != 1 {
+            return None;
+        }
+
+        // The destructor and the assignment must call the same Option<Vec>
+        // drop helper. Follow the normal successor, excluding unwind copies.
+        let mut destructors = drops.iter().filter_map(address).filter_map(|pc| {
+            let body = code.block(pc, 24)?;
+            if body.get(16..20)? != self.certificate_drop.get(..4)? || word(body, 20)? != 0x91014100
+            {
+                return None;
+            }
+            let drop = call(pc, body, 8)?;
+            let helper = code.function(drop)?;
+            [16, 24]
+                .into_iter()
+                .any(|at| {
+                    helper
+                        .get(at..)
+                        .is_some_and(|b| matches_words(b, OPTION_TEST))
+                })
+                .then_some(drop)
+        });
+        let drop = destructors.next()?;
+        if destructors.any(|other| other != drop) {
+            return None;
+        }
+        let assignments = stores
+            .iter()
+            .filter_map(address)
+            .filter(|&store| is_normal_assignment(&code, store, drop));
+        if assignments.count() != 1 {
+            return None;
+        }
+        Some((
             HandshakeLocation {
-                virtual_address: self.handshake_entry,
+                virtual_address: entry,
                 send_field: 822,
                 preceding_field: 823,
             },
             CERTIFICATE_OFFSET,
         ))
     }
+}
+
+// The normal successor reloads the destination in x9 before storing the
+// three Vec words. A copy on the unwind path lacks this incoming branch.
+fn is_normal_assignment(code: &LayoutCode<'_>, store: u64, drop: u64) -> bool {
+    (24..=128).step_by(4).any(|distance| {
+        let Some(pc) = store.checked_sub(distance) else {
+            return false;
+        };
+        // ldr x8,[x8]; add x0,x8,#0x2f0; bl drop; b normal_store
+        let Some(body) = code.block(pc, distance as usize + 12) else {
+            return false;
+        };
+        matches_words(body, &[0xf9400108, 0x910bc100])
+            && call(pc, body, 8) == Some(drop)
+            && branch(pc, body, 12, 0x14000000) == store.checked_sub(12)
+            && word(body, distance as usize - 8) == Some(0xf9400109)
+    })
+}
+
+fn word(body: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(
+        body.get(at..at.checked_add(4)?)?.try_into().ok()?,
+    ))
+}
+
+fn matches_words(body: &[u8], expected: &[u32]) -> bool {
+    expected
+        .iter()
+        .enumerate()
+        .all(|(i, &value)| word(body, i * 4) == Some(value))
+}
+
+// Stack setup varies. Only inspect the first 24 instructions of a helper.
+fn contains_words(body: &[u8], expected: &[u32]) -> bool {
+    (0..96).step_by(4).any(|at| {
+        body.get(at..)
+            .is_some_and(|tail| matches_words(tail, expected))
+    })
+}
+
+fn call(entry: u64, body: &[u8], at: usize) -> Option<u64> {
+    branch(entry, body, at, 0x94000000)
+}
+
+fn branch(entry: u64, body: &[u8], at: usize, opcode: u32) -> Option<u64> {
+    let raw = word(body, at)?;
+    if !entry.is_multiple_of(4) || raw & 0xfc000000 != opcode {
+        return None;
+    }
+    // Sign-extend imm26, scaled by four relative to the branch itself.
+    let displacement = i64::from((raw << 6) as i32 >> 4);
+    entry
+        .checked_add(at as u64)?
+        .checked_add_signed(displacement)
 }

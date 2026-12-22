@@ -11,6 +11,7 @@ use crate::probe_detector::contract::selection::DetectionSelector;
 
 use super::RustlsProbeDetectorConfig;
 use super::handshake_locator::RustlsHandshakeLocator;
+use super::outlined_profile::OutlinedRustlsProfile;
 use super::static_pattern::RustlsStaticPatternProbeDetector;
 use super::symbol::RustlsSymbolProbeDetector;
 use crate::probe_detector::contract::capability::ConsumerCapability;
@@ -108,7 +109,7 @@ impl RustlsProbeDetector {
             }
             other => return other,
         };
-        let outlined = self.static_pattern.outlined_profile(context.probe.image);
+        let outlined = OutlinedRustlsProfile::for_points(context.probe.image, &candidate.points);
         let layout = super::RustlsConnectionLayout::augment(
             context.probe.image,
             outlined,
@@ -117,9 +118,11 @@ impl RustlsProbeDetector {
             &mut candidate.evidence,
         );
         if layout.is_none() && outlined.is_some() {
-            return DetectionOutcome::NoMatch(candidate.evidence.rejected(
-                "Rustls handshake or certificate layout did not match the verified outlined build",
-            ));
+            return DetectionOutcome::NoMatch(
+                candidate.evidence.rejected(
+                    "Rustls outlined handshake or certificate layout verification failed",
+                ),
+            );
         }
         candidate.capability.consumer = ConsumerCapability::evaluate(
             candidate.capability.consumer.key.clone(),
@@ -232,15 +235,10 @@ impl ProbeDetector for RustlsProbeDetector {
 
 impl ExecutablePatternRegistration for RustlsProbeDetector {
     fn register_executable_patterns(&self, context: &ProbeContext<'_>) {
-        if self
-            .static_pattern
-            .outlined_profile(context.probe.image)
-            .is_none()
-        {
+        if Self::requires_native(context) {
+            OutlinedRustlsProfile::register(context.probe.image);
             super::RustlsConnectionLayout::register(context.probe.image);
-            if Self::requires_native(context) {
-                self.handshake.register(context.probe.image);
-            }
+            self.handshake.register(context.probe.image);
         }
         self.static_pattern.register_executable_patterns(context);
     }

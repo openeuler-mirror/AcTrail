@@ -464,7 +464,7 @@
 | `network_control.reusable_cache_max_entries` | `uint32` | `4096` | 否 | network_control | 可复用裁决缓存的条目数量上限；[声明](../../../crates/core/config/src/daemon/operator/document/network.rs#L14) |
 | `network_control.alert_window_ms` | `uint32` | `60000` | 否 | network_control | seccomp 网络拒绝告警聚合窗口，毫秒，须大于 0；[声明](../../../crates/core/config/src/daemon/operator/document/network.rs#L15) |
 | `network_control.alert_max_groups` | `uint32` | `256` | 否 | network_control | 每窗口跨 trace 新准入的网络规则与决策来源分组上限，须大于 0；[声明](../../../crates/core/config/src/daemon/operator/document/network.rs#L16) |
-| `supervision.startup_wait_ms` | `uint64` | `30000` | 否 | supervision | CLI 等待 daemon 启动的时间上限，毫秒；[声明](../../../crates/core/config/src/daemon/operator/document/app.rs#L235) |
+| `supervision.startup_wait_ms` | `uint64` | `90000` | 否 | supervision | CLI 等待 daemon 启动的时间上限，毫秒；[声明](../../../crates/core/config/src/daemon/operator/document/app.rs#L235) |
 | `supervision.shutdown_wait_ms` | `uint64` | `160100` | 否 | supervision | CLI 等待 daemon 关闭的时间上限，毫秒；不得小于各项停机排空预算之和，启用 checkpoint 时包括 `checkpoint.runtime.shutdown_drain_timeout_ms`；[声明](../../../crates/core/config/src/daemon/operator/document/app.rs#L236) |
 | `supervision.poll_interval_ms` | `uint64` | `100` | 否 | supervision | 轮询间隔，毫秒；[声明](../../../crates/core/config/src/daemon/operator/document/app.rs#L237) |
 | `resource_profiling.enabled` | `bool` | `true` | 否 | resource_profiling | 总开关；关闭时不启动任何资源采集任务；[声明](../../../crates/core/resource_profiling/src/config/resource_profiling_config.rs) |

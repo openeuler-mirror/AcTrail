@@ -235,6 +235,6 @@ Web 提供本地分析与插件管理，部署范围为可信网络。
 
 | 字段 | 当前默认值 | 含义 |
 | --- | --- | --- |
-| `startup_wait_ms` | `30000` | `start/restart` 等待 PID 与 control socket ready 的总预算 |
+| `startup_wait_ms` | `90000` | `start/restart` 等待 PID 与 control socket ready 的总预算 |
 | `shutdown_wait_ms` | `160100` | supervising CLI 等待进程退出的预算；不得小于各项停机排空预算之和，启用 checkpoint 时包括 `checkpoint.runtime.shutdown_drain_timeout_ms` |
 | `poll_interval_ms` | `100` | supervision 状态轮询间隔 |
