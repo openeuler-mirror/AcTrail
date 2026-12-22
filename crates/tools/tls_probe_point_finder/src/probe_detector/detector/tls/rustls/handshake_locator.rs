@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::elf::ElfImage;
 use crate::probe_detector::contract::detector::DetectorConfigError;
 use analysis::FunctionAnalysis;
-use frames::FunctionLookup;
+pub(super) use frames::FunctionLookup;
 use limits::Limits;
 use patterns::CandidatePatterns;
 

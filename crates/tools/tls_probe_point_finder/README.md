@@ -135,14 +135,11 @@ The independent x86_64 `common-state-pair-28-36-stack72` candidate supports the 
 
 The verified entry virtual addresses and ELF file offsets are both `0x289d6f0` outbound and `0x289b2d0` inbound. Both functions receive the same CommonState pointer in `rdi` and their payload object in `rsi`; the outbound function returns the accepted plaintext length in `rax`. Outbound Single chunks use `[0, pointer, length]`, Multiple chunks use `[chunks, count, start, end]`, and inbound borrowed Payload uses `[-1, pointer, length]`. These layouts use the existing Rustls collector ABI. The x86_64 candidate uses CommonState pointer connection identity. Source paths, caller locations, function bodies, ELF unwind boundaries, and unique `pattern` results establish these entries; Rustls and tokio-rustls version numbers identify separate crates.
 
-The x86_64 `common-state-pair-40-31` candidate supports two builds of the stripped xiaoO `0.3.0-1.oe2403sp5` RPM, both embedding Rustls 0.23.43. Pattern registration and matching require either GNU Build ID `fb0bea668054b337d223d7de2a77ff57ab67b665` or `691033ae0a8c6d4498ec936ee2f943aef3c615b9`. Each signature must match a unique executable entry.
+The x86_64 `common-state-pair-40-31` candidate and the two outlined aarch64 candidates below identify the Rustls 0.23.43 layouts observed in stripped xiaoO RPMs. All three accept an unfamiliar or absent GNU Build ID. The ELF identity remains available for diagnostics and caching. The candidate names retain their historical signature lengths for compatibility.
 
-| Rustls function | ELF file offset | Signature length |
-| --- | --- | --- |
-| `CommonState::buffer_plaintext` | `0x253b140` | 40 bytes |
-| `CommonState::take_received_plaintext` | `0x2538ae0` | 31 bytes |
+Each plaintext entry must have one unique match in executable code. The finder checks the entry and helper boundaries against `.eh_frame_hdr` and `.eh_frame`. It resolves relative calls in the target ELF and checks the outbound four-word chunk copy, the inbound three-word payload copy, the borrowed payload tag and the CommonState field accesses. Missing unwind information, ambiguous entries or incompatible layouts reject these candidates.
 
-ELF unwind ranges, callers and function bodies establish both entries. Their virtual addresses equal the file offsets in this PIE. Both functions receive CommonState in `rdi` and the payload in `rsi`. The outbound point returns the accepted length in `rax`. The pair uses the existing CommonState connection identity and Rustls `bpf-copy` capture.
+In the x86_64 xiaoO `0.3.0-1.oe2403sp5` samples, the finder locates `buffer_plaintext` at file offset `0x253b140` and `take_received_plaintext` at `0x2538ae0`. It scans 19 and 31 bytes respectively, then follows the `call rel32` instructions and the RIP-relative reference to the payload converter. Both functions receive CommonState in `rdi` and the payload in `rsi`. The outbound point returns the accepted length in `rax`. The collector uses the CommonState pointer as the connection identity.
 
 Rustls stripped aarch64 probing uses these documented entry patterns, collected from stripped `xiaoo`/`xiaoo-tui` aarch64 rustls 0.23.40 ThinLTO release binaries and verified with `pattern` as unique in both binaries:
 
@@ -166,16 +163,13 @@ The independent `common-state-pair-52-64-stack160` candidate supports the stripp
 
 Connection identity augmentation also validates certificate ownership through the inline or called destructor shapes documented in `src/probe_detector/detector/tls/rustls/handshake_locator/README.md`. Rebuild both the finder and the daemon after adding a candidate. Restart the daemon to clear cached unavailable plans before retrying the same executable.
 
-For aarch64 xiaoO RPMs with outlined Rustls 0.23.43 functions, the ELF GNU Build ID selects the signatures and connection layout together. The addresses below are also the file offsets in these PIE executables.
+The aarch64 outlined candidates distinguish the 96-byte and 80-byte outbound stack frames observed in xiaoO 0.2.3 and 0.3.0. The finder resolves each `BL` displacement in the image. The following offsets illustrate how the same layout can move between builds.
 
-| xiaoO RPM | GNU Build ID | `buffer_plaintext` | `take_received_plaintext` | `start_outgoing_traffic` |
+| xiaoO | Detector path suffix | `buffer_plaintext` | `take_received_plaintext` | `start_outgoing_traffic` |
 | --- | --- | --- | --- | --- |
-| `0.2.3-1.oe2403sp5` | `bcf409a1125acd7aad8f2f122b272af8df9f4fbb` | `0x1fdcc48` | `0x1fdb404` | `0x1fdb328` |
-| `0.3.0-1.oe2403sp5` | `147091c32e19f4e50043d1f74c3b704e73c4a212` | `0x1dc4dd0` | `0x1dc32e4` | `0x1dc3228` |
-| `0.3.0-1.oe2403sp5` | `d42af52f09979b216cef3ab3d5af775044cbdd8f` | `0x1d5db08` | `0x1d5c090` | `0x1d5bfd4` |
+| 0.2.3 | `common-state-pair-outlined-84-52` | `0x1fdcc48` | `0x1fdb404` | `0x1fdb328` |
+| 0.2.3 | `common-state-pair-outlined-84-52` | `0x1fe5e78` | `0x1fe4268` | `0x1fe418c` |
+| 0.3.0 | `common-state-pair-outlined-72-48` | `0x1d5db08` | `0x1d5c090` | `0x1d5bfd4` |
+| 0.3.0 | `common-state-pair-outlined-72-48` | `0x1d7ab3c` | `0x1d790c4` | `0x1d79008` |
 
-The two 0.3.0 builds use different relative `BL` displacements at byte offset 24 in the outbound signature and 36 in the inbound signature. The finder scans only the exact pair selected by the Build ID.
-
-In `detect` output, the detector path ends in `common-state-pair-outlined-84-52` for xiaoO 0.2.3 and `common-state-pair-outlined-72-48` for 0.3.0. The numbers give the outbound and inbound signature lengths in bytes. The `verified_runtime` field identifies the Rustls version and xiaoO RPM release.
-
-Both plaintext entry signatures must match uniquely at the listed addresses. Each takes `CommonState` in `x0` and the payload in `x1`. `buffer_plaintext` returns the accepted length in `x0`. The direct capture plan also verifies the handshake entry and its caller, plus the certificate chain assignment and destruction at `CommonState + 0x2f0`. The collector uses the certificate chain allocation to associate both directions with the handshake generation.
+Both plaintext functions receive CommonState in `x0` and the payload in `x1`. The outbound function returns the accepted length in `x0`. For native connection tracking, the caller must set the receive flag at offset 823 and call the unique handshake entry that sets the send flag at offset 822. The certificate assignment and destructor must call the same drop helper for the chain at `CommonState + 0x2f0`. The finder follows the normal assignment branch to distinguish it from unwind cleanup. The collector uses the certificate chain allocation to associate both directions with the handshake generation.

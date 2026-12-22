@@ -7,11 +7,14 @@ use crate::probe_detector::contract::detection::{
     DetectionEvidence, DetectionOutcome, EvidenceFact, EvidenceLocation, PatternEvidence,
     ProbeContext,
 };
-use crate::probe_detector::contract::detector::DetectorConfigError;
 use crate::probe_detector::contract::identity::{DetectorId, DetectorPath};
 use crate::probe_detector::detector::tls::candidate::TlsProbeCandidateFactory;
 use crate::probe_detector::detector::tls::rustls::RUNTIME_SYMBOLS;
-use crate::{BinaryIdentity, ToolError, ToolResult};
+use crate::{ToolError, ToolResult};
+
+// The scan identifies two unique executable seeds. Relocatable layouts must
+// additionally prove the entry ABI and call targets before emitting a plan.
+type LayoutCheck = fn(&ElfImage, u64, u64) -> Option<()>;
 
 pub(crate) struct StaticPatternSpec {
     pub(crate) pattern_id: &'static str,
@@ -25,7 +28,7 @@ pub(crate) struct PatternPairProbeDetector {
     arch_label: &'static str,
     patterns: [StaticPatternSpec; 2],
     verified_targets: Vec<VerifiedTarget>,
-    required_identities: Vec<BinaryIdentity>,
+    layout_check: Option<LayoutCheck>,
 }
 
 pub(crate) struct StaticPatternDetection {
@@ -76,36 +79,16 @@ impl PatternPairProbeDetector {
             arch_label,
             patterns,
             verified_targets,
-            required_identities: Vec::new(),
+            layout_check: None,
         }
     }
 
-    pub(in crate::probe_detector::detector::tls::rustls) fn require_verified_identity(
-        mut self,
-    ) -> Result<Self, DetectorConfigError> {
-        self.required_identities = self
-            .verified_targets
-            .iter()
-            .map(|target| target.identity.clone())
-            .collect::<Option<Vec<_>>>()
-            .filter(|identities| !identities.is_empty())
-            .ok_or_else(|| {
-                DetectorConfigError::new(format!(
-                    "{} requires at least one verified target and an identity for every target",
-                    self.candidate_id
-                ))
-            })?;
-        Ok(self)
-    }
-
-    pub(super) fn accepts_identity(&self, identity: &BinaryIdentity) -> bool {
-        self.required_identities.is_empty() || self.required_identities.contains(identity)
+    pub(crate) fn with_layout_check(mut self, check: LayoutCheck) -> Self {
+        self.layout_check = Some(check);
+        self
     }
 
     pub(crate) fn register_executable_patterns(&self, image: &ElfImage) {
-        if !self.accepts_identity(image.identity()) {
-            return;
-        }
         for pattern in &self.patterns {
             image.register_pattern_scan(pattern.bytes);
         }
@@ -128,12 +111,6 @@ impl PatternPairProbeDetector {
                     .rejected("Rustls static-pattern candidate excluded by context"),
             );
         }
-        if !self.accepts_identity(context.probe.image.identity()) {
-            return DetectionOutcome::Inapplicable(
-                DetectionEvidence::new(self.path.clone(), context.target.architecture.clone())
-                    .rejected("ELF identity does not match the verified Rustls build"),
-            );
-        }
         let detection = match self.detect(context.probe.image, match_limit) {
             Ok(detection) => detection,
             Err(error) => {
@@ -151,7 +128,6 @@ impl PatternPairProbeDetector {
         for verified in &detection.verified_targets {
             let identity_status = match &verified.identity {
                 Some(identity) if identity == context.probe.image.identity() => "exact-match",
-                Some(_) if !self.required_identities.is_empty() => continue,
                 Some(_) => "different-binary",
                 None => "not-recorded",
             };
@@ -240,6 +216,13 @@ impl PatternPairProbeDetector {
             })
             .collect::<ToolResult<Vec<_>>>()?;
         let offsets = Self::offsets_with_addresses(image, &required_offsets)?;
+        if let Some(check) = self.layout_check {
+            let [buffer, take] = offsets.as_slice() else {
+                return Err(ToolError::new("incomplete Rustls plaintext pair"));
+            };
+            check(image, buffer.virtual_address, take.virtual_address)
+                .ok_or_else(|| ToolError::new("Rustls plaintext layout verification failed"))?;
+        }
         Ok(StaticPatternDetection {
             arch_label: self.arch_label,
             candidate_id: self.candidate_id,
