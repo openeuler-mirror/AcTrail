@@ -393,26 +393,72 @@ fn compute_signature(
 }
 
 fn config_hash(config: &FsmConfig) -> u64 {
-    let mut hash = fnv1a_bytes(config.granularity.as_str().as_bytes());
-    for pattern in &config.include_kinds {
-        hash = combine_hash(hash, fnv1a_bytes(pattern.as_bytes()));
+    let mut encoded = Vec::new();
+    push_hash_bytes(&mut encoded, b"actrail.behavior_analysis.config.v1");
+    push_hash_str_field(&mut encoded, b"granularity", config.granularity.as_str());
+    push_hash_list_field(&mut encoded, b"include_kinds", &config.include_kinds);
+    push_hash_list_field(&mut encoded, b"exclude_kinds", &config.exclude_kinds);
+    push_hash_list_field(
+        &mut encoded,
+        b"exclude_categories",
+        &config.exclude_categories,
+    );
+    push_hash_bool_field(&mut encoded, b"filter_rare", config.filter_rare);
+    push_hash_bool_field(
+        &mut encoded,
+        b"drop_exec_failures",
+        config.drop_exec_failures,
+    );
+    push_hash_u64_field(
+        &mut encoded,
+        b"max_symbol_chars",
+        config.max_symbol_chars as u64,
+    );
+    push_hash_list_field(&mut encoded, b"trace_names", &config.trace_names);
+    push_hash_bool_field(
+        &mut encoded,
+        b"include_active_traces",
+        config.include_active_traces,
+    );
+    push_hash_u64_field(
+        &mut encoded,
+        b"metrics_sample_traces",
+        config.metrics_sample_traces as u64,
+    );
+    push_hash_str_field(
+        &mut encoded,
+        b"rebuild_policy",
+        config.rebuild_policy.as_str(),
+    );
+    fnv1a_bytes(&encoded)
+}
+
+fn push_hash_bytes(buffer: &mut Vec<u8>, bytes: &[u8]) {
+    buffer.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+    buffer.extend_from_slice(bytes);
+}
+
+fn push_hash_str_field(buffer: &mut Vec<u8>, name: &[u8], value: &str) {
+    push_hash_bytes(buffer, name);
+    push_hash_bytes(buffer, value.as_bytes());
+}
+
+fn push_hash_list_field(buffer: &mut Vec<u8>, name: &[u8], values: &[String]) {
+    push_hash_bytes(buffer, name);
+    buffer.extend_from_slice(&(values.len() as u64).to_le_bytes());
+    for value in values {
+        push_hash_bytes(buffer, value.as_bytes());
     }
-    for pattern in &config.exclude_kinds {
-        hash = combine_hash(hash, fnv1a_bytes(pattern.as_bytes()));
-    }
-    for pattern in &config.exclude_categories {
-        hash = combine_hash(hash, fnv1a_bytes(pattern.as_bytes()));
-    }
-    hash = combine_hash(hash, if config.filter_rare { 1 } else { 0 });
-    hash = combine_hash(hash, if config.drop_exec_failures { 1 } else { 0 });
-    hash = combine_hash(hash, config.max_symbol_chars as u64);
-    for name in &config.trace_names {
-        hash = combine_hash(hash, fnv1a_bytes(name.as_bytes()));
-    }
-    hash = combine_hash(hash, if config.include_active_traces { 1 } else { 0 });
-    hash = combine_hash(hash, config.metrics_sample_traces as u64);
-    hash = combine_hash(hash, fnv1a_bytes(config.rebuild_policy.as_str().as_bytes()));
-    hash
+}
+
+fn push_hash_bool_field(buffer: &mut Vec<u8>, name: &[u8], value: bool) {
+    push_hash_bytes(buffer, name);
+    buffer.push(u8::from(value));
+}
+
+fn push_hash_u64_field(buffer: &mut Vec<u8>, name: &[u8], value: u64) {
+    push_hash_bytes(buffer, name);
+    buffer.extend_from_slice(&value.to_le_bytes());
 }
 
 fn compute_stats(
