@@ -59,6 +59,108 @@ fn timeout_wrapper_is_unwrapped() {
 }
 
 #[test]
+fn command_token_skips_wrapper_value_options() {
+    assert_eq!(
+        first_command_token("env -u FOO python3 script.py").as_deref(),
+        Some("python3")
+    );
+    assert_eq!(
+        first_command_token("env --unset FOO git status").as_deref(),
+        Some("git")
+    );
+    assert_eq!(
+        first_command_token("env -C /tmp git status").as_deref(),
+        Some("git")
+    );
+    assert_eq!(
+        first_command_token("env --unset=FOO git status").as_deref(),
+        Some("git")
+    );
+    assert_eq!(
+        first_command_token("env FOO=bar git status").as_deref(),
+        Some("git")
+    );
+    assert_eq!(
+        first_command_token("stdbuf -o L python3 -m pytest").as_deref(),
+        Some("python3")
+    );
+    assert_eq!(
+        first_command_token("ionice -c 2 -n 7 git status").as_deref(),
+        Some("git")
+    );
+    assert_eq!(
+        first_command_token("exec -a agent git status").as_deref(),
+        Some("git")
+    );
+    assert_eq!(
+        first_command_token("sudo -g wheel git status").as_deref(),
+        Some("git")
+    );
+    assert_eq!(
+        first_command_token("sudo -D /tmp git status").as_deref(),
+        Some("git")
+    );
+    assert_eq!(
+        first_command_token("sudo -R /srv git status").as_deref(),
+        Some("git")
+    );
+    assert_eq!(
+        first_command_token("sudo -U nobody git status").as_deref(),
+        Some("git")
+    );
+    assert_eq!(
+        first_command_token("sudo --user root git status").as_deref(),
+        Some("git")
+    );
+    assert_eq!(
+        first_command_token("ionice -u 1000 -P 123 git status").as_deref(),
+        Some("git")
+    );
+    assert_eq!(
+        first_command_token("time -f %e git status").as_deref(),
+        Some("git")
+    );
+    assert_eq!(
+        first_command_token("env -- git status").as_deref(),
+        Some("git")
+    );
+    assert_eq!(
+        first_command_token("sudo -- git status").as_deref(),
+        Some("git")
+    );
+    assert_eq!(
+        first_command_token("stdbuf -- python3 -m pytest").as_deref(),
+        Some("python3")
+    );
+    assert_eq!(
+        first_command_token("exec -- git status").as_deref(),
+        Some("git")
+    );
+    assert_eq!(first_command_token(""), None);
+    assert_eq!(first_command_token("env"), None);
+    assert_eq!(first_command_token("env -u"), None);
+    assert_eq!(first_command_token("env -u FOO"), None);
+    assert_eq!(first_command_token("stdbuf -o L"), None);
+    assert_eq!(
+        first_command_token("env -u FOO python3 脚本.py").as_deref(),
+        Some("python3")
+    );
+    assert_eq!(
+        first_command_token("env -u 变量 git status").as_deref(),
+        Some("git")
+    );
+
+    let extractor = ActivityExtractor::new(ModelOptions::default());
+    assert_eq!(
+        extractor.symbol(&action(
+            SemanticActionKind::CommandInvocation,
+            "env -u FOO git status"
+        )),
+        "cmd:vcs"
+    );
+}
+
+#[test]
 fn failed_exec_is_dropped() {
     let extractor = ActivityExtractor::new(ModelOptions::default());
     let mut failed = action(
