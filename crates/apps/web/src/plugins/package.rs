@@ -285,7 +285,8 @@ impl InstalledPackage {
             )
         })?;
         Self::validate_manifest_assets(&self.package_path, &manifest)?;
-        let plugin_config_path = Self::resolve_plugin_config(&manifest_path, &manifest)?;
+        let plugin_config_path =
+            Self::resolve_plugin_config(&self.package_path, &manifest_path, &manifest)?;
         let (automatic_host_grants, parameterized_host_grants, activation_issue) =
             Self::classify_grants(&manifest);
         self.manifest_path = Some(manifest_path);
@@ -403,6 +404,7 @@ impl InstalledPackage {
     }
 
     fn resolve_plugin_config(
+        package_path: &Path,
         manifest_path: &Path,
         manifest: &PluginManifest,
     ) -> Result<Option<PathBuf>, String> {
@@ -427,12 +429,20 @@ impl InstalledPackage {
         let path = manifest_path
             .with_file_name(format!("{name}.config.{}", manifest.plugin_config.format));
         if path.is_file() {
-            return fs::canonicalize(&path).map(Some).map_err(|error| {
+            let resolved = fs::canonicalize(&path).map_err(|error| {
                 format!(
                     "canonicalize plugin config {} failed: {error}",
                     path.display()
                 )
-            });
+            })?;
+            if !resolved.starts_with(package_path) {
+                return Err(format!(
+                    "plugin config {} escapes package {}",
+                    resolved.display(),
+                    package_path.display()
+                ));
+            }
+            return Ok(Some(resolved));
         }
         if manifest.plugin_config.required {
             return Err(format!(
@@ -479,3 +489,7 @@ impl InstalledPackage {
         self.issue.is_none() && self.manifest_path.is_some() && self.plugin_id.is_some()
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/unit/crates/apps/web/plugins/package/tests.rs"]
+mod tests;
