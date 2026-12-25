@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from ..constants import CASE_CONSTANTS
 
+import re
 import time
 from dataclasses import dataclass
 
@@ -61,7 +62,7 @@ class GuestSystemSandboxObserver:
                 )
             )
 
-    def connect(self, vm: KataTestContainer) -> None:
+    def connect(self, vm: KataTestContainer) -> int:
         deadline = time.monotonic() + self.config.ready_timeout_seconds
         last_diagnostic = "no connection attempt completed"
         while True:
@@ -86,14 +87,15 @@ class GuestSystemSandboxObserver:
             )
             output = result.stdout + result.stderr
             if result.returncode == 0:
-                if "actrail-sb connected sb_id=" not in output:
+                match = re.search(r"\bactrail-sb connected sb_id=([1-9][0-9]*)\b", output)
+                if not match:
                     raise RuntimeError(
                         self.config.IDENTITY.failure(
                             "Guest system sandbox observer connect omitted "
                             "handshake evidence"
                         )
                     )
-                return
+                return int(match[1])
             last_diagnostic = result.diagnostic or f"exit={result.returncode}"
             remaining = deadline - time.monotonic()
             if remaining <= 0:

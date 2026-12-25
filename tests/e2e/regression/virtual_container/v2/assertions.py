@@ -12,6 +12,7 @@ class TraceView:
     name: str
     state: str
     health: str
+    trace_id_raw: int | None = None
 
 
 @dataclass(frozen=True)
@@ -20,7 +21,11 @@ class SummaryCounts:
     network_events: int
 
 
-def find_clean_trace(viewer_json: str, title: str) -> TraceView:
+class PeerTraceError(RuntimeError):
+    """A trace belonging to another guest appeared in the local store."""
+
+
+def find_clean_trace(viewer_json: str, title: str, *, peer_title: str | None = None) -> TraceView:
     try:
         document = json.loads(viewer_json)
     except json.JSONDecodeError as error:
@@ -28,6 +33,10 @@ def find_clean_trace(viewer_json: str, title: str) -> TraceView:
     traces = _object(document, "viewer output").get("traces")
     if not isinstance(traces, list):
         raise RuntimeError("viewer trace JSON must contain a traces array")
+    if peer_title is not None and any(
+        isinstance(item, dict) and item.get("name") == peer_title for item in traces
+    ):
+        raise PeerTraceError(f"viewer returned peer trace: {peer_title}")
     matches = [
         _trace_view(item)
         for item in traces
@@ -78,7 +87,10 @@ def _trace_view(value: dict[str, Any]) -> TraceView:
         if not isinstance(field, str) or not field:
             raise RuntimeError(f"viewer trace JSON has invalid {name}")
         fields[name] = field
-    return TraceView(**fields)
+    raw = value.get("trace_id_raw")
+    if raw is not None and (type(raw) is not int or not 0 < raw < 2**64):
+        raise RuntimeError("viewer trace JSON has invalid trace_id_raw")
+    return TraceView(**fields, trace_id_raw=raw)
 
 
 def _object(value: Any, name: str) -> dict[str, Any]:
@@ -92,3 +104,14 @@ def _integer_field(output: str, name: str) -> int:
     if match is None:
         raise RuntimeError(f"trace summary omitted numeric {name}")
     return int(match.group(1))
+
+
+def require_file_action(actions: list[dict[str, Any]], trace_id: str, path: str) -> None:
+    if not any(
+        action.get("trace_id") == trace_id
+        and action.get("kind") in ("file.modify", "file.write")
+        and action.get("status") == "success"
+        and action.get("attributes", {}).get("file.path") == path
+        for action in actions
+    ):
+        raise RuntimeError(f"trace lacks a successful file action for {path}")

@@ -14,10 +14,6 @@ class CloudHypervisorExecutionIsolationConfig(KataExecutionIsolationConfig):
         "EXECUTION_ISOLATION_CLOUD_HYPERVISOR_E2E_"
     )
     BACKEND: ClassVar[str] = "cloud-hypervisor"
-    VMM_COMMAND: ClassVar[str] = "cloud-hypervisor"
-    PROFILE_RUNTIME_CONFIG: ClassVar[str] = (
-        "VIRTUAL_CONTAINER_E2E_CLOUD_HYPERVISOR_DATA_CONFIG"
-    )
     DEFAULT_VM_ROOT: ClassVar[str] = CASE_CONSTANTS.vm_root
     SUPPORTED_ARCHITECTURES: ClassVar[frozenset[str]] = frozenset(
         {"aarch64", "x86_64"}

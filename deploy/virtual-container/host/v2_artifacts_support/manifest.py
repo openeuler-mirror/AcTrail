@@ -7,11 +7,11 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, ClassVar, TypeVar
 
 from .checksums import sha256_file
-from .containerd_image import firecracker_workload_reference
-from .model import RELEASE_FILES
+from .metadata import cache_key_for
+from .model import EXPECTED_KATA_VERSION, GUEST_RELEASE_FILES, release_files_for
 from .runtime_config import (
     REQUIRED_EBPF_KERNEL_CONFIG,
     discover_kernel_config,
@@ -23,19 +23,15 @@ from .runtime_config import (
 _MANIFEST_LINE = re.compile(r"^([0-9a-fA-F]{64})[ \t]+(.+)$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _EGRESS_MODES = {"network", "vsock-bridge"}
-_FIRECRACKER_XIAOO_PATH = "/opt/actrail-execution/xiaoo-real"
-# Release files copied into the guest bundle; the gateway stays on the host.
-GUEST_RELEASE_FILES = {
-    key: filename
-    for key, filename in RELEASE_FILES.items()
-    if filename != "actrail-vsock-gateway"
-}
+_Artifact = TypeVar("_Artifact", bound="RuntimeArtifacts")
 
 
 @dataclass(frozen=True)
-class DeploymentArtifacts:
-    """Validated content-addressed inputs for the Kata V2 acceptance tests."""
+class RuntimeArtifacts:
+    """Launch assets validated before publication or cache reuse."""
 
+    runtime_only: ClassVar[bool] = True
+    manifest_format: ClassVar[int] = 2
     manifest: Path
     cache_key: str
     source_commit: str
@@ -44,50 +40,53 @@ class DeploymentArtifacts:
     egress_mode: str
     otel_export_enabled: bool
     sandbox_observer_enabled: bool
-    guest_bundle: Path
-    host_bundle: Path
-    workload_bundle: Path
-    base_image: Path
+    workload_bundle: Path | None
     data_image: Path
-    base_config: Path
     data_config: Path
     workload_image: str
     workload_image_archive: Path | None
     workload_image_archive_sha256: str | None
-    preinstalled_xiaoo_path: str | None
-    preinstalled_xiaoo_sha256: str | None
-    xiaoo: Path | None
+
+    @classmethod
+    def read_manifest(cls, manifest: Path) -> dict[str, Any]:
+        """Only known package types and formats are eligible for reuse or repair."""
+        document = _read_json_object(manifest, "artifact manifest")
+        if document.get("format") != cls.manifest_format:
+            raise RuntimeError(f"artifact manifest format must be {cls.manifest_format}")
+        if document.get("runtime_only") is not cls.runtime_only:
+            raise RuntimeError("runtime-only packages and full V2 test artifacts are not interchangeable")
+        return document
 
     @classmethod
     def load(
-        cls,
+        cls: type[_Artifact],
         manifest: Path,
         *,
-        bin_dir: Path,
+        bin_dir: Path | None,
         expected_backend: str,
         expected_runtime: str,
-        require_xiaoo: bool = False,
-        require_preinstalled_xiaoo: bool = False,
-        require_sandbox_observer: bool = False,
-    ) -> DeploymentArtifacts:
+        destination: Path | None = None,
+        **requirements: bool,
+    ) -> _Artifact:
         if not manifest.is_absolute():
             raise ValueError(f"artifact manifest path must be absolute: {manifest}")
+        if manifest.is_symlink() or manifest.parent.is_symlink():
+            raise RuntimeError(f"artifact manifest or directory is a symlink: {manifest}")
         try:
             manifest = manifest.resolve(strict=True)
         except OSError as error:
             raise RuntimeError(f"artifact manifest is missing: {manifest}") from error
         if not manifest.is_file():
             raise RuntimeError(f"artifact manifest is not a file: {manifest}")
-        root = manifest.parent.resolve()
-        document = _read_json_object(manifest, "artifact manifest")
-        if document.get("format") != 2:
-            raise RuntimeError("artifact manifest format must be 2")
-
+        root = manifest.parent
+        # During repair the checked configuration already names the final disk.
+        target = destination or root
+        document = cls.read_manifest(manifest)
         cache_key = _required_sha256(document, "cache_key")
-        if root.name != cache_key:
+        if target.name != cache_key:
             raise RuntimeError(
                 "artifact digest directory does not match manifest cache_key: "
-                f"directory={root.name} cache_key={cache_key}"
+                f"directory={target.name} cache_key={cache_key}"
             )
         source_commit = _required_string(document, "source_commit")
         backend = _required_string(document, "backend")
@@ -115,10 +114,6 @@ class DeploymentArtifacts:
             raise RuntimeError(
                 "artifact manifest sandbox_observer_enabled must be boolean"
             )
-        if require_sandbox_observer and not sandbox_observer_enabled:
-            raise RuntimeError(
-                "artifact does not contain the Guest system sandbox observer"
-            )
         if backend != expected_backend:
             raise RuntimeError(
                 "artifact backend mismatch: "
@@ -131,165 +126,93 @@ class DeploymentArtifacts:
             )
 
         release = _required_object(document, "release")
-        for digest_name, filename in RELEASE_FILES.items():
+        configs = _required_object(document, "runtime_configs")
+        release_files = release_files_for(observer=sandbox_observer_enabled, base="base" in configs)
+        recorded = _required_object(_required_object(document, "inputs"), "files")
+        for digest_name, filename in release_files.items():
             expected = _required_sha256(release, digest_name)
-            verify_file_digest(
-                bin_dir / filename,
-                expected,
-                f"current release {filename}",
-            )
+            if expected != recorded.get(f"release.{digest_name}"):
+                raise RuntimeError(f"release digest differs from artifact input: {filename}")
+            if bin_dir is not None:
+                verify_file_digest(bin_dir / filename, expected, f"current release {filename}")
 
-        guest = _required_object(document, "guest_bundle")
-        guest_bundle = _artifact_path(
-            root,
-            _required_string(guest, "path"),
-            kind="directory",
-        )
-        guest_manifest = guest_bundle / "MANIFEST.sha256"
-        verify_file_digest(
-            guest_manifest,
-            _required_sha256(guest, "manifest_sha256"),
-            "guest bundle manifest",
-        )
-        verify_directory_manifest(guest_bundle, guest_manifest)
-        for digest_name, filename in GUEST_RELEASE_FILES.items():
+        workload_bundle = None
+        if backend != "firecracker":
+            workload = _required_object(document, "workload_bundle")
+            workload_bundle = _verified_bundle(root, workload, "workload")
+            _validate_workload_clients(workload_bundle, release, document["inputs"])
+            workload_actrailctl = workload_bundle / "bin/actrailctl"
+            workload_actrailctl_sha256 = _required_sha256(
+                workload,
+                "actrailctl_sha256",
+            )
             verify_file_digest(
-                guest_bundle / filename,
-                _required_sha256(release, digest_name),
-                f"guest bundle {filename}",
+                workload_actrailctl,
+                workload_actrailctl_sha256,
+                "workload bundle actrailctl",
             )
-        guest_sb = guest_bundle / "actrail-sb"
-        if not guest_sb.stat().st_mode & 0o111:
-            raise RuntimeError(f"Guest actrail-sb is not executable: {guest_sb}")
-
-        host = _required_object(document, "host_bundle")
-        host_bundle = _artifact_path(
-            root,
-            _required_string(host, "path"),
-            kind="directory",
-        )
-        host_manifest = host_bundle / "MANIFEST.sha256"
-        verify_file_digest(
-            host_manifest,
-            _required_sha256(host, "manifest_sha256"),
-            "host bundle manifest",
-        )
-        verify_directory_manifest(host_bundle, host_manifest)
-        gateway = host_bundle / "actrail-vsock-gateway"
-        gateway_sha256 = _required_sha256(host, "gateway_sha256")
-        verify_file_digest(gateway, gateway_sha256, "host bundle gateway")
-        if gateway_sha256 != _required_sha256(
-            release,
-            "actrail_vsock_gateway_sha256",
-        ):
-            raise RuntimeError(
-                "host bundle gateway does not match the current release"
-            )
-        if not gateway.stat().st_mode & 0o111:
-            raise RuntimeError(f"host bundle gateway is not executable: {gateway}")
-        plugin_directory = host_bundle / "sandbox-resource-alert"
-        for field, name in (
-            (
-                "sandbox_resource_alert_manifest_sha256",
-                "sandbox-resource-alert.plugin.toml",
-            ),
-            (
-                "sandbox_resource_alert_config_sha256",
-                "sandbox-resource-alert.config.json",
-            ),
-            (
-                "sandbox_resource_alert_schema_sha256",
-                "sandbox-resource-alert.config.v1.schema.json",
-            ),
-        ):
-            verify_file_digest(
-                plugin_directory / name,
-                _required_sha256(host, field),
-                f"host bundle sandbox resource alert {name}",
-            )
-
-        workload = _required_object(document, "workload_bundle")
-        workload_bundle = _artifact_path(
-            root,
-            _required_string(workload, "path"),
-            kind="directory",
-        )
-        workload_manifest = workload_bundle / "MANIFEST.sha256"
-        verify_file_digest(
-            workload_manifest,
-            _required_sha256(workload, "manifest_sha256"),
-            "workload bundle manifest",
-        )
-        verify_directory_manifest(workload_bundle, workload_manifest)
-        workload_actrailctl = workload_bundle / "bin/actrailctl"
-        workload_actrailctl_sha256 = _required_sha256(
-            workload,
-            "actrailctl_sha256",
-        )
-        verify_file_digest(
-            workload_actrailctl,
-            workload_actrailctl_sha256,
-            "workload bundle actrailctl",
-        )
-        if workload_actrailctl_sha256 != _required_sha256(
-            release,
-            "actrailctl_sha256",
-        ):
-            raise RuntimeError(
-                "workload bundle actrailctl does not match the current release"
-            )
+            if workload_actrailctl_sha256 != _required_sha256(
+                release,
+                "actrailctl_sha256",
+            ):
+                raise RuntimeError(
+                    "workload bundle actrailctl does not match the current release"
+                )
 
         images = _required_object(document, "images")
-        base_image = _artifact_path(
-            root,
-            _required_string(images, "base"),
-            kind="file",
-        )
-        data_image = _artifact_path(
-            root,
-            _required_string(images, "data"),
-            kind="file",
-        )
-        configs = _required_object(document, "runtime_configs")
-        base_config = _artifact_path(
-            root,
-            _required_string(configs, "base"),
-            kind="file",
-        )
-        data_config = _artifact_path(
-            root,
-            _required_string(configs, "data"),
-            kind="file",
-        )
         integrity = _required_object(document, "integrity")
-        for config in (base_config, data_config):
-            relative = config.relative_to(root).as_posix()
-            verify_file_digest(
-                config,
-                _required_sha256(integrity, relative),
-                f"runtime config {relative}",
-            )
+        profiles = ("base", "data") if "base" in configs else ("data",)
+        if cls.runtime_only and (profiles != ("data",) or backend == "firecracker" or sandbox_observer_enabled):
+            raise RuntimeError("invalid deployment package")
         inputs = _required_object(document, "inputs")
+        if inputs.get("runtime_only") is not cls.runtime_only or cache_key_for(inputs) != cache_key:
+            raise RuntimeError("manifest inputs do not match the artifact cache_key")
+        for key in ("backend", "runtime", "egress_mode", "vsock_port", "otel_attribute_mode", "seccomp_notify"):
+            if document.get(key) != inputs.get(key):
+                raise RuntimeError(f"manifest {key} differs from artifact inputs")
+        if (sandbox_observer_enabled is not inputs.get("sandbox_observer")
+                or otel_export_enabled != bool(inputs.get("otel_endpoint"))):
+            raise RuntimeError("manifest services differ from artifact inputs")
+        if inputs.get("profiles") != list(profiles) or set(images) != set(configs) or set(configs) != set(profiles):
+            raise RuntimeError("artifact roles do not match inputs")
+        image_paths = {
+            name: _artifact_path(root, _required_string(images, name), kind="file")
+            for name in profiles
+        }
+        config_paths = {
+            name: _artifact_path(root, _required_string(configs, name), kind="file")
+            for name in profiles
+        }
+        for config in config_paths.values():
+            relative = config.relative_to(root).as_posix()
+            verify_file_digest(config, _required_sha256(integrity, relative), f"runtime config {relative}")
+        for image in set(image_paths.values()):
+            relative = image.relative_to(root).as_posix()
+            verify_file_digest(image, _required_sha256(integrity, relative), f"guest image {relative}")
+        if cls.runtime_only and (
+            image_paths["data"] != root / "guest.img"
+            or config_paths["data"] != root / "configuration-data.toml"
+            or workload_bundle != root / "workload-bundle"
+        ):
+            raise RuntimeError("unexpected deployment package layout")
+        if inputs.get("kata_version") != EXPECTED_KATA_VERSION:
+            raise RuntimeError("artifact was prepared for an unverified Kata release")
         if inputs.get("format") != 1:
             raise RuntimeError("artifact manifest inputs format must be 1")
         input_files = _required_object(inputs, "files")
         input_paths = _required_object(inputs, "paths")
-        runtime_input_names = [
-            "hypervisor",
-            "base_kernel",
-            "data_kernel",
-        ]
+        runtime_input_names = ["hypervisor", *(f"{name}_kernel" for name in profiles)]
         if backend != "firecracker":
             runtime_input_names.append("virtiofsd")
         else:
             runtime_input_names.append("jailer")
-        if sandbox_observer_enabled:
+        if not cls.runtime_only:
             runtime_input_names.append("data_kernel_config")
         runtime_inputs = {
             name: _verified_external_input(input_files, input_paths, name)
             for name in runtime_input_names
         }
-        if sandbox_observer_enabled:
+        if "data_kernel_config" in runtime_inputs:
             data_kernel_config = runtime_inputs["data_kernel_config"]
             discovered_config = discover_kernel_config(
                 runtime_inputs["data_kernel"]
@@ -321,145 +244,29 @@ class DeploymentArtifacts:
                     "artifact sandbox observer data kernel config is missing "
                     f"required eBPF capabilities: {', '.join(missing)}"
                 )
-        _verify_runtime_config_assets(
-            base_config,
-            backend=backend,
-            profile="base",
-            expected_image=base_image,
-            expected_hypervisor=runtime_inputs["hypervisor"],
-            expected_kernel=runtime_inputs["base_kernel"],
-            expected_virtiofsd=runtime_inputs.get("virtiofsd"),
-            expected_jailer=runtime_inputs.get("jailer"),
-        )
-        _verify_runtime_config_assets(
-            data_config,
-            backend=backend,
-            profile="data",
-            expected_image=data_image,
-            expected_hypervisor=runtime_inputs["hypervisor"],
-            expected_kernel=runtime_inputs["data_kernel"],
-            expected_virtiofsd=runtime_inputs.get("virtiofsd"),
-            expected_jailer=runtime_inputs.get("jailer"),
-        )
-
+        for name in profiles:
+            _verify_runtime_config_assets(
+                config_paths[name],
+                backend=backend,
+                profile=name,
+                expected_image=target / image_paths[name].relative_to(root),
+                expected_hypervisor=runtime_inputs["hypervisor"],
+                expected_kernel=runtime_inputs[f"{name}_kernel"],
+                expected_virtiofsd=runtime_inputs.get("virtiofsd"),
+                expected_jailer=runtime_inputs.get("jailer"),
+            )
         workload_image_document = _required_object(document, "workload_image")
         workload_image = _required_string(workload_image_document, "reference")
-        archive_value = workload_image_document.get("archive")
-        archive_sha256_value = workload_image_document.get("archive_sha256")
-        if (archive_value is None) != (archive_sha256_value is None):
-            raise RuntimeError(
-                "artifact workload image archive path and digest must be declared "
-                "together"
-            )
-        workload_image_archive = None
-        workload_image_archive_sha256 = None
-        if archive_value is not None:
-            workload_image_archive = _artifact_path(
-                root,
-                _required_string(workload_image_document, "archive"),
-                kind="file",
-            )
-            workload_image_archive_sha256 = _required_sha256(
-                workload_image_document,
-                "archive_sha256",
-            )
-            verify_file_digest(
-                workload_image_archive,
-                workload_image_archive_sha256,
-                "workload image archive",
-            )
-
-        preinstalled_path_value = workload_image_document.get(
-            "preinstalled_xiaoo_path"
-        )
-        preinstalled_sha256_value = workload_image_document.get(
-            "preinstalled_xiaoo_sha256"
-        )
-        if (preinstalled_path_value is None) != (
-            preinstalled_sha256_value is None
-        ):
-            raise RuntimeError(
-                "artifact preinstalled xiaoO path and digest must be declared "
-                "together"
-            )
-        preinstalled_xiaoo_path = None
-        preinstalled_xiaoo_sha256 = None
-        if preinstalled_path_value is not None:
-            preinstalled_xiaoo_path = _required_string(
-                workload_image_document,
-                "preinstalled_xiaoo_path",
-            )
-            preinstalled_xiaoo_sha256 = _required_sha256(
-                workload_image_document,
-                "preinstalled_xiaoo_sha256",
-            )
-            if backend != "firecracker":
-                raise RuntimeError(
-                    "preinstalled xiaoO workload metadata is only valid for "
-                    "Firecracker artifacts"
-                )
-            if preinstalled_xiaoo_path != _FIRECRACKER_XIAOO_PATH:
-                raise RuntimeError(
-                    "artifact preinstalled xiaoO path must be "
-                    f"{_FIRECRACKER_XIAOO_PATH}"
-                )
-            if workload_image_archive is None:
-                raise RuntimeError(
-                    "artifact preinstalled xiaoO requires a workload image archive"
-                )
-            expected_workload_image = firecracker_workload_reference(cache_key)
-            if workload_image != expected_workload_image:
-                raise RuntimeError(
-                    "artifact preinstalled xiaoO workload image reference does "
-                    "not match its cache_key: "
-                    f"expected={expected_workload_image} actual={workload_image}"
-                )
-            _required_sha256(input_files, "workload_image_archive")
-
-        xiaoo_document = document.get("xiaoo")
-        xiaoo = None
-        xiaoo_sha256 = None
-        if xiaoo_document is not None:
-            xiaoo_object = _object(xiaoo_document, "xiaoo")
-            xiaoo = _artifact_path(
-                root,
-                _required_string(xiaoo_object, "path"),
-                kind="file",
-            )
-            xiaoo_sha256 = _required_sha256(xiaoo_object, "sha256")
-            verify_file_digest(
-                xiaoo,
-                xiaoo_sha256,
-                "xiaoO executable",
-            )
-            if not xiaoo.stat().st_mode & 0o111:
-                raise RuntimeError(f"xiaoO artifact is not executable: {xiaoo}")
-        if require_xiaoo and xiaoo is None:
-            raise RuntimeError(
-                "artifact manifest does not contain the xiaoO executable"
-            )
-        if preinstalled_xiaoo_sha256 is not None:
-            if xiaoo_sha256 is None:
-                raise RuntimeError(
-                    "artifact preinstalled xiaoO has no matching xiaoO executable"
-                )
-            if preinstalled_xiaoo_sha256 != xiaoo_sha256:
-                raise RuntimeError(
-                    "artifact preinstalled xiaoO digest does not match the "
-                    "xiaoO executable"
-                )
-            input_xiaoo_sha256 = _required_sha256(input_files, "xiaoo")
-            if preinstalled_xiaoo_sha256 != input_xiaoo_sha256:
-                raise RuntimeError(
-                    "artifact preinstalled xiaoO digest does not match the "
-                    "hashed xiaoO input"
-                )
-        if require_preinstalled_xiaoo and preinstalled_xiaoo_path is None:
-            raise RuntimeError(
-                "artifact manifest does not contain a preinstalled xiaoO "
-                "workload image"
-            )
-
+        derived = backend == "firecracker" and workload_image_document.get("preinstalled_xiaoo_path")
+        if not derived and workload_image != inputs.get("workload_image"):
+            raise RuntimeError("workload image reference differs from artifact inputs")
+        assets = cls.extra_assets(root, document, image_paths, config_paths, **requirements)
+        registered = {manifest, *image_paths.values(), *config_paths.values()}
+        if workload_bundle:
+            registered.add(workload_bundle)
+        registered.update(item for item in assets.values() if isinstance(item, Path))
+        if set(root.iterdir()) != registered or any(path.is_mount() for path in registered):
+            raise RuntimeError(f"unclassified or mounted artifact content: {root}")
         return cls(
             manifest=manifest,
             cache_key=cache_key,
@@ -469,20 +276,89 @@ class DeploymentArtifacts:
             egress_mode=egress_mode,
             otel_export_enabled=otel_export_enabled,
             sandbox_observer_enabled=sandbox_observer_enabled,
-            guest_bundle=guest_bundle,
-            host_bundle=host_bundle,
             workload_bundle=workload_bundle,
-            base_image=base_image,
-            data_image=data_image,
-            base_config=base_config,
-            data_config=data_config,
+            data_image=image_paths["data"],
+            data_config=config_paths["data"],
             workload_image=workload_image,
-            workload_image_archive=workload_image_archive,
-            workload_image_archive_sha256=workload_image_archive_sha256,
-            preinstalled_xiaoo_path=preinstalled_xiaoo_path,
-            preinstalled_xiaoo_sha256=preinstalled_xiaoo_sha256,
-            xiaoo=xiaoo,
+            **assets,
         )
+
+    @classmethod
+    def extra_assets(cls, root, document, images, configs) -> dict[str, Any]:
+        return dict(workload_image_archive=None, workload_image_archive_sha256=None)
+
+
+def verify_guest_inputs(bundle: Path, files: dict[str, str], *, otel_source: str) -> None:
+    """Check staged bytes before the injector consumes the temporary Guest bundle."""
+    for digest, name in GUEST_RELEASE_FILES.items():
+        key = f"release.{digest}"
+        if key in files:
+            verify_file_digest(bundle / name, files[key], f"Guest {name}")
+    _verify_bundle_copies(bundle, files, workload=False)
+    # The bundle's own manifest describes what was copied, which may differ
+    # from the source or RPM templates hashed before the build started.
+    for name in ("otel-http.config.toml", "otel-http.plugin.toml", "otel-http.config.v1.schema.json"):
+        digest = _required_sha256(files, f"tool.{otel_source}/{name}")
+        verify_file_digest(bundle / "plugins/otel-http" / name, digest, f"Guest {name}")
+
+
+def _verify_bundle_copies(bundle: Path, files: dict[str, str], *, workload: bool) -> None:
+    expected = {
+        key.removeprefix("bundle_copy."): digest
+        for key, digest in files.items() if key.startswith("bundle_copy.")
+    }
+    actual = {f"lib/{path.name}" for path in (bundle / "lib").iterdir()}
+    if workload:
+        # Workloads mount the private libraries plus the release TLS probe, without openssl.
+        expected.pop("openssl", None)
+        actual.discard("lib/libactrail_tls_payload_probe_sync.so")
+    elif (bundle / "openssl").exists():
+        actual.add("openssl")
+    label = "workload" if workload else "Guest"
+    if actual != expected.keys():
+        changed = sorted(actual ^ expected.keys())
+        raise RuntimeError(f"{label} dependency set changed after hashing: {changed}")
+    for name, digest in expected.items():
+        verify_file_digest(bundle / name, digest, f"{label} dependency {name}")
+
+
+def _validate_workload_clients(bundle: Path, release: dict[str, Any], inputs: dict[str, Any]) -> None:
+    for name in ("cli/actrailctl", "bin/actrailctl", "bin/actrailctl-private", "bin/verify-interface"):
+        executable = bundle / name
+        mode = executable.stat().st_mode if executable.is_file() else 0
+        if mode & 0o022 or mode & 0o555 != 0o555:
+            raise RuntimeError(f"missing, writable or non-executable workload client: {executable}")
+    # A workload may match the owner or group after sudo ownership restoration.
+    # Its launcher reads MANIFEST.sha256 and every listed file.
+    for path in (bundle, *bundle.rglob("*")):
+        mode = path.stat().st_mode
+        required = 0o111 if path.is_dir() else 0o444
+        if mode & 0o022 or mode & required != required:
+            raise RuntimeError(f"inaccessible or writable workload asset: {path}")
+    interface = bundle / "WORKLOAD-INTERFACE"
+    config = bundle / "etc/actrail/operator.conf"
+    if not config.is_file():
+        raise RuntimeError(f"missing workload configuration: {config}")
+    settings = dict(line.split("=", 1) for line in interface.read_text(encoding="utf-8").splitlines())
+    if (not settings.get("program_interpreter", "").startswith("/")
+            or settings.get("socket_gid") != str(inputs.get("socket_gid"))
+            or settings.get("seccomp_notify") != inputs.get("seccomp_notify")):
+        raise RuntimeError(f"workload interface differs from deployment inputs: {interface}")
+    verify_file_digest(
+        bundle / "lib/libactrail_tls_payload_probe_sync.so",
+        _required_sha256(release, "tls_probe_sha256"), "workload TLS probe",
+    )
+    _verify_bundle_copies(bundle, inputs["files"], workload=True)
+
+
+def _verified_bundle(root: Path, entry: dict[str, Any], name: str) -> Path:
+    directory = _artifact_path(root, _required_string(entry, "path"), kind="directory")
+    manifest = directory / "MANIFEST.sha256"
+    verify_file_digest(
+        manifest, _required_sha256(entry, "manifest_sha256"), f"{name} bundle manifest"
+    )
+    verify_directory_manifest(directory, manifest)
+    return directory
 
 
 def verify_directory_manifest(directory: Path, manifest: Path) -> str:
@@ -496,6 +372,12 @@ def verify_directory_manifest(directory: Path, manifest: Path) -> str:
     if not lines:
         raise RuntimeError(f"artifact manifest is empty: {manifest}")
     root = directory.resolve()
+    if manifest.is_symlink():
+        raise RuntimeError(f"bundle manifest is a symlink: {manifest}")
+    expected_paths = {manifest.relative_to(directory)}
+    # A statically linked Guest may have an empty private library directory.
+    if (directory / "lib").is_dir():
+        expected_paths.add(Path("lib"))
     for line_number, line in enumerate(lines, start=1):
         match = _MANIFEST_LINE.fullmatch(line)
         if match is None:
@@ -518,7 +400,12 @@ def verify_directory_manifest(directory: Path, manifest: Path) -> str:
             raise RuntimeError(
                 f"artifact listed by manifest is missing: {candidate}"
             ) from error
-        if root != resolved and root not in resolved.parents:
+        local = candidate.relative_to(directory)
+        if local in expected_paths:
+            raise RuntimeError(f"duplicate bundle path: {local}")
+        expected_paths.add(local)
+        expected_paths.update(p for p in local.parents if p != Path("."))
+        if root / local != resolved or root not in resolved.parents:
             raise RuntimeError(f"artifact path escapes bundle: {candidate}")
         if not resolved.is_file():
             raise RuntimeError(f"artifact path is not a file: {candidate}")
@@ -528,6 +415,11 @@ def verify_directory_manifest(directory: Path, manifest: Path) -> str:
                 f"artifact checksum mismatch: {candidate} "
                 f"expected={expected} actual={actual}"
             )
+    # Account for every child, including unlisted directories, before reuse or GC.
+    for member in directory.rglob("*"):
+        if (member.is_symlink() or member.is_mount()
+                or member.relative_to(directory) not in expected_paths):
+            raise RuntimeError(f"unclassified bundle content: {member}")
     return hashlib.sha256(content).hexdigest()
 
 
@@ -576,7 +468,7 @@ def _artifact_path(root: Path, raw_path: str, *, kind: str) -> Path:
         resolved = candidate.resolve(strict=True)
     except OSError as error:
         raise RuntimeError(f"artifact path is missing: {candidate}") from error
-    if resolved != root and root not in resolved.parents:
+    if resolved != candidate or root not in resolved.parents:
         raise RuntimeError(f"unsafe artifact path escapes digest directory: {raw_path}")
     if kind == "file" and not resolved.is_file():
         raise RuntimeError(f"artifact path is not a file: {resolved}")

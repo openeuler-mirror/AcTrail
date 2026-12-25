@@ -2,12 +2,15 @@
 
 > 完整部署步骤以 [虚机容器部署](../../../docs/zh/operations/deployment/virtual_container.md) 3.5 为准；本页说明该组件的原理、参数和边界。
 
+[RPM 部署](../../../docs/zh/guide/deploy_guide/virtual_container.md)使用
+`/usr/libexec/actrail/kata/guest/` 下的同一套工具。RPM 安装时不构建镜像。
+
 宿主机、Guest 系统和 workload 容器均为 openEuler 24.03。Guest 镜像由
 `build-openeuler-image.sh` 在 openEuler 24.03 宿主机（或容器）上构建，只含
 openEuler 基础系统和 Kata agent，不含 AcTrail。生成部署包时，
 `prepare-artifacts.py` 调用 `inject-image.sh` 复制该镜像，再把 AcTrail 和所选的
 外送方式、外送地址、属性模式注入副本；原镜像保持不变，CNI 和 vsock 两种部署包
-使用同一个镜像。Guest 内核使用 Kata 3.32.0 静态包中带 BTF 的 `-debug` 内核。
+使用同一个镜像。Guest 内核单独从 Kata 4.3.1 静态包提取，使用带 BTF 的 `6.18.56-208-debug` 及匹配的内核配置。宿主 runtime、shim 和 Guest agent 继续使用 3.32.0。
 
 宿主预检同时接受 cgroup v2 和具备 `blkio`、`cpu,cpuacct`、`cpuset`、
 `devices`、`freezer`、`hugetlb`、`memory`、`pids` 必要控制器的 cgroup v1。
@@ -30,7 +33,7 @@ vsock 外送只在 vsock 部署包中启用 Guest 转发服务。
 
 | 参数 | 说明 |
 | --- | --- |
-| `--rootfs DIR` | 中间根文件系统目录，必须不存在或为空 |
+| `--rootfs DIR` | 可选。默认使用输出镜像旁的临时目录，退出时清理。显式指定的目录必须不存在或为空，构建后保留供排障 |
 | `--output-image FILE` | 输出镜像，必须不存在；脚本不覆盖已有产物 |
 | `--kata-initrd FILE` | Kata 发行版 initrd，提取 agent、unit 和 policy；只支持 gzip 压缩的 initrd |
 | `--expected-agent-version V` | 要求 `kata-agent --version` 包含 V；部署时取 `3.32.0`，与宿主 shim 一致 |
@@ -73,16 +76,9 @@ vsock 外送只在 vsock 部署包中启用 Guest 转发服务。
 
 ## 回归验收
 
-生成部署包与本机 profile 后，通过公共 V2 入口执行接口和数据矩阵：
-
-```bash
-deploy/virtual-container/host/run-v2-tests.sh \
-  --profile local/kata/v2-test-profile.json \
-  --case virtual_container \
-  --color never
-```
+配置和命令见 [Kata 回归](../../../tests/e2e/regression/README.md#kata-回归)。
 
 V2 case 先在 base VM 中验证 Guest 服务、只读接口、身份和权限边界，再在 data VM
 中验证 TLS-only、eBPF-only 和 combo。data 配置使用带 BTF 的内核、至少两个 vCPU，
-只在 data Profile 中启用 Kata debug console。详细矩阵和排障见
+只在 Data 配置中启用 Kata debug console。详细矩阵和排障见
 [V2 测试文档](../../../tests/e2e/regression/virtual_container/v2/README.zh.md)。

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Verify that virtual-container preflight checks only the selected VMM backend.
 set -euo pipefail
+export CTR_RUNTIME=io.containerd.kata332.v2
+unset KATA_TEST_VMM
 
 ROOT_DIR="${ACTRAIL_REPO_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../../.." && pwd)}"
 PREFLIGHT="$ROOT_DIR/tests/e2e/regression/virtual_container/preflight.sh"
@@ -79,5 +81,16 @@ grep -Fq "unsupported BACKEND=unsupported" "$WORK_DIR/unsupported.out" \
     cat "$WORK_DIR/unsupported.out" >&2
     fail "unsupported backend did not produce a clear diagnostic"
   }
+
+custom_vmm="$WORK_DIR/selected vmm"
+printf '%s\n' '#!/bin/sh' 'echo "configured VMM $1"' > "$custom_vmm"
+chmod +x "$custom_vmm"
+for backend in stratovirt cloud-hypervisor; do
+  KATA_TEST_VMM="$custom_vmm" run_preflight "$backend" "$WORK_DIR/selected.out"
+  flag=--version
+  if [[ "$backend" == stratovirt ]]; then flag=-V; fi
+  grep -Fxq "configured VMM $flag" "$WORK_DIR/selected.out" \
+    || fail "version snapshot ignored the configured $backend binary"
+done
 
 echo "PREFLIGHT_BACKEND_CONTRACT_TEST_OK"

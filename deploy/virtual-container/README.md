@@ -2,6 +2,8 @@
 
 > 部署或测试人员请直接按 [虚机容器部署](../../docs/zh/operations/deployment/virtual_container.md) 操作（StratoVirt 或 Cloud Hypervisor）。本页面向开发者，说明支持范围、V2 回归环境准备、架构层级和已知限制。
 
+RPM 维护者请参阅 [Kata 部署工具的 RPM 接入](RPM.md)，其中列出了安装规则、主包依赖及验收方法。
+
 虚机容器(Kata Containers)的 sandbox 是一台带独立内核的轻量 VM:宿主 eBPF
 探不进 guest,观测必须发生在 guest 内部。目标部署形态是 **guest 内以系统服务
 运行 actraild + workload 容器接入 actrailctl/TLS probe**。默认数据写入 Guest 本地
@@ -24,140 +26,49 @@ SQLite，可通过随 V2 镜像安装的 `actrailviewer` 调试；需要跨 sand
 `metadata-only`；`full` 还会外送命令行、模型名、token 数和消息预览等属性，必须与
 `--otel-endpoint` 一起使用，并参与部署包摘要。
 
-`--collector-traces-file`、`--cni-config` 只写进 V2 回归 profile，不参与部署包摘要：
-前者让回归断言本次运行的 span 到达 Host Collector，后者让 `network` 模式的回归 VM
-经 `host/cni-netns.sh` 获得网卡。两者都要求 `--otel-endpoint`。
-
 仓库的 [`host-collector/`](host-collector) 提供受控开发/验收环境使用的主机侧
 Collector。其 `OTELCOL_OTLP_HTTP_ENDPOINT` 是主机监听地址，而传入 Guest 的 URL
 必须使用 Guest 实际可达的主机地址。明文 HTTP 只适合隔离测试网络，生产环境仍需
 HTTPS/mTLS、认证、证书轮换和持久化后端。
 
-## V2 回归测试环境准备
+## 部署与部署包缓存
 
-### 部署与部署包缓存
+按[虚机容器部署](../../docs/zh/operations/deployment/virtual_container.md)准备宿主机、
+Kata、openEuler Guest 镜像和 workload 镜像。构建本版本时使用
+`ACTRAIL_SKIP_JAVA_AGENT_BUILD=1 bash scripts/install-release.sh`，以保持 TLS 运行库一致。
 
-宿主依赖、Kata、openEuler Guest 镜像、workload 镜像、部署包和 Collector 按
-[虚机容器部署](../../docs/zh/operations/deployment/virtual_container.md) 准备；回归环境在此基础上按下文执行。
+`host/prepare-artifacts.py` 读取一份 Guest 源镜像、Kata 配置和内核，默认只发布
+`guest.img`、`configuration-data.toml`、`workload-bundle/` 和 `manifest.json`。
+构建时的 Guest 工具包在注入后清理。镜像包含 Viewer，调试控制台沿用源配置。
 
-缓存键包含当前 AcTrail release/bundle、源 Guest 镜像、kernel、Kata 配置、backend、
+缓存键包含当前 AcTrail release、动态库和解释器、源 Guest 镜像、内核、Kata 版本与配置、后端、
 OTEL/VSOCK 选择、属性模式及相关注入工具的摘要；其中任一项改变都会生成新的 artifact，而不会
 继续复用旧植入镜像。workload 镜像缓存单独由 containerd/podman 和 OCI archive 管理。
+注入前会核对 Guest 程序、动态库和 OTEL 插件三个模板副本的摘要。若构建期间输入发生变化导致校验失败，等构建完成后重新准备。
 
-prepare 会先校验匹配的 artifact：有效就复用，缺失或无效就重新制作并替换同一摘要目录。
-替换失败会恢复原目录；正在被进程使用或无法确认使用状态的目标不会强行覆盖。
-不指定 `--activate` 时（回归入口的默认方式）只维护本次产物，不删除其他历史目录。
-指定 `--activate` 时（部署文档使用），在本次产物与 workload 就绪后
-更新 `local/kata/current/<backend>-<network|vsock>` 链接，清理未使用的旧产物，保留所有当前链接、
-输入源文件、`local/kata/v2-test-profile*.json` 及运行进程引用的产物；使用状态无法确认时保留并记录原因。
-此时默认不写 `local/kata/v2-test-profile.json`，需要时显式传 `--write-profile`，
-因此部署不会改掉回归使用的 profile。
+| 命令选项 | 准备部署包 | 更新启动路径 |
+| --- | --- | --- |
+| 不加以下选项 | 校验并复用，按需构建 | 否 |
+| `--activate` | 同上，成功后激活 | 是 |
+| `--check-only` | 只检查这组输入对应的缓存和 workload 镜像 | 否，即使同时指定 `--activate` |
 
-base 与 data 的源镜像相同（内容摘要一致）时只注入一张 `guest.img`，两份 runtime config
-共用它；Guest 以只读方式挂载 rootfs。源镜像不同时分别生成 `guest-base.img` 和
-`guest-data.img`。
+按手册部署时加 `--activate`，启动命令就可以一直使用 `local/kata/current/<backend>-<network|vsock>`。
+例如 `current/stratovirt-network` 指向 `artifacts/<哈希>` 下的一个包。激活只替换这一个链接，其他组合及已运行的虚拟机不受影响。
+省略 `--otel-endpoint` 时只采集到 Guest 本地，使用同一后端的 network 链接。RPM 安装后的根目录为 `/var/lib/actrail/kata/`。
 
-### 回归环境：先固定最终 checkout
+`--check-only` 不构建、导入或拉取镜像。`--skip-workload-image` 会跳过 containerd 检查。
+常规准备会尝试修复已知来源的同摘要损坏包，先在临时目录构建并校验，再原子交换目录。原包路径见 `artifact_repair=preserved`。
+遇到额外文件、未知清单、正在使用或无法确定使用状态的损坏包会停止修复。
+普通准备和激活都会检查进程对 `current` 的引用。若提示链接已更新但目录同步失败，请先核对链接目标，
+排查存储错误后用原参数再次执行 `--activate`，工具会重试同步。
 
-先把要验收的代码拉到最终部署目录，并从该目录完成后续所有命令：
+激活不会自动清理旧包。要再次使用某组输入，按原参数执行准备命令并加 `--activate`，缓存有效时直接复用。
+定期检查磁盘空间。离线清理前先暂停相关工作区的构建与启动，核对链接、输入、挂载及进程引用，保留归属不明的目录。
 
-```bash
-git clone <AcTrail 仓库 URL> AcTrail
-cd AcTrail
-git switch <要验收的分支>
-git pull --ff-only
-```
+## 开发者回归
 
-`local/kata/` 被 Git 忽略，并且 preparer 生成的 profile、artifact manifest 和二进制
-摘要都绑定当前 checkout。它们不会在 Git worktree 之间自动共享。切换到另一个 checkout、
-worktree 或目标提交后，必须在新目录重新运行下面的 preparer；不要复制兄弟目录的
-`local/kata/v2-test-profile.json`，否则 profile 可能继续引用旧代码、旧二进制或旧镜像。
-
-`run-v2-tests.sh` 通过显式 `--profile <path>` 加载本次准备生成的测试配置。
-省略该参数时直接使用当前运行环境。
-
-先使用公共 V2 runner 同款 installer 构建并安装当前 release。不要用一次包含多个 package
-的 `cargo build` 代替这一步；Cargo feature 集合不同可能生成不同的 TLS sync runtime，
-使随后生成的 manifest 在 runner 的 `release_install` 后发生 checksum mismatch：
-
-```bash
-sudo -E env \
-  "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" \
-  "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" \
-  "PATH=$HOME/.local/bin:$HOME/.cargo/bin:$PATH" \
-  ACTRAIL_SKIP_JAVA_AGENT_BUILD=1 \
-  bash scripts/install-release.sh
-```
-
-installer 成功后，再以同一 VMM backend 的 base/data Kata 配置为 source，生成不可变的
-内容寻址 guest image、bundle、runtime config、manifest 和本机 profile。必须保持这个
-顺序；公共 V2 runner 会在校验 manifest 前幂等地再次执行同一个 installer。
-StratoVirt 使用默认 backend：
-
-```bash
-sudo -E env "PATH=$PATH" \
-  python3 deploy/virtual-container/host/prepare-artifacts.py \
-    --base-config-source /path/to/configuration-base-source.toml \
-    --data-config-source /path/to/configuration-data-source.toml \
-    --base-image-source /path/to/openeuler-24.03-guest.image \
-    --data-image-source /path/to/openeuler-24.03-guest.image \
-    --xiaoo /path/to/xiaoo
-```
-
-Cloud Hypervisor 使用 Kata 3.32 的 `configuration-clh.toml`，并为 data Profile
-提供带 BTF/eBPF 的 guest kernel。准备器会为复制后的 guest image 和 ext4 rootfs
-扩展 128 MiB，为 AcTrail bundle 与运行数据保留空间，不修改 source image：
-
-```bash
-sudo -E env "PATH=$PATH" \
-  python3 deploy/virtual-container/host/prepare-artifacts.py \
-    --backend cloud-hypervisor \
-    --base-config-source /path/to/configuration-clh.toml \
-    --data-config-source /path/to/configuration-clh.toml \
-    --base-image-source /path/to/openeuler-24.03-guest.image \
-    --data-image-source /path/to/openeuler-24.03-guest.image \
-    --data-kernel /path/to/vmlinux-debug.container \
-    --xiaoo /path/to/xiaoo
-```
-
-将 `/path/to/...` 替换为当前机器上的实际绝对路径。`--base-image-source` 和
-`--data-image-source` 必须提供，传 `guest/build-openeuler-image.sh` 构建的 openEuler
-Guest 镜像（见部署文档 3.5）；prepare 不会从 Kata 配置推断镜像。
-
-上面的命令默认生成本地 SQLite/Viewer 调试镜像，不需要 Collector。若要实时外送，
-追加 `--otel-endpoint "$GUEST_OTEL_ENDPOINT"`。endpoint 必须与 Guest 出境模式匹配：
-默认 `network` 模式下，可先按
-[`host-collector/README.md`](host-collector/README.md) 启动固定版本的开发 Collector，
-再使用 `http://<Guest 可达的主机 IP>:4318/v1/traces`；该模式不要使用 Guest loopback。
-无 CNI 的裸机验收环境则使用 VSOCK bridge：把 endpoint 设为
-`http://127.0.0.1:14318/v1/traces`，并在上述准备命令中追加
-`--otel-endpoint http://127.0.0.1:14318/v1/traces --egress-mode vsock-bridge`。
-准备器会把 endpoint 是否启用及模式纳入缓存键、注入两张 Guest 镜像并记录到
-artifact manifest；Host bridge 的一次性安装和 backend 启用步骤见
-[`vsock-egress/README.md`](vsock-egress/README.md)。
-
-source image 只读，所有修改先写 staging，再原子发布到：
-
-```text
-local/kata/artifacts/<digest>/manifest.json
-```
-
-请从部署用户的 shell 使用上面的 `sudo -E`，不要先切换到 root shell。preparer 只借用
-root 权限完成 loop mount 和 containerd 操作；发布完成后会依据 `SUDO_UID`/`SUDO_GID`
-把 `local/kata/artifacts/`、本次 artifact 和 `v2-test-profile.json` 的属主还原为调用它的
-部署用户。因此无论 checkout 位于哪个目录，这些 checkout-local 文件都应属于发起
-`sudo` 的部署用户。
-
-输入摘要不变且产物有效时命中缓存；再次 prepare 会自动重建缺失或校验失败的产物。
-直接运行 V2 时，release、bundle 或 config 的错配仍会在启动 VM 前失败，测试加载器
-不会隐式重建。运行两个完整用例：
-
-```bash
-deploy/virtual-container/host/run-v2-tests.sh --profile local/kata/v2-test-profile.json --color never
-```
-
-准备和测试不会自动安装/替换宿主 Kata、VMM、内核或系统软件包。宿主一次性安装、
-guest 制作和 workload image 构建仍分别由本目录对应工具负责。
+首次配置、执行命令和日志见 [Kata 回归](../../tests/e2e/regression/README.md#kata-回归)。
+测试制品单独缓存，不切换部署链接。普通部署无需加载 `tests/`。
 
 ## 部署形态与层级
 
@@ -205,7 +116,7 @@ systemd、内核能力、OTEL 和 shutdown flush。只有需要对外承诺“Ac
 | VMM 后端 | 当前定位 | 验证要求 |
 |---|---|---|
 | **StratoVirt** | openEuler 安全容器主线后端 | 每个 OS、架构和 Kata 版本组合独立验证 |
-| Cloud Hypervisor | 内容寻址 artifact、Profile 和 V2 runner 已接入的交叉验证后端 | 使用自身的 `configuration-clh.toml` 完成同一组接口和数据测试，不从 StratoVirt 结果外推 |
+| Cloud Hypervisor | 支持独立生成部署包和运行回归的后端 | 使用自身的 `configuration-clh.toml` 完成同一组接口和数据测试，不从 StratoVirt 结果外推 |
 
 ## OS 与架构适配矩阵
 
@@ -314,7 +225,7 @@ openEuler guest 的制作和复测步骤见
   user-notify 默认关闭，workload launcher 使用 `--seccomp-notify disabled`。需要时在
   `host/prepare-artifacts.py` 追加 `--seccomp-notify auto` 或
   `--seccomp-notify required`：准备器会在 Guest 配置和 workload 配置中同时启用
-  `[seccomp_notify]` 和 `[process_seccomp]`，并把同一档位写入 `actrail-launch`；`auto` 在 launch 探测失败时
+  `[seccomp_notify]` 和 `[process_seccomp]`，并把同一档位写入 `WORKLOAD-INTERFACE`；`auto` 在 launch 探测失败时
   降级，`required` 则拒绝启动 workload。该选项计入缓存键和 artifact manifest，
   Guest 镜像与 workload bundle 必须来自同一次准备。
   Guest 的 TLS 明文经 eBPF 采集，不依赖 notify；该选项启用的是经 seccomp 采集进程
@@ -330,7 +241,7 @@ guest systemd 的 `optional` 不为 `actraild.service` 与
 `kata-agent.service` 建立强制启动顺序，观测服务启动或停止失败不阻塞
 kata-agent；`required` drop-in 才建立 `Requires/After` 依赖。这个选择不改变
 通用 `actrailctl launch` 语义。当前
-`workload/actrail-launch` 在配置、控制面或观测建立失败时仍可能阻止 Agent，因此
+`actrailctl launch` 在配置、控制面或观测建立失败时仍可能阻止 Agent，因此
 systemd fail-open 不等于 launcher fail-open。普通容器与 Kata 的共享 launcher
 fail-open 尚未实现。
 
@@ -355,16 +266,12 @@ host/install-kata-3.32.sh 按 uname -m 校验官方 arm64 或 amd64 归档，并
                         保留发行版 3.2 RPM。
 host/prepare-kata-config.py 从官方 Kata 3.32 配置生成指向候选 guest 内核、
                         镜像、virtiofsd 和所选 StratoVirt/Cloud Hypervisor 的配置。
-host/prepare-artifacts.py 部署与回归共用的部署包生成入口：编排 bundle、guest
-                        image 注入（base/data 同源时共用一张）、Guest 出境模式、
-                        runtime config、manifest 和 format 2 本机 profile，按输入摘要
-                        校验复用；缺失或无效时重建、备份替换并在失败时恢复；可选更新
-                        current 链接并清理未使用的旧产物。
+host/prepare-artifacts.py 准备 Guest 镜像、workload 工具包、运行配置和清单，
+                        校验部署包缓存，按需切换当前版本。
 host/v2_artifacts_support/store.py 部署包目录的加锁、备份恢复、进程引用检查、
                         current 链接切换和旧产物清理。
-host/v2_artifacts_support/manifest.py 部署包 manifest 格式与校验；V2 runner 通过
-                        tests/e2e/common/kata_runtime 复用，部署代码不依赖 tests。
-host/run-v2-tests.sh    通过 --profile 指定测试配置，一条命令运行两个虚机容器 V2 cases。
+host/v2_artifacts_support/manifest.py 定义部署包 manifest 格式与校验逻辑。
+                        V2 runner 通过 tests/e2e/common/kata_runtime 复用这些逻辑。
 host/cni-netns.sh       用 CNI 配置为一台虚拟机创建或删除网络命名空间（单节点参考实现）。
 host/connect_proxy.py   只放行指定域名和端口的 HTTP CONNECT 代理，供 workload 访问外网。
 guest/prepare-guest-bundle.sh 汇集 release 二进制、私有动态库闭包和 otel-http
@@ -379,8 +286,8 @@ workload/prepare-bundle.sh  从已验证 guest bundle 生成不含 daemon/viewer
                         workload 工具包,重写路径、解析配置并原子发布。
 workload/Containerfile.openEuler  构建 openEuler 24.03 workload rootfs，并为
                         containerd 1.6 的非 root fallback 提供 setpriv。
-workload/actrail-launch  非 root launch wrapper:先验证只读 mount/GID/socket,再 exec 为
-                        actrailctl,通过 guest-root daemon 启动 trace;可直接作为容器主进程。
+workload/actrailctl.sh   安装为 cli/actrailctl，默认使用挂载的配置和私有运行库。
+                        launch 启动前验证只读 mount、GID 和 socket，可直接作为容器主进程。
 workload/verify-interface.sh  校验 manifest、最小权限、socket 模式/GID、只读 mount、
                         doctor 和 TLS probe。
 workload/README.md       guest `/dev` socket 源、固定 GID、安全边界和运行命令。

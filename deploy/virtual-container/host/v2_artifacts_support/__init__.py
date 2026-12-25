@@ -1,37 +1,23 @@
-"""Support components for V2 artifact publication."""
+"""Paths shared by the source tree and the installed Kata tools."""
 
-from .io import atomic_json
-from .metadata import (
-    build_input_document,
-    cache_key_for,
-    default_tool_inputs,
-    fsync_tree,
-    infer_runtime_path,
-    release_hashes,
-    restore_invoking_user_ownership,
-    shell_display,
-    source_commit,
-)
-from .model import PreparationInputs
-from .profile import V2TestProfile
-from .workload_image import (
-    PreparedWorkloadImage,
-    prepare_firecracker_workload_image,
-)
+from pathlib import Path
 
-__all__ = [
-    "PreparationInputs",
-    "PreparedWorkloadImage",
-    "V2TestProfile",
-    "atomic_json",
-    "build_input_document",
-    "cache_key_for",
-    "default_tool_inputs",
-    "fsync_tree",
-    "infer_runtime_path",
-    "prepare_firecracker_workload_image",
-    "release_hashes",
-    "restore_invoking_user_ownership",
-    "shell_display",
-    "source_commit",
-]
+
+TOOLS = Path(__file__).resolve().parents[2]
+# Resolve from the installed files so a staged RPM tree works without a chroot.
+INSTALLED = TOOLS.parts[-3:] == ("libexec", "actrail", "kata")
+if INSTALLED:
+    ROOT = TOOLS.parents[2]  # /usr
+    BIN_DIR = ROOT / "bin"
+    OTEL_PLUGIN = TOOLS / "guest/otel-http"
+else:
+    ROOT = TOOLS.parents[1]
+    BIN_DIR = ROOT / "target/release"
+    OTEL_PLUGIN = ROOT / "examples/plugins/builtin/otel-http"
+
+
+def deployment_state_dir(repo: Path) -> Path:
+    return repo.parent / "var/lib/actrail/kata" if INSTALLED else repo / "local/kata"
+
+
+STATE_DIR = deployment_state_dir(ROOT)

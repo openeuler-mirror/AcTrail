@@ -39,18 +39,11 @@
 
 ## 快速运行
 
-仓库根目录运行：
+在仓库根目录以具备构建环境的 root 身份运行。此宿主用例沿用系统 release 安装流程，无需 Kata 配置。
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 \
-deploy/virtual-container/host/run-v2-tests.sh \
-  --case sandbox_resource_alert_host \
-  --color never \
-  --fail-fast
+python3.11 tests/e2e/regression/test_all.py --case sandbox_resource_alert_host
 ```
-
-`run-v2-tests.sh` 会在需要时申请 sudo，并保留调用用户的 Cargo、Rustup 和 PATH。
-该 Host case 直接使用运行环境，不需要本机 profile。
 
 ## 手动测试
 

@@ -16,8 +16,6 @@ class KataRuntimeDefaults:
     script_command: str = "script"
     ctr_command: str = "ctr"
     capability_timeout_seconds: float = 10.0
-    manifest_name: str = "MANIFEST.sha256"
-    artifact_timeout_seconds: float = 600.0
 
 
 DEFAULTS = KataRuntimeDefaults()

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -11,36 +12,12 @@ import tempfile
 from pathlib import Path
 
 from argparse_types import positive_int
+from v2_artifacts_support.backend import kata_backend, supported_backends
+from v2_artifacts_support.model import validate_kata_version
 
-
-EXPECTED_KATA_VERSION = "3.32.0"
-BACKENDS = {
-    "stratovirt": {
-        "section": "stratovirt",
-        "default_config": "configuration-stratovirt.toml",
-        "ready_marker": "KATA_STRATOVIRT_CONFIG_READY",
-        "requires_virtiofsd": True,
-    },
-    "cloud-hypervisor": {
-        "section": "clh",
-        "default_config": "configuration-clh.toml",
-        "ready_marker": "KATA_CLOUD_HYPERVISOR_CONFIG_READY",
-        "requires_virtiofsd": True,
-    },
-    "firecracker": {
-        "section": "firecracker",
-        "default_config": "configuration-fc.toml",
-        "ready_marker": "KATA_FIRECRACKER_CONFIG_READY",
-        "requires_virtiofsd": False,
-    },
-}
 
 def executable_path(value: str) -> Path:
-    path = Path(value)
-    if not path.is_absolute():
-        raise argparse.ArgumentTypeError(f"path must be absolute: {path}")
-    if not path.is_file():
-        raise argparse.ArgumentTypeError(f"file does not exist: {path}")
+    path = regular_path(value)
     if not os.access(path, os.X_OK):
         raise argparse.ArgumentTypeError(f"file is not executable: {path}")
     return path
@@ -51,9 +28,7 @@ def resolved_executable_path(value: str) -> Path:
 
 
 def regular_path(value: str) -> Path:
-    path = Path(value)
-    if not path.is_absolute():
-        raise argparse.ArgumentTypeError(f"path must be absolute: {path}")
+    path = absolute_path(value)
     if not path.is_file():
         raise argparse.ArgumentTypeError(f"file does not exist: {path}")
     return path
@@ -74,11 +49,12 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--backend",
-        choices=tuple(BACKENDS),
+        choices=supported_backends(),
         default="stratovirt",
     )
     parser.add_argument("--kata-prefix", type=Path, default=Path("/opt/kata"))
     parser.add_argument("--base-config", type=Path)
+    parser.add_argument("--base-config-sha256", help="expected SHA-256 of the input template")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--hypervisor", type=executable_path, required=True)
     parser.add_argument("--jailer", type=resolved_executable_path)
@@ -105,8 +81,8 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    backend = BACKENDS[args.backend]
-    if backend["requires_virtiofsd"] and args.virtiofsd is None:
+    backend = kata_backend(args.backend)
+    if backend.supports_shared_filesystem and args.virtiofsd is None:
         parser.error(f"--virtiofsd is required for {args.backend}")
     if args.backend == "firecracker" and args.jailer is None:
         parser.error("--jailer is required for firecracker")
@@ -114,23 +90,18 @@ def main() -> int:
         parser.error("--jailer is only valid for firecracker")
 
     prefix = args.kata_prefix.resolve()
-    version_file = prefix / "VERSION"
     try:
-        installed_version = version_file.read_text(encoding="utf-8").strip()
-    except OSError as error:
-        parser.error(f"cannot read Kata VERSION from {version_file}: {error}")
-    if installed_version != EXPECTED_KATA_VERSION:
-        parser.error(
-            f"Kata prefix is {installed_version!r}, expected {EXPECTED_KATA_VERSION}"
-        )
+        version = validate_kata_version(prefix)
+    except ValueError as error:
+        parser.error(str(error))
 
-    hypervisor_section = f"hypervisor.{backend['section']}"
+    hypervisor_section = backend.toml_section
     base = args.base_config or (
         prefix
         / "share"
         / "defaults"
         / "kata-containers"
-        / backend["default_config"]
+        / backend.default_config_name
     )
     if not base.is_file():
         parser.error(f"base {args.backend} config does not exist: {base}")
@@ -150,7 +121,7 @@ def main() -> int:
             f"[{toml_string(args.hypervisor)}]"
         ),
     }
-    if args.virtiofsd is not None and backend["requires_virtiofsd"]:
+    if args.virtiofsd is not None and backend.supports_shared_filesystem:
         replacements.update(
             {
                 (hypervisor_section, "virtio_fs_daemon"): toml_string(
@@ -188,13 +159,16 @@ def main() -> int:
     replaced = set()
     output_lines = [
         "# AcTrail generated candidate; do not edit the Kata release default.\n",
-        f"# kata_version={EXPECTED_KATA_VERSION} base={base}\n",
+        f"# kata_version={version} base={base}\n",
     ]
     assignment = re.compile(r"^(\s*)([A-Za-z0-9_]+)(\s*=).*$")
     section_header = re.compile(r"^\s*\[([^]]+)]\s*$")
     try:
-        source_lines = base.read_text(encoding="utf-8").splitlines(keepends=True)
-    except OSError as error:
+        source = base.read_bytes()
+        if args.base_config_sha256 is not None and hashlib.sha256(source).hexdigest() != args.base_config_sha256:
+            parser.error(f"base config checksum mismatch: {base}")
+        source_lines = source.decode("utf-8").splitlines(keepends=True)
+    except (OSError, UnicodeDecodeError) as error:
         parser.error(f"cannot read base config {base}: {error}")
 
     for line in source_lines:
@@ -238,9 +212,9 @@ def main() -> int:
         if temporary.exists():
             temporary.unlink()
 
-    print(backend["ready_marker"])
+    print(f"KATA_{backend.name.upper().replace('-', '_')}_CONFIG_READY")
     print(f"backend={args.backend}")
-    print(f"kata_version={installed_version}")
+    print(f"kata_version={version}")
     print(f"output={args.output}")
     print(f"hypervisor={args.hypervisor}")
     print(f"jailer={args.jailer or 'not-configured'}")

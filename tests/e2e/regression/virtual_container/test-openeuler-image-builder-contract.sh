@@ -42,8 +42,10 @@ grep -Fq 'etc/kata-opa/default-policy.rego' "$BUILDER" \
   || fail "builder does not install the matching Kata policy"
 grep -Fq '[[ ! -e "$OUTPUT_IMAGE" ]]' "$BUILDER" \
   || fail "builder does not protect an existing output image"
-grep -Fq 'sfdisk "$OUTPUT_IMAGE"' "$BUILDER" \
+grep -Fq 'sfdisk "$disk_image"' "$BUILDER" \
   || fail "builder does not create the first-partition disk layout"
+grep -Fq 'ln -T -- "$disk_image" "$OUTPUT_IMAGE"' "$BUILDER" \
+  || fail "builder must publish the completed image without overwriting an existing one"
 grep -Fq 'seek=1' "$BUILDER" \
   || fail "builder does not place ext4 at the 1 MiB partition offset"
 if grep -Eq '\b(losetup|mount)\b' "$BUILDER"; then

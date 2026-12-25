@@ -6,6 +6,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=otel-endpoint.sh
 source "$SCRIPT_DIR/otel-endpoint.sh"
 SOURCE_IMAGE=""
+SOURCE_SHA256=""
 OUTPUT_IMAGE=""
 BUNDLE=""
 OTEL_ENDPOINT=""
@@ -28,6 +29,7 @@ usage() {
 Usage: inject-image.sh --source-image FILE --output-image FILE --bundle DIR [options]
 
 Options:
+  --source-sha256 HEX          Verify the private image copy before modifying it
   --otel-endpoint URL          Enable OTLP/HTTP export to this Guest-reachable URL
   --egress-mode MODE           Export path: network or vsock-bridge (default: network)
   --otel-attribute-mode MODE   otel-http attribute_mode: metadata-only or full (default: metadata-only)
@@ -79,6 +81,11 @@ while [[ "$#" -gt 0 ]]; do
     --source-image)
       [[ "$#" -ge 2 ]] || fail "--source-image requires a value"
       SOURCE_IMAGE="$2"
+      shift 2
+      ;;
+    --source-sha256)
+      [[ "$#" -ge 2 && "$2" =~ ^[0-9a-f]{64}$ ]] || fail "--source-sha256 requires a SHA-256 digest"
+      SOURCE_SHA256="$2"
       shift 2
       ;;
     --output-image)
@@ -175,7 +182,7 @@ esac
 (( GROW_MIB >= 0 && GROW_MIB <= 4096 )) \
   || fail "--grow-mib must be between 0 and 4096"
 
-for command_name in cp losetup mktemp mount mountpoint readlink rmdir seq sleep sync umount; do
+for command_name in cp ln rm losetup mktemp mount mountpoint readlink rmdir seq sha256sum sleep sync umount; do
   command -v "$command_name" >/dev/null 2>&1 || fail "missing command: $command_name"
 done
 if (( GROW_MIB > 0 )); then
@@ -186,42 +193,63 @@ if (( GROW_MIB > 0 )); then
 fi
 
 SOURCE_IMAGE="$(readlink -f "$SOURCE_IMAGE")"
+[[ ! -L "$OUTPUT_IMAGE" ]] || fail "output image must not be a symlink: $OUTPUT_IMAGE"
 OUTPUT_IMAGE="$(readlink -m "$OUTPUT_IMAGE")"
 BUNDLE="$(readlink -f "$BUNDLE")"
 [[ "$SOURCE_IMAGE" != "$OUTPUT_IMAGE" ]] || fail "source and output images must differ"
 [[ ! -e "$OUTPUT_IMAGE" ]] || fail "output image already exists: $OUTPUT_IMAGE"
 [[ -d "$(dirname "$OUTPUT_IMAGE")" ]] || fail "output directory does not exist: $(dirname "$OUTPUT_IMAGE")"
 
-sudo_cmd=()
+sudo_cmd=(command)
 if [[ "$(id -u)" != "0" ]]; then
   command -v sudo >/dev/null 2>&1 || fail "root or sudo is required for loop mounting"
   sudo_cmd=(sudo)
 fi
 
+IMAGE_WORK=""
 cleanup() {
   local rc=$?
-  set +e
+  trap - EXIT ERR
+  trap '' INT TERM
   if [[ -n "$MOUNT_DIR" ]] && mountpoint -q "$MOUNT_DIR"; then
-    "${sudo_cmd[@]}" umount "$MOUNT_DIR"
-  fi
-  if [[ -n "$LOOP_DEVICE" ]]; then
-    "${sudo_cmd[@]}" losetup -d "$LOOP_DEVICE"
+    "${sudo_cmd[@]}" umount "$MOUNT_DIR" || {
+      echo "FAIL: cannot unmount $MOUNT_DIR (loop=$LOOP_DEVICE, image=$IMAGE_WORK/disk)" >&2
+      exit 1
+    }
   fi
   if [[ -n "$MOUNT_DIR" ]]; then
-    rmdir "$MOUNT_DIR" 2>/dev/null || true
+    rmdir "$MOUNT_DIR" || rc=1
+  fi
+  if [[ -n "$LOOP_DEVICE" ]]; then
+    "${sudo_cmd[@]}" losetup -d "$LOOP_DEVICE" || {
+      echo "FAIL: cannot detach $LOOP_DEVICE, retaining $IMAGE_WORK/disk" >&2
+      exit 1
+    }
+  fi
+  if [[ -n "$IMAGE_WORK" ]]; then
+    rm -f -- "$IMAGE_WORK/disk" || rc=1
+    rmdir "$IMAGE_WORK" || rc=1
   fi
   exit "$rc"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 image_injection_stage copy-image
-cp --reflink=auto --sparse=always "$SOURCE_IMAGE" "$OUTPUT_IMAGE"
+IMAGE_WORK="$(mktemp -d "$(dirname "$OUTPUT_IMAGE")/.inject.XXXXXX")"
+cp --reflink=auto --sparse=always "$SOURCE_IMAGE" "$IMAGE_WORK/disk"
+if [[ -n "$SOURCE_SHA256" ]]; then
+  image_injection_stage verify-source-image
+  checksum="$(sha256sum < "$IMAGE_WORK/disk")"
+  [[ "$checksum" == "$SOURCE_SHA256 "* ]] || fail "source image checksum mismatch: $SOURCE_IMAGE"
+fi
 if (( GROW_MIB > 0 )); then
   image_injection_stage grow-image-file
-  truncate -s "+${GROW_MIB}M" "$OUTPUT_IMAGE"
+  truncate -s "+${GROW_MIB}M" "$IMAGE_WORK/disk"
 fi
 image_injection_stage attach-loop-device
-LOOP_DEVICE="$("${sudo_cmd[@]}" losetup --find --show --partscan "$OUTPUT_IMAGE")"
+LOOP_DEVICE="$("${sudo_cmd[@]}" losetup --find --show --partscan "$IMAGE_WORK/disk")"
 
 image_injection_stage discover-rootfs-partition
 partition="$LOOP_DEVICE"
@@ -311,6 +339,12 @@ LOOP_DEVICE=""
 image_injection_stage remove-mount-directory
 rmdir "$MOUNT_DIR"
 MOUNT_DIR=""
+# Publish only the detached and verified image. A racing creator wins
+# without having its file overwritten.
+ln -T -- "$IMAGE_WORK/disk" "$OUTPUT_IMAGE"
+rm -- "$IMAGE_WORK/disk"
+rmdir "$IMAGE_WORK"
+IMAGE_WORK=""
 trap - EXIT INT TERM
 
 echo "ACTRAIL_GUEST_IMAGE_READY"

@@ -8,7 +8,6 @@ set -eu
 : "${ACTRAIL_XIAOO_PROMPT:?}"
 : "${ACTRAIL_XIAOO_RESPONSE_MARKER:?}"
 : "${ACTRAIL_XIAOO_WRITE_MARKER:?}"
-: "${ACTRAIL_XIAOO_TASK_INPUT:?}"
 : "${ACTRAIL_XIAOO_COORD_DIR:?}"
 : "${ACTRAIL_XIAOO_PROVIDER_SCRIPT:?}"
 
@@ -33,7 +32,7 @@ esac
 for path in \
   "$ACTRAIL_XIAOO_BIN" \
   "$ACTRAIL_XIAOO_CONFIG" \
-  "$ACTRAIL_XIAOO_TASK_INPUT" \
+  "/opt/actrail-xiaoo/task-$ACTRAIL_XIAOO_INSTANCE.txt" \
   "$ACTRAIL_XIAOO_PROVIDER_SCRIPT"; do
   [ -r "$path" ] || fail "required xiaoO asset is unreadable: $path"
 done
@@ -51,7 +50,7 @@ cd "$ACTRAIL_XIAOO_COORD_DIR"
 PROVIDER_STDOUT="$ACTRAIL_XIAOO_COORD_DIR/provider.stdout"
 PROVIDER_STDERR="$ACTRAIL_XIAOO_COORD_DIR/provider.stderr"
 XIAOO_STDOUT="$ACTRAIL_XIAOO_COORD_DIR/xiaoo.stdout"
-TASK_OUTPUT="$ACTRAIL_XIAOO_COORD_DIR/task-output.txt"
+TASK_OUTPUT="/run/actrail-xiaoo/task-output-$ACTRAIL_XIAOO_INSTANCE.txt"
 PROVIDER_READY="$ACTRAIL_XIAOO_COORD_DIR/provider.ready"
 RELEASE_FILE="$ACTRAIL_XIAOO_COORD_DIR/release"
 XIAOO_ACTIVE="$ACTRAIL_XIAOO_COORD_DIR/xiaoo.active"
@@ -71,17 +70,28 @@ cleanup() {
     wait "$OPENCODE_BRIDGE_PID" >/dev/null 2>&1 || true
   fi
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-cp "$ACTRAIL_XIAOO_TASK_INPUT" "$TASK_OUTPUT"
-printf '%s\n' "$ACTRAIL_XIAOO_WRITE_MARKER" >>"$TASK_OUTPUT"
-dd if="$TASK_OUTPUT" of=/dev/null bs=4096 count=1 2>/dev/null
+# Only the Agent's Bash tool may signal entry. The host releases both tools
+# after observing them blocked here. Use fixed paths and validated tokens.
+case "$ACTRAIL_XIAOO_INSTANCE" in a|b) ;; *) fail "invalid instance" ;; esac
+case "$ACTRAIL_XIAOO_WRITE_MARKER" in *[!A-Za-z0-9_]*) fail "invalid marker" ;; esac
+TOOL="set -e; cd /run/actrail-xiaoo; touch xiaoo.active;
+  trap 'rm -f xiaoo.active' EXIT; remaining=$READY_TIMEOUT;
+  while [ ! -f overlap.release ]; do
+    [ \"\$remaining\" -gt 0 ] || exit 72; remaining=\$((remaining-1)); sleep 1;
+  done;
+  cat /opt/actrail-xiaoo/task-$ACTRAIL_XIAOO_INSTANCE.txt > $TASK_OUTPUT;
+  echo $ACTRAIL_XIAOO_WRITE_MARKER >> $TASK_OUTPUT"
 
 python3 -u "$ACTRAIL_XIAOO_PROVIDER_SCRIPT" \
   --mode local-stream \
   --bind-host 127.0.0.1 \
   --bind-port "$PROVIDER_PORT" \
   --local-stream-response-text "$ACTRAIL_XIAOO_RESPONSE_MARKER" \
+  --local-tool-command "$TOOL" \
   --local-stream-reasoning-tokens 3 \
   --response-chunk-delay-seconds "$PROVIDER_DELAY" \
   >"$PROVIDER_STDOUT" 2>"$PROVIDER_STDERR" &
@@ -113,12 +123,11 @@ done
 DEEPSEEK_API_KEY="$LOCAL_API_KEY" \
   "$ACTRAIL_XIAOO_BIN" --cli run \
     --config "$ACTRAIL_XIAOO_CONFIG" \
-    --no-tools \
-    --max-turns 1 \
+    --tools bash \
+    --max-turns 3 \
     --prompt "$ACTRAIL_XIAOO_PROMPT" \
     >"$XIAOO_STDOUT" 2>"$ACTRAIL_XIAOO_COORD_DIR/xiaoo.stderr" &
 XIAOO_PID=$!
-touch "$XIAOO_ACTIVE"
 
 set +e
 wait "$XIAOO_PID"
@@ -131,7 +140,8 @@ cat "$XIAOO_STDOUT"
 [ -s "$XIAOO_STDOUT" ] || fail "xiaoO returned an empty reply"
 
 remaining=10
-while ! grep -q '^proxy_local_stream ' "$PROVIDER_STDOUT" 2>/dev/null; do
+grep -q '^proxy_local_stream turn=tool-call-1 ' "$PROVIDER_STDOUT" || fail "missing tool turn"
+while ! grep -q '^proxy_local_stream turn=final ' "$PROVIDER_STDOUT" 2>/dev/null; do
   [ "$remaining" -gt 0 ] || {
     cat "$PROVIDER_STDOUT" >&2 || true
     fail "provider did not record the xiaoO streaming request"

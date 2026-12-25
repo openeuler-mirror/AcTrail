@@ -37,21 +37,11 @@
 
 ## 快速运行
 
-从仓库根目录显式运行：
+在仓库根目录以具备构建环境的 root 身份运行。此宿主用例沿用系统 release 安装流程，无需 Kata 配置。
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 \
-deploy/virtual-container/host/run-v2-tests.sh \
-  --case sandbox_oom_killed_alert_host \
-  --color never \
-  --fail-fast
+python3.11 tests/e2e/regression/test_all.py --case sandbox_oom_killed_alert_host
 ```
-
-`run-v2-tests.sh` 会在需要时申请 sudo，并保留调用用户的 `CARGO_HOME`、
-`RUSTUP_HOME`、`~/.cargo/bin`、`~/.local/bin` 和现有 `PATH`。该宿主 case 不需要本机 profile。
-
-如果绕过该入口直接调用 `tests/e2e/regression/test_all.py`，调用方仍须以 root
-运行，并自行确保 root 环境能够找到 Python、Cargo 和 Rustup。
 
 ## 手动测试
 

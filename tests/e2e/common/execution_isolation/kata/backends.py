@@ -219,27 +219,21 @@ class ExecutionIsolationBackend:
             "2>&1 | grep -q -- --tools; "
         )
 
-    def external_problem(self, runner: CommandRunner, timeout_seconds: float) -> str | None:
+    def external_problem(
+        self, runner: CommandRunner, timeout_seconds: float, *, search_path: str | None = None,
+    ) -> str | None:
         if self.snapshotter != "devmapper":
             return None
-        if shutil.which("dmsetup") is None:
+        if shutil.which("dmsetup", path=search_path) is None:
             return "dmsetup is unavailable for the Firecracker devmapper snapshotter"
         plugin_type = "io.containerd.snapshotter.v1"
-        try:
-            result = runner.run(
-                (
-                    "ctr",
-                    "plugins",
-                    "list",
-                    f"type=={plugin_type},id==devmapper",
-                ),
-                timeout=timeout_seconds,
-            )
-        except (OSError, RuntimeError) as error:
-            return f"cannot inspect the containerd devmapper snapshotter: {error}"
+        result = runner.run(
+            ("ctr", "plugins", "list", f"type=={plugin_type},id==devmapper"),
+            timeout=timeout_seconds,
+        )
         if result.returncode != 0:
             diagnostic = result.diagnostic or f"exit={result.returncode}"
-            return f"containerd devmapper snapshotter probe failed: {diagnostic}"
+            raise RuntimeError(f"containerd devmapper snapshotter probe failed: {diagnostic}")
         matches: list[tuple[str, ...]] = []
         for line in result.stdout.splitlines():
             columns = tuple(line.split())
@@ -249,11 +243,14 @@ class ExecutionIsolationBackend:
                 and columns[1] == "devmapper"
             ):
                 matches.append(columns)
-        if len(matches) != 1:
-            return (
-                "containerd devmapper snapshotter is not registered exactly once"
-            )
+        rows = [line for line in result.stdout.splitlines() if line.strip() and not line.startswith("TYPE ")]
+        if not rows:
+            return "containerd devmapper snapshotter is not registered"
+        if len(rows) != 1 or len(matches) != 1:
+            raise RuntimeError(f"unexpected devmapper plugin list: {result.stdout}")
         status = matches[0][-1].lower()
+        if status not in ("ok", "skip", "error"):
+            raise RuntimeError(f"unknown devmapper status: {status}")
         if status != "ok":
             return (
                 "containerd devmapper snapshotter is unavailable: "

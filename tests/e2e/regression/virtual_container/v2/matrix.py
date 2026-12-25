@@ -13,15 +13,13 @@ class InterfaceCase:
     command: tuple[str, ...]
     expected_markers: tuple[str, ...]
     expect_failure: bool = False
-    refreshable_failure: bool = False
 
 
 @dataclass(frozen=True)
 class DataCase:
     name: str
     needs_tls: bool
-    needs_ebpf: bool
-    expected_markers: tuple[str, ...]
+    needs_network: bool = False
 
 
 INTERFACE_CASES = (
@@ -42,7 +40,8 @@ INTERFACE_CASES = (
         name="launch",
         gid_delta=0,
         command=(
-            "/opt/actrail/bin/actrail-launch",
+            "/opt/actrail/cli/actrailctl",
+            "launch",
             "--name",
             TRACE_TITLE_TOKEN,
             "--",
@@ -57,9 +56,11 @@ INTERFACE_CASES = (
         name="namespace",
         gid_delta=0,
         command=(
-            "/opt/actrail/bin/actrail-launch",
+            "/opt/actrail/cli/actrailctl",
+            "launch",
             "--name",
             TRACE_TITLE_TOKEN,
+            "--exit-settle",  # The VM is torn down after this last interface case.
             "--",
             "/opt/actrail-test/assert-pid-namespace",
         ),
@@ -68,36 +69,9 @@ INTERFACE_CASES = (
 )
 
 
+# All three cells require eBPF capture. Only combo asserts network events.
 DATA_CASES = (
-    DataCase(
-        name="tls-only",
-        needs_tls=True,
-        needs_ebpf=True,
-        expected_markers=(
-            "TlsUserSpace",
-            "SSL_write",
-            "SSL_read",
-        ),
-    ),
-    DataCase(
-        name="ebpf-only",
-        needs_tls=False,
-        needs_ebpf=True,
-        expected_markers=(
-            "host_ebpf:enabled",
-            "events",
-            "network_events",
-        ),
-    ),
-    DataCase(
-        name="combo",
-        needs_tls=True,
-        needs_ebpf=True,
-        expected_markers=(
-            "host_ebpf:enabled",
-            "TlsUserSpace",
-            "SSL_write",
-            "SSL_read",
-        ),
-    ),
+    DataCase("tls-only", needs_tls=True),
+    DataCase("ebpf-only", needs_tls=False),
+    DataCase("combo", needs_tls=True, needs_network=True),
 )

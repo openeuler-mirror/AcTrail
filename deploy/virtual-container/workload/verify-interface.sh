@@ -58,7 +58,7 @@ done
 for relative in \
   bin/actrailctl \
   bin/actrailctl-private \
-  bin/actrail-launch \
+  cli/actrailctl \
   etc/actrail/operator.conf \
   lib/libactrail_tls_payload_probe_sync.so \
   WORKLOAD-INTERFACE \
@@ -67,7 +67,7 @@ for relative in \
 done
 [ -x "$ROOT/bin/actrailctl" ] || fail "actrailctl is not executable"
 [ -x "$ROOT/bin/actrailctl-private" ] || fail "actrailctl-private is not executable"
-[ -x "$ROOT/bin/actrail-launch" ] || fail "actrail-launch is not executable"
+[ -x "$ROOT/cli/actrailctl" ] || fail "cli/actrailctl is not executable"
 
 (
   cd "$ROOT"

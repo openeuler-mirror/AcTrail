@@ -27,7 +27,6 @@ STARTUP_DEPENDENCY="optional"
 WITH_VIEWER=0
 WITH_SANDBOX_OBSERVER=0
 SECCOMP_NOTIFY="disabled"
-SECCOMP_NOTIFY_PATCH="$SCRIPT_DIR/seccomp-notify.toml"
 SOCKET_GID=39000
 MIN_FREE_BYTES=$((32 * 1024 * 1024))
 
@@ -189,13 +188,11 @@ case "$STARTUP_DEPENDENCY" in
   *) fail "--startup-dependency must be optional or required" ;;
 esac
 case "$SECCOMP_NOTIFY" in
-  disabled) ;;
-  auto|required)
-    [[ -f "$SECCOMP_NOTIFY_PATCH" ]] \
-      || fail "seccomp-notify config not found: $SECCOMP_NOTIFY_PATCH"
-    ;;
+  disabled) SECCOMP_NOTIFY_PATCH="$SCRIPT_DIR/seccomp-disabled.toml" ;;
+  auto|required) SECCOMP_NOTIFY_PATCH="$SCRIPT_DIR/seccomp-notify.toml" ;;
   *) fail "--seccomp-notify must be disabled, auto or required" ;;
 esac
+[[ -f "$SECCOMP_NOTIFY_PATCH" ]] || fail "missing config: $SECCOMP_NOTIFY_PATCH"
 (( SOCKET_GID > 0 && SOCKET_GID <= 2147483647 )) \
   || fail "--socket-gid must be between 1 and 2147483647"
 
@@ -227,7 +224,7 @@ rootfs_target() {
 }
 
 elf_machine() {
-  readelf -h "$1" 2>/dev/null \
+  LC_ALL=C readelf -h "$1" 2>/dev/null \
     | awk -F: '/^[[:space:]]*Machine:/ {
         sub(/^[[:space:]]+/, "", $2)
         print $2
@@ -422,10 +419,7 @@ fi
 while IFS= read -r library; do
   install -m 0644 "$library" "$private_lib_dir/$(basename "$library")"
 done < <(find "$BUNDLE/lib" -maxdepth 1 -type f -print | LC_ALL=C sort)
-operator_patches=(--patch "$CONFIG")
-if [[ "$SECCOMP_NOTIFY" != "disabled" ]]; then
-  operator_patches+=(--patch "$SECCOMP_NOTIFY_PATCH")
-fi
+operator_patches=(--patch "$CONFIG" --patch "$SECCOMP_NOTIFY_PATCH")
 if [[ -n "$OTEL_ENDPOINT" ]]; then
   install -d -m 0755 "$plugin_config_dir" "$plugin_manifest_dir"
   actrail_write_guest_otel_endpoint_config \

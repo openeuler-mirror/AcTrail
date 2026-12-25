@@ -1,5 +1,7 @@
 # AcTrail Tests
 
+Kata 测试需要 Python 3.11 或更高版本。测试机的首次配置、五项回归命令和日志位置见 [Kata 回归](e2e/regression/README.md#kata-回归)。
+
 测试按验证范围组织：
 
 | 目录 | 职责 |
@@ -22,7 +24,7 @@ cargo build --release
 
 | 测例项 | 运行指令 | 测试目标 | 预期现象 |
 | --- | --- | --- | --- |
-| Virtual-container deployment | `sudo -E python3 tests/e2e/regression/test_all.py --case virtual_container` | 按 E2E 规范汇总 guest bundle、systemd/rootfs、workload 接口及 StratoVirt/Cloud Hypervisor Kata E2E。 | 外部虚拟化条件缺失为 SKIPPED；AcTrail、部署契约或采集断言失败为 FAILED；完整矩阵通过为 PASSED。 |
+| Virtual-container deployment | `sudo -E python3.11 tests/e2e/regression/test_all.py --case virtual_container` | 按 E2E 规范汇总 guest bundle、systemd/rootfs、workload 接口及 StratoVirt/Cloud Hypervisor Kata E2E。 | 外部虚拟化条件缺失为 SKIPPED；AcTrail、部署契约或采集断言失败为 FAILED；完整矩阵通过为 PASSED。 |
 | E2E 默认回归 | `sudo -E python3.11 tests/e2e/regression/test_all.py` | 运行默认回归集合。 | 汇总各测例的 PASSED、FAILED 或 SKIPPED 结果。 |
 | E2E 测例清单 | `python3.11 tests/e2e/regression/test_all.py --list` | 查看可选测例。 | 输出测例清单。 |
 | xiaoO LLM 观测 | `sudo -E python3.11 tests/e2e/regression/test_all.py --case probe_xiaoo_llm` | 运行真实 xiaoO 并验证 LLM 请求响应及关联证据。 | trace 正常结束，响应包含指定 marker，动作关联符合断言。 |

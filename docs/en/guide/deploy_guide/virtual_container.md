@@ -46,18 +46,17 @@ flowchart LR
 
 - Both the host and guest must run openEuler 24.03 on x86_64 or aarch64. The host requires root access, a working `/dev/kvm`, at least 16 GiB of memory, and at least 40 GiB of disk space.
 - All packages, the Kata static archive, the guest kernel, and the images must match the host architecture. The host must have access to OS repositories, release files, image registries, and the model service.
-- Run the following host commands in the same **root Bash session** until instructed to enter the workload container.
+- Open two **root Bash sessions** on the host. Keep terminal A open for deployment, startup, verification, and cleanup. Use terminal B to enter the workload container and run the agent.
 
 ## Dependencies and sources
 
 | Dependency | Source and purpose |
 | --- | --- |
-| AcTrail RPM | [AcTrail releases](https://gitcode.com/openeuler/AcTrail/releases/latest/) provide the programs, TLS runtime libraries, and plugins |
-| AcTrail source code | Get the version that matches the RPM from the [AcTrail repository](https://gitcode.com/openeuler/AcTrail) for the guest base image build tools and configuration templates |
+| AcTrail RPM | Select a build with the Kata tools, templates, programs, TLS runtime libraries and plugins from [AcTrail releases](https://gitcode.com/openeuler/AcTrail/releases/latest/) |
 | Host runtime and tools | containerd, StratoVirt, CNI plugins, Podman, socat, Squid, and image build tools from the openEuler repositories |
 | Kata | Extract the [3.32.0 static archive](https://github.com/kata-containers/kata-containers/releases/tag/3.32.0) to `/opt/kata` for the runtime, shim, kata-agent, Cloud Hypervisor, and configuration templates |
 | Guest kernel | `6.18.56-208-debug` or a compatible kernel that supports eBPF collection, virtio-fs file sharing, and vsock communication |
-| Guest base image | Build an openEuler 24.03 LTS SP3 image using the repository tools and the Kata static archive |
+| Guest base image | Build an openEuler 24.03 LTS SP3 image using the tools in the RPM and the Kata static archive |
 | Collector | Install the [OpenTelemetry Collector Contrib 0.157.0](https://github.com/open-telemetry/opentelemetry-collector-releases/releases/tag/v0.157.0) RPM for your host architecture |
 | Agent | [xiaoO 0.2.3 RPM](https://gitcode.com/openeuler/xiaoO) or one of two npm packages, `opencode-ai@1.19.5` and `@anthropic-ai/claude-code@2.1.325` |
 
@@ -70,7 +69,7 @@ flowchart LR
     Input["Gather prerequisites<br/>RPMs / Kata / kernel / image"] --> Runtime["Install the host runtime<br/>Prepare the guest base image"]
     Runtime --> Net["Assign subnet and addresses<br/>Set up network, agent, proxy, and Collector"]
     Net --> Guest["Install the guest daemon<br/>Configure the service and export"]
-    Guest --> Task["Start the workload<br/>Run the agent"]
+    Guest --> Task["A starts the background container<br/>B runs the agent"]
 ```
 
 ## Installation and configuration
@@ -85,12 +84,20 @@ RPM_NAME='<AcTrail RPM filename>'
 export RPM="$INPUT/$RPM_NAME"
 dnf install -y "$RPM"
 dnf install -y containerd stratovirt containernetworking-plugins podman \
-  socat squid firewalld nodejs npm curl jq python3 bpftool \
+  socat squid firewalld nodejs npm curl jq python3 bpftool binutils gawk sed grep \
   iproute util-linux parted e2fsprogs cpio gzip tar zstd file findutils \
   bash coreutils ca-certificates glibc-common kmod systemd-udev
 ```
 
 If you use only CH, you can omit `stratovirt` from the DNF command. The Kata static archive in the next step provides the CH executable.
+
+Use an AcTrail RPM that includes the Kata deployment tools. If this check fails, obtain a package containing the tools before continuing.
+
+```bash
+export DEPLOY=/usr/libexec/actrail/kata
+test -x "$DEPLOY/host/cni-netns.sh" && echo cni-netns-ready
+python3 "$DEPLOY/host/prepare-artifacts.py" --help
+```
 
 **Install Collector Contrib.** Download the **Linux Contrib RPM for version 0.157.0** from the Collector releases page in the dependency table and save it in the directory specified by `INPUT`.
 
@@ -103,13 +110,11 @@ You will use `otelcol-contrib` to configure and start the receiver later. See [C
 
 ### Prepare the deployment directory and Kata runtime
 
-The `SB` directory holds the images, configuration, and working directory for this deployment. The following commands create a new directory. To use a fixed location, replace the first line with `export SB='<absolute path to a new deployment directory>'`. Download the source version that matches the RPM from the AcTrail repository above and extract it. Set `SRC` to the extracted source directory.
+`SB` holds the base image, export configuration and workspace. The RPM provides the deployment tools and templates.
 
 ```bash
 export SB=$(mktemp -d /var/tmp/actrail-kata.XXXXXX)
 install -d -m 0755 "$SB"
-SRC='<absolute path to the AcTrail source directory>'
-export DEPLOY="$SRC/deploy/virtual-container"
 export BACKEND=stratovirt  # For Cloud Hypervisor, change this to cloud-hypervisor
 export IMAGE=localhost/actrail-workload:24.03
 export BASE_IMAGE="$SB/base.img"
@@ -148,15 +153,21 @@ Build the agent's runtime image and create the `actrail` user. Podman pulls the 
 cat > "$SB/build/Containerfile" <<'EOF'
 FROM docker.io/openeuler/openeuler:24.03-lts
 RUN dnf install -y bash ca-certificates curl nodejs npm python3 util-linux shadow \
-    coreutils glibc-common libgcc \
+    coreutils gawk grep sed glibc-common libgcc \
     && groupadd -g 39000 actrail \
     && useradd -u 1000 -g 39000 -m -s /bin/bash actrail \
     && dnf clean all
+ENV PATH="/opt/actrail/cli:${PATH}:/opt/agent"
 CMD ["/bin/bash"]
 EOF
 podman build --format oci -t "$IMAGE" "$SB/build"
-podman save --format oci-archive -o "$SB/workload.tar" "$IMAGE"
-ctr -n default images import "$SB/workload.tar"
+(
+  set -e
+  tmp=$(mktemp -d "$SB/build/import.XXXXXX")
+  trap 'rm -f -- "$tmp/workload.tar" && rmdir -- "$tmp"' EXIT
+  podman save --format oci-archive -o "$tmp/workload.tar" "$IMAGE"
+  ctr -n default images import "$tmp/workload.tar"
+)
 ```
 
 ### Prepare the guest kernel and base image
@@ -171,7 +182,6 @@ The following tool uses DNF to install basic guest dependencies such as systemd 
 
 ```bash
 bash "$DEPLOY/guest/build-openeuler-image.sh" \
-  --rootfs "$SB/rootfs" \
   --output-image "$BASE_IMAGE" \
   --kata-initrd /opt/kata/share/kata-containers/kata-containers-initrd.img \
   --expected-agent-version 3.32.0 --require-agent-policy
@@ -213,11 +223,11 @@ The example uses a `/24` subnet. Choose values for `BR`, `SUBNET`, and the ports
 ```bash
 export BR=actrail-cni0 GW=10.89.77.1 SUBNET=10.89.77.0/24
 export PROXY_PORT=3128 COL_PORT=4318 GUEST_PORT=14318
-export CNI_CONFIG="$SB/cni.json"
+export ACTRAIL_TEST_CNI_CONFIG="$SB/cni.json"
 ip link add "$BR" type bridge
 ip addr add "$GW/24" dev "$BR"
 ip link set "$BR" up
-cat > "$CNI_CONFIG" <<EOF
+cat > "$ACTRAIL_TEST_CNI_CONFIG" <<EOF
 {
   "cniVersion":"0.4.0", "name":"actrail-test", "type":"bridge",
   "bridge":"$BR", "isGateway":true, "ipMasq":false,
@@ -225,10 +235,11 @@ cat > "$CNI_CONFIG" <<EOF
 }
 EOF
 CNI_BRIDGE=$(rpm -ql containernetworking-plugins | awk '/\/bridge$/ {print; exit}')
-export CNI_PATH=$(dirname "$CNI_BRIDGE")
+export ACTRAIL_TEST_CNI_PATH="${CNI_BRIDGE%/*}"
+test -x "$CNI_BRIDGE" && test -x "$ACTRAIL_TEST_CNI_PATH/host-local" && echo cni-plugins-ready
 ```
 
-Configure a firewall zone for the new bridge to allow the guest to access the host proxy. If the `actrail-test` zone already exists, skip the command that creates it.
+After `cni-plugins-ready` appears, configure a firewall zone for the new bridge to allow the guest to access the host proxy. If the `actrail-test` zone already exists, skip the command that creates it.
 
 ```bash
 systemctl enable --now firewalld
@@ -243,7 +254,7 @@ firewall-cmd --reload
 The guest sends records directly to the Collector on the host through its network interface. Run the following commands if you choose this option.
 
 ```bash
-export MODE=network
+export EGRESS=network
 export OTEL_ENDPOINT="http://$GW:$COL_PORT/v1/traces"
 firewall-cmd --permanent --zone=actrail-test --add-port="$COL_PORT/tcp"
 firewall-cmd --reload
@@ -254,18 +265,9 @@ firewall-cmd --reload
 A local relay in the guest forwards records over vsock to the Collector on the host. If you choose this option, skip the CNI export commands above and run the following commands.
 
 ```bash
-export MODE=vsock
+export EGRESS=vsock
 export VSOCK_PORT=43180
 export OTEL_ENDPOINT="http://127.0.0.1:$GUEST_PORT/v1/traces"
-```
-
-#### Prepare the common directory for the image and configuration
-
-**Complete this section after choosing either CNI or vsock export.** Use the selected `MODE` to create a directory for the guest image and configuration. The remaining steps use this directory.
-
-```bash
-ART="$SB/$MODE"
-install -d "$ART"
 ```
 
 ### Prepare the agent and mount directory
@@ -276,30 +278,33 @@ Choose an agent, install it on the host, and copy its executable to the mount di
 
 ```bash
 AGENT=xiaoo
+AGENT_DIR="$SB/agents/$AGENT"
 AGENT_COMMAND=xiaoo
 XIAOO_RPM_NAME='<xiaoO RPM filename>'
 dnf install -y "$INPUT/$XIAOO_RPM_NAME"
-install -D -m 0755 /usr/bin/xiaoo "$SB/agents/$AGENT/$AGENT_COMMAND"
+install -D -m 0755 /usr/bin/xiaoo "$AGENT_DIR/$AGENT_COMMAND"
 ```
 
 **OpenCode**
 
 ```bash
 AGENT=opencode
+AGENT_DIR="$SB/agents/$AGENT"
 AGENT_COMMAND=opencode.exe
 npm install -g opencode-ai@1.19.5
 install -D -m 0755 "$(npm root -g)/opencode-ai/bin/opencode.exe" \
-  "$SB/agents/$AGENT/$AGENT_COMMAND"
+  "$AGENT_DIR/$AGENT_COMMAND"
 ```
 
 **Claude Code**
 
 ```bash
 AGENT=claude
+AGENT_DIR="$SB/agents/$AGENT"
 AGENT_COMMAND=claude.exe
 npm install -g @anthropic-ai/claude-code@2.1.325
 install -D -m 0755 "$(npm root -g)/@anthropic-ai/claude-code/bin/claude.exe" \
-  "$SB/agents/$AGENT/$AGENT_COMMAND"
+  "$AGENT_DIR/$AGENT_COMMAND"
 ```
 
 Give the workload user write access to the working directory.
@@ -361,275 +366,145 @@ EOF
 
 #### Start vsock forwarding on the host
 
-Host forwarding is required only for `MODE=vsock`. CNI export connects directly to the Collector. StratoVirt uses an AF_VSOCK listener on the host.
+Host forwarding is required only for `EGRESS=vsock`. CNI export connects directly to the Collector. StratoVirt uses an AF_VSOCK listener on the host.
 
 ```bash
-if [[ "$MODE" == vsock && "$BACKEND" == stratovirt ]]; then
+if [[ "$EGRESS" == vsock && "$BACKEND" == stratovirt ]]; then
   modprobe vhost_vsock
   socat -d -d VSOCK-LISTEN:$VSOCK_PORT,fork TCP4:127.0.0.1:$COL_PORT \
     >"$SB/vsock.log" 2>&1 &
 fi
 ```
 
-**Export over vsock with CH.** Each VM uses a separate Unix socket at `/run/vc/vm/<sandbox>/clh.sock_$VSOCK_PORT`. On the host, install the forwarding scripts and systemd units from the source tree, set the ports used in this guide, and enable the directory watcher. It starts and stops the corresponding forwarding instance as each VM starts and stops.
+**Export over vsock with CH.** Each VM uses a separate Unix socket at `/run/vc/vm/<sandbox>/clh.sock_$VSOCK_PORT`. On the host, configure the systemd units to use the forwarding scripts in the RPM, set the ports, and enable the directory watcher. It starts and stops the corresponding forwarding instance as each VM starts and stops.
 
 ```bash
-if [[ "$MODE" == vsock && "$BACKEND" == cloud-hypervisor ]]; then
+if [[ "$EGRESS" == vsock && "$BACKEND" == cloud-hypervisor ]]; then
   CH_EGRESS="$DEPLOY/vsock-egress"
   CH_DROPIN=/etc/systemd/system/actrail-vsock-host-cloud-hypervisor@.service.d
-  install -d /usr/local/libexec/actrail-vsock-egress "$CH_DROPIN"
-  install -m 0755 "$CH_EGRESS/host-bridge.sh" "$CH_EGRESS/ch-reconcile.sh" \
-    /usr/local/libexec/actrail-vsock-egress/
-  install -m 0644 "$CH_EGRESS"/systemd/actrail-vsock-host-cloud-hypervisor* \
-    /etc/systemd/system/
+  install -d "$CH_DROPIN"
+  for unit in "$CH_EGRESS"/systemd/actrail-vsock-host-cloud-hypervisor*; do
+    sed "s|/usr/local/libexec/actrail-vsock-egress/|$CH_EGRESS/|g" "$unit" > "/etc/systemd/system/$(basename "$unit")"
+  done
   cat > "$CH_DROPIN/ports.conf" <<EOF
 [Service]
 ExecStart=
-ExecStart=/usr/local/libexec/actrail-vsock-egress/host-bridge.sh --backend cloud-hypervisor --clh-vsock-socket /run/vc/vm/%I/clh.sock --vsock-port $VSOCK_PORT --collector-port $COL_PORT
+ExecStart=$CH_EGRESS/host-bridge.sh --backend cloud-hypervisor --clh-vsock-socket /run/vc/vm/%I/clh.sock --vsock-port $VSOCK_PORT --collector-port $COL_PORT
 EOF
   systemctl daemon-reload
   systemctl enable --now actrail-vsock-host-cloud-hypervisor-reconcile.path
 fi
 ```
 
-For guest forwarding on either backend, see “Configure services to start at guest boot” below.
+### Prepare and activate the deployment
 
-### Install and configure the collection daemon in the guest
-
-On the host, work on a copy of the guest image. Use the programs, TLS runtime libraries, and plugins from the installed AcTrail RPM.
-
-#### Copy the programs and runtime libraries
-
-Mount a copy of the base image, install the collection daemon in the guest, and place the client in `workload-bundle`. Use `ldd` to find the paths of the shared libraries to copy.
+Run the following commands on the host after setting `EGRESS`, `BACKEND`, `OTEL_ENDPOINT` and `KERNEL`. The tool reads the programs, runtime libraries and dedicated Guest OTEL plugin template from the RPM, installs the collection service into a copy of the base image, and prepares the client directory and Kata configuration.
 
 ```bash
-BUNDLE="$ART/workload-bundle"
-MOUNT_DIR="$ART/mnt"
-install -d "$BUNDLE/bin" "$BUNDLE/lib" "$BUNDLE/etc/actrail" "$MOUNT_DIR"
-cp --sparse=always --reflink=auto "$BASE_IMAGE" "$ART/guest.img"
-LOOP_DEV=$(losetup --find --show --partscan "$ART/guest.img")
-trap 'if mountpoint -q "$MOUNT_DIR"; then umount "$MOUNT_DIR"; fi; losetup -d "$LOOP_DEV"' EXIT
-udevadm settle
-mount "$LOOP_DEV"p1 "$MOUNT_DIR"
-GUEST_CONF="$MOUNT_DIR/etc/actrail"
-UNITS="$MOUNT_DIR/usr/lib/systemd/system"
-install -d "$GUEST_CONF/plugins/otel-http" \
-  "$MOUNT_DIR/usr/local/bin" "$MOUNT_DIR/usr/local/lib/actrail"
-install -m 0755 /usr/bin/actraild /usr/bin/actrailctl "$MOUNT_DIR/usr/local/bin/"
-install -m 0755 /usr/bin/actrailctl "$BUNDLE/bin/"
-install -m 0755 /usr/bin/libactrail_tls_payload_probe_sync{,-musl}.so "$BUNDLE/lib/"
-ldd /usr/bin/actraild /usr/bin/actrailctl /usr/bin/libactrail_tls_payload_probe_sync.so \
-  > "$ART/dependencies.txt"
-while read -r LIB; do
-  case "$(basename "$LIB")" in
-    libc.so.*|libpthread.so.*|libdl.so.*|libm.so.*|libgcc_s.so.*|librt.so.*|libresolv.so.*) continue ;;
-  esac
-  install -m 0644 "$LIB" "$BUNDLE/lib/"
-done < <(awk '$2=="=>" && $3 ~ /^\// {print $3}' "$ART/dependencies.txt" | sort -u)
-cp -a "$BUNDLE/lib/." "$MOUNT_DIR/usr/local/lib/actrail/"
-chroot "$MOUNT_DIR" groupadd -g 39000 actrail
-```
-
-#### Generate the collection and client configurations
-
-Use the `guest/operator.conf` template to generate the collection configuration, enable file observation and request header redaction, and set the export endpoint selected during [network configuration](#configure-networking-and-record-export).
-
-```bash
-cp "$DEPLOY/guest/operator.conf" "$ART/guest.patch.toml"
-cat >> "$ART/guest.patch.toml" <<'EOF'
-
-[checkpoint]
-catalog_path = "/run/actrail/private/checkpoint.db"
-[plugins.startup]
-enabled = true
-[[plugins.startup.load]]
-instance = "kata-guest.otel-http"
-manifest = "/usr/share/actrail/plugins/otel-http/otel-http.plugin.toml"
-plugin_config = "/etc/actrail/plugins/otel-http/otel-http.config.toml"
-EOF
-actrailctl init --output "$GUEST_CONF/operator.conf" --patch "$ART/guest.patch.toml"
-sed -e 's|/dev/actrail/|/run/actrail/|g' \
-  -e 's|/usr/local/lib/actrail/|/opt/actrail/lib/|g' \
-  "$GUEST_CONF/operator.conf" > "$BUNDLE/etc/actrail/operator.conf"
-chmod 0644 "$BUNDLE/etc/actrail/operator.conf"
-PLUGIN=/usr/share/actrail/plugins/otel-http
-install -d "$MOUNT_DIR/usr/share/actrail/plugins"
-cp -a "$PLUGIN" "$MOUNT_DIR/usr/share/actrail/plugins/"
-sed -E '/^"(file\.(modify|read|write|bulk_read)|fs\.enumerate|http\.message)" *=/s/= .*/= true/' \
-  "$PLUGIN/otel-http.config.toml" > "$GUEST_CONF/plugins/otel-http/otel-http.config.toml"
-sed -i -E "s|^endpoint = .*|endpoint = \"$OTEL_ENDPOINT\"|" \
-  "$GUEST_CONF/plugins/otel-http/otel-http.config.toml"
-```
-
-#### Configure services to start at guest boot
-
-Configure the collection daemon to start at boot and prepare writable directories for the runtime configuration and records. The daemon runs as `root:actrail`. To access the shared sockets, the `actrail` group must have the same GID in the guest and container (39000 in this example).
-
-```bash
-install -d "$MOUNT_DIR/usr/lib/tmpfiles.d" "$UNITS/kata-agent.service.d"
-cat > "$MOUNT_DIR/usr/lib/tmpfiles.d/actrail.conf" <<'EOF'
-d /dev/actrail 0750 root actrail -
-EOF
-cat > "$UNITS/actraild.service" <<'EOF'
-[Unit]
-Description=AcTrail Guest observation service
-After=local-fs.target
-[Service]
-User=root
-Group=actrail
-Environment=LD_LIBRARY_PATH=/usr/local/lib/actrail
-RuntimeDirectory=actrail
-RuntimeDirectoryMode=0750
-ExecStartPre=/usr/bin/mkdir -p /run/actrail/private
-ExecStartPre=/usr/bin/chmod 0700 /run/actrail/private
-ExecStartPre=/usr/bin/systemd-tmpfiles --create --prefix=/dev/actrail
-ExecStartPre=/usr/bin/cp -r /etc/actrail/. /run/actrail/private/conf
-ExecStart=/usr/local/bin/actraild --config /run/actrail/private/conf/operator.conf run
-TimeoutStartSec=60
-TimeoutStopSec=30
-Restart=on-failure
-[Install]
-WantedBy=multi-user.target kata-containers.target
-EOF
-cat > "$UNITS/kata-agent.service.d/10-actrail-interface.conf" <<'EOF'
-[Service]
-ExecStartPre=/usr/bin/systemd-tmpfiles --create --prefix=/dev/actrail
-EOF
-systemctl --root="$MOUNT_DIR" enable actraild.service
-```
-
-Only vsock mode requires the following forwarding service in the guest.
-
-```bash
-if [[ "$MODE" == vsock ]]; then
-  cat > "$UNITS/actrail-vsock-guest-bridge.service" <<EOF
-[Unit]
-Description=AcTrail Guest record relay
-After=local-fs.target
-[Service]
-ExecStart=/usr/bin/socat -d -d TCP4-LISTEN:$GUEST_PORT,bind=127.0.0.1,reuseaddr,fork VSOCK-CONNECT:2:$VSOCK_PORT
-Restart=on-failure
-[Install]
-WantedBy=multi-user.target kata-containers.target
-EOF
-  systemctl --root="$MOUNT_DIR" enable actrail-vsock-guest-bridge.service
-fi
-```
-
-#### Finalize the image and Kata configuration
-
-Unmount the guest image, then copy the Kata configuration template for the selected `BACKEND`.
-
-```bash
-umount "$MOUNT_DIR"
-losetup -d "$LOOP_DEV"
-trap - EXIT
+unset ART
 case "$BACKEND" in
-  stratovirt) KATA_TEMPLATE=configuration-stratovirt.toml ;;
-  cloud-hypervisor) KATA_TEMPLATE=configuration-clh.toml ;;
+  stratovirt) HV=/usr/bin/stratovirt ;;
+  cloud-hypervisor) HV=/opt/kata/bin/cloud-hypervisor ;;
 esac
-cp "/opt/kata/share/defaults/kata-containers/$KATA_TEMPLATE" \
-  "$ART/configuration-data.toml"
+case "$EGRESS" in
+  network) EGRESS_ARGS=(--egress-mode network) ;;
+  vsock) EGRESS_ARGS=(--egress-mode vsock-bridge --vsock-port "$VSOCK_PORT") ;;
+esac
+python3 "$DEPLOY/host/prepare-artifacts.py" \
+  --backend "$BACKEND" --hypervisor "$HV" --kernel "$KERNEL" \
+  --image-source "$BASE_IMAGE" --workload-image "$IMAGE" --image-pull-policy never \
+  "${EGRESS_ARGS[@]}" --otel-endpoint "$OTEL_ENDPOINT" --activate &&
+  ART=$(readlink -e "/var/lib/actrail/kata/current/$BACKEND-$EGRESS")
 ```
 
-Edit `$ART/configuration-data.toml`. Update only the group of fields below that corresponds to your backend and leave the rest of the template unchanged. Set `kernel` to the actual path specified by `KERNEL` earlier and `image` to the actual path of `$ART/guest.img` for this deployment. Enter full paths in the TOML file without shell variables.
-
-**StratoVirt**
-
-```toml
-[hypervisor.stratovirt]
-path = "/usr/bin/stratovirt"
-valid_hypervisor_paths = ["/usr/bin/stratovirt"]
-kernel = "<absolute path to the guest kernel file>"
-image = "<absolute path to guest.img for this deployment>"
-initrd = ""
-rootfs_type = "ext4"
-```
-
-**Cloud Hypervisor (CH)**
-
-```toml
-[hypervisor.clh]
-path = "/opt/kata/bin/cloud-hypervisor"
-valid_hypervisor_paths = ["/opt/kata/bin/cloud-hypervisor"]
-kernel = "<absolute path to the CH guest kernel file>"
-image = "<absolute path to guest.img for this deployment>"
-initrd = ""
-rootfs_type = "ext4"
-```
+Continue only if the command succeeds and prints `ACTRAIL_ARTIFACTS_READY`. On failure, resolve the error before proceeding to avoid using an older deployment. Each version contains `guest.img`, `configuration-data.toml`, `workload-bundle/` and `manifest.json`. The tool reuses a valid cached package when its inputs match. Each backend and export mode pair has one `current` link. The `--activate` option updates it after successful preparation. Activation leaves older packages on disk. Monitor free space and remove old packages only during offline maintenance after checking all links, configuration, processes and mounts for references. A read-only mount provides the client and its libraries to the workload.
 
 ## Startup and verification
 
-### Start the workload container
+### Terminal A · Start the workload container on the host
 
-In the original host terminal, create a network namespace, connect it to the CNI bridge, and start the Kata workload.
+Use the session where you completed deployment. `EGRESS` selects the trace export path. `CID` names both the container and its network namespace. Both export paths use `cni-netns.sh add` to set up the agent's network. Pass the returned path to `ctr run --with-ns`.
 
 ```bash
-TASK_NAME="actrail-$AGENT-$(date +%Y%m%d-%H%M%S)"
-export CNI_CONTAINERID="$TASK_NAME"
-export CNI_NETNS="/run/netns/$TASK_NAME"
-export CNI_IFNAME=eth0
-ip netns add "$TASK_NAME"
-CNI_COMMAND=ADD "$CNI_PATH/bridge" < "$CNI_CONFIG"
-ctr -n default run --rm -t --runtime io.containerd.kata332.v2 \
-  --runtime-config-path "$ART/configuration-data.toml" \
-  --with-ns "network:$CNI_NETNS" \
-  --env TERM=xterm-256color --env "TRACE=$MODE-$TASK_NAME" \
-  --env "AGENT_COMMAND=$AGENT_COMMAND" \
-  --env "HTTP_PROXY=http://$GW:$PROXY_PORT" --env "HTTPS_PROXY=http://$GW:$PROXY_PORT" \
-  --env "http_proxy=http://$GW:$PROXY_PORT" --env "https_proxy=http://$GW:$PROXY_PORT" \
-  --env "NO_PROXY=127.0.0.1,localhost,$GW" --env "no_proxy=127.0.0.1,localhost,$GW" \
-  --mount "type=bind,src=$BUNDLE,dst=/opt/actrail,options=rbind:ro" \
-  --mount type=bind,src=/dev/actrail,dst=/run/actrail,options=rbind:ro \
-  --mount "type=bind,src=$SB/agents/$AGENT,dst=/opt/agent,options=rbind:ro" \
-  --mount "type=bind,src=$WORKDIR,dst=/workspace,options=rbind:rw" \
-  "$IMAGE" "$TASK_NAME" /bin/bash
+CID="actrail-$AGENT-$(date +%Y%m%d-%H%M%S)-$(cut -c1-8 /proc/sys/kernel/random/uuid)"
+TRACE="$EGRESS-$CID"
+(
+  set -e
+  test -f "${ART:?}/manifest.json"
+  test -x "$AGENT_DIR/$AGENT_COMMAND"
+  CNI_NETNS=$("$DEPLOY/host/cni-netns.sh" add "$CID")
+  trap '"$DEPLOY/host/cni-netns.sh" del "$CID"' EXIT
+  ctr -n default run -d --runtime io.containerd.kata332.v2 \
+    --runtime-config-path "$ART/configuration-data.toml" \
+    --with-ns "network:$CNI_NETNS" \
+    --env TERM=xterm-256color --env HOME=/home/actrail \
+    --env "TRACE=$TRACE" --env "AGENT_COMMAND=$AGENT_COMMAND" \
+    --env "HTTP_PROXY=http://$GW:$PROXY_PORT" --env "HTTPS_PROXY=http://$GW:$PROXY_PORT" \
+    --env "http_proxy=http://$GW:$PROXY_PORT" --env "https_proxy=http://$GW:$PROXY_PORT" \
+    --env "NO_PROXY=127.0.0.1,localhost,$GW" --env "no_proxy=127.0.0.1,localhost,$GW" \
+    --mount "type=bind,src=$ART/workload-bundle,dst=/opt/actrail,options=rbind:ro" \
+    --mount type=bind,src=/dev/actrail,dst=/run/actrail,options=rbind:ro \
+    --mount "type=bind,src=$AGENT_DIR,dst=/opt/agent,options=rbind:ro" \
+    --mount "type=bind,src=$WORKDIR,dst=/workspace,options=rbind:rw" \
+    "$IMAGE" "$CID" /bin/sleep 14400 < /dev/null
+  trap - EXIT
+  echo "CID=$CID"
+)
 ```
 
-The mount source `/dev/actrail` belongs to the guest OS. The container accesses it at `/run/actrail`.
+If startup fails, the command releases the namespace it created. On success, it prints `CID=...`. The container runs in the background for up to four hours. The container accesses the guest's `/dev/actrail` directory at `/run/actrail`. The client and agent mounts are read-only. The writable `/workspace` maps to `$WORKDIR` on the host.
 
-### Launch the agent
-
-You are now **root inside the workload container**. Wait for the guest service to create the shared socket, then switch to the workload user.
+In terminal A, wait up to 60 seconds for the guest control socket. Continue when you see `control.sock-ready`. A timeout leaves the container running. Diagnose the problem and retry the check, or follow the cleanup steps below.
 
 ```bash
-timeout 60 bash -c 'until test -S /run/actrail/control.sock; do sleep 1; done'
-runuser --pty -u actrail -- /bin/bash
+ctr -n default tasks exec --exec-id "ready-$(date +%s)" --user 1000:39000 "$CID" \
+  /usr/bin/timeout 60 /bin/bash -c 'until test -S /run/actrail/control.sock; do sleep 1; done; echo control.sock-ready' \
+  < /dev/null
 ```
 
-As the **actrail user inside the container**, follow the instructions for your agent to configure the model endpoint, model name, and API key. xiaoO uses `$HOME/.config/xiaoo/config.toml`, and OpenCode uses `$HOME/.config/opencode/opencode.json`. For Claude Code, follow its sign-in or model configuration instructions.
+### Terminal B · Enter the container and launch the agent
 
-Launch the agent using the mounted client and its runtime libraries.
+In a second root shell on the same host, paste and run the entire `CID=...` line printed by terminal A. Then enter the workload container as `actrail`.
 
 ```bash
-export PATH="/opt/agent:$PATH"
+ctr -n default tasks exec -t --exec-id "tui-$(date +%s)" --user 1000:39000 "${CID:?}" /bin/bash
+```
+
+Inside the container, configure the model endpoint, model name, and API key. xiaoO uses `$HOME/.config/xiaoo/config.toml` and OpenCode uses `$HOME/.config/opencode/opencode.json`. For Claude Code, follow its sign-in or model configuration instructions. Then launch the agent and send a test message.
+
+```bash
 cd /workspace
-case "$(uname -m)" in
-  x86_64) LOADER=/lib64/ld-linux-x86-64.so.2 ;;
-  aarch64) LOADER=/lib/ld-linux-aarch64.so.1 ;;
-esac
-actrail_ctl() {
-  "$LOADER" --library-path /opt/actrail/lib /opt/actrail/bin/actrailctl \
-    --config /opt/actrail/etc/actrail/operator.conf "$@"
-}
-actrail_ctl launch --name "$TRACE" \
-  --host-ebpf required --seccomp-notify disabled --exit-settle "$AGENT_COMMAND"
+actrailctl launch --name "$TRACE" --host-ebpf required -- "$AGENT_COMMAND"
 ```
-
-The host stores exported records in `$SB/collector/traces.jsonl` and the agent's working files in `WORKDIR`.
 
 ### Verify the deployment
 
-Complete a real task and exit the agent. Stay in the container's `actrail` user session and check the connection to the daemon using the command defined above.
+**Terminal B, inside the container.** After receiving a reply, exit the agent and check the connection to the guest daemon.
 
 ```bash
-actrail_ctl doctor
+actrailctl doctor
 ```
 
-The command should report `storage_ready=true`. Search the records file on the host for this run's trace name (`MODE-TASK_NAME`) to confirm that the records were exported. You can run the following command in another host terminal after filling in the actual values for this run.
+Look for `storage_ready=true`. Run `exit` to return to the host. The container keeps running in the background.
+
+**Terminal A, on the host.** Count the spans the Collector received for this run's `$TRACE`.
 
 ```bash
-grep -F '<value of TRACE for this run>' '<absolute path to SB for this deployment>/collector/traces.jsonl'
+jq -r --arg trace "${TRACE:?}" '
+  .resourceSpans[]?
+  | select(any(.resource.attributes[]?; .key == "actrail.trace.display_name" and .value.stringValue == $trace))
+  | .scopeSpans[]?.spans[]? | 1
+' "${RAW:?}" | awk 'END { print "spans =", NR; exit (NR == 0) }'
 ```
 
-You should see records containing the trace name for this run. Records may take a little time to appear. If you see no output, try again shortly.
+`spans = N` with `N > 0` confirms the export. Records arrive in batches. If there is no match yet, wait a few seconds and retry.
+
+### Terminal A · Clean up the task
+
+After leaving the container in terminal B, stop the task, remove the container, and release the network namespace using the original CNI configuration. The workspace and exported records remain on the host.
+
+```bash
+ctr -n default tasks rm -f "${CID:?}" &&
+  ctr -n default containers rm "$CID" &&
+  "$DEPLOY/host/cni-netns.sh" del "$CID"
+```

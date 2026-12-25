@@ -13,7 +13,7 @@ AcTrail provides four command-line tools. Running the commands requires `sudo` p
 | `actrailviewer` | Queries trace details and host and workload resource samples, and exports traces as JSON or OTLP JSON |
 | `actrailweb` | Local Web UI for trace analysis, statistical reports, and plugin management |
 
-If you have already deployed AcTrail, start with [Everyday use](#everyday-use). Add `--config '<path to the configuration file for this instance>'` after the tool name to reuse your deployment configuration. For standard containers, the collection daemon and query tools run on the host. In Kata workloads, continue to use `actrail_ctl` as defined in [Virtual container deployment](../deploy_guide/virtual_container.md#startup-and-verification) for startup and diagnostics.
+If you have already deployed AcTrail, start with [Everyday use](#everyday-use). Add `--config '<path to the configuration file for this instance>'` after the tool name to reuse your deployment configuration. For standard containers, the collection daemon and query tools run on the host. In Kata workloads, follow [Virtual container deployment](../deploy_guide/virtual_container.md#startup-and-verification) for startup and diagnostics.
 
 ## Quick start
 
@@ -574,16 +574,16 @@ After the task runs, execute `actrailviewer traces` on the host and look up the 
 
 In this Kata virtual container example, the agent runs in a workload container inside the guest. The guest also hosts `actraild` and local storage.
 
-Use the same **actrail user session inside the container** where you defined `actrail_ctl` in [Virtual container deployment](../deploy_guide/virtual_container.md). Replace `<NAME>` and `<AGENT_COMMAND>` with the trace name and the agent's launch command for this run.
+Use the same **actrail user session inside the container** as in [Virtual container deployment](../deploy_guide/virtual_container.md). Replace `<NAME>` and `<AGENT_COMMAND>` with the trace name and the agent's launch command for this run.
 
 ```bash
-actrail_ctl launch --name <NAME> \
-  --host-ebpf required --seccomp-notify disabled --exit-settle -- <AGENT_COMMAND>
+actrailctl launch --name <NAME> \
+  --host-ebpf required -- <AGENT_COMMAND>
 ```
 
 You can view the collected data in two ways.
 
-- **Locally in the guest.** While the VM is running, query the trace with `actrailviewer` inside the guest. First install the matching version of the program and its runtime libraries.
+- **Locally in the guest.** While the VM is running, query the trace with `actrailviewer` inside the guest.
 - **Aggregated on the host.** Once you enable `otel-http` and configure an OTLP/HTTP endpoint, the guest can export traces over the CNI network or VSOCK to the Collector on the host. Use the trace name to check actions and exit records in the Collector output on the host or in a downstream observability system.
 
 ## Command reference

@@ -1,0 +1,6 @@
+# Some packaged clients only write sections explicitly present in init patches.
+[seccomp_notify]
+enabled = false
+
+[process_seccomp]
+enabled = false

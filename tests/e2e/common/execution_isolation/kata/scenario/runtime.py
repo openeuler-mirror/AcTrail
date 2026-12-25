@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
+import re
 import secrets
 import time
 
@@ -17,7 +18,7 @@ from tests.e2e.common.kata_runtime import (
     GuestConsole,
     KataTestContainer,
 )
-from tests.e2e.common.process import ManagedProcess, SubprocessRunner
+from tests.e2e.common.process import CommandResult, ManagedProcess, SubprocessRunner
 from tests.e2e.common.runner import TestingContextSingleton
 from tests.e2e.common.sandbox_alert_database import SandboxAlertDatabase
 
@@ -44,10 +45,11 @@ class KataExecutionIsolationScenario:
         self,
         config: KataExecutionIsolationConfig,
         deployment: DeploymentArtifacts,
+        *, search_path: str | None = None,
     ) -> None:
         self._config = config
         self._deployment = deployment
-        self._runner = SubprocessRunner()
+        self._runner = SubprocessRunner(search_path=search_path)
         self._run_token = secrets.token_hex(8)
         self._run_dir = config.work_dir / f"run-{self._run_token}"
         self._assets = self._run_dir / "assets"
@@ -96,12 +98,7 @@ class KataExecutionIsolationScenario:
                 self._setup.load_plugin(runtime)
                 self._verifier.wait_tcp(daemon_port)
             with case.step("Start the Kata VM"):
-                # 必须在 VM 启动前拍摄 socket 清单，才能识别此次新建的实例。
-                before = self._inventory.snapshot() if self._inventory is not None else None
-                vm = resources.enter_context(KataTestContainer(
-                    self._setup.requirements(), self._runner, CtrCapabilities.detect(self._runner),
-                ))
-                gateway = self._start_vm_gateway_and_connect(vm, daemon_port, before, case)
+                vm, gateway = self._start_vm_gateway_and_connect(resources, daemon_port, case)
                 resources.enter_context(self._process_scope("gateway", gateway))
             with case.step("Prepare the guest workload files"):
                 self._setup.stage_assets(vm)
@@ -136,6 +133,15 @@ class KataExecutionIsolationScenario:
                     raise
                 error.add_note(f"{name} cleanup failed: {cleanup_error}")
 
+    @staticmethod
+    def _stop_process(name: str, process: ManagedProcess, grace: float) -> CommandResult:
+        stopped = process.terminate(grace_seconds=grace)
+        # The gateway handles SIGTERM and returns zero after a clean shutdown.
+        # Other helpers can be stopped directly by a signal.
+        if name == "gateway" and stopped.returncode != 0:
+            raise RuntimeError(f"gateway shutdown exited {stopped.returncode}: {stopped.diagnostic[-4000:]}")
+        return stopped
+
     @contextmanager
     def _process_scope(self, name: str, process: ManagedProcess):
         error = None
@@ -146,7 +152,7 @@ class KataExecutionIsolationScenario:
             raise
         finally:
             try:
-                stopped = process.terminate(grace_seconds=CASE_CONSTANTS.stop_processes_grace_seconds)
+                stopped = self._stop_process(name, process, CASE_CONSTANTS.stop_processes_grace_seconds)
                 if error is not None and stopped.diagnostic:
                     error.add_note(f"{name} diagnostics: {stopped.diagnostic[-4000:]}")
             except Exception as cleanup_error:
@@ -165,11 +171,15 @@ class KataExecutionIsolationScenario:
 
     def _start_vm_gateway_and_connect(
         self,
-        vm: KataTestContainer,
+        resources: ExitStack,
         daemon_port: int,
-        before,
         case,
-    ) -> ManagedProcess:
+    ) -> tuple[KataTestContainer, ManagedProcess]:
+        # 必须在 VM 启动前拍摄 socket 清单，才能识别此次新建的实例。
+        before = self._inventory.snapshot() if self._inventory is not None else None
+        vm = resources.enter_context(KataTestContainer(
+            self._setup.requirements(), self._runner, CtrCapabilities.detect(self._runner),
+        ))
         with case.step("Check that the guest observer is ready"):
             self._observer.require_ready_and_unconnected(vm)
 
@@ -205,30 +215,28 @@ class KataExecutionIsolationScenario:
                     self._config.vsock_port,
                     self._config.ready_timeout_seconds,
                 )
-                gateway_evidence = f"gateway listener is ready on {listener}"
-            else:
-                gateway.wait_for_output(
-                    "gateway ready gateway_id=",
-                    timeout=self._config.ready_timeout_seconds,
-                )
-                gateway_evidence = (
-                    f"gateway reported ready on {listener} before the explicit "
-                    "Guest observer connection"
-                )
+            ready = gateway.wait_for_output(
+                "gateway ready gateway_id=", timeout=self._config.ready_timeout_seconds,
+            )
+            match = re.search(r"\bgateway ready gateway_id=([1-9][0-9]*)\b", ready)
+            if not match:
+                raise RuntimeError(f"invalid gateway handshake: {ready!r}")
+            gateway_id = int(match[1])
             with case.step("Record the gateway connection details") as step:
-                step.message = gateway_evidence
+                step.message = f"gateway {gateway_id} ready on {listener}"
             with case.step("Connect the guest observer"):
-                self._observer.connect(vm)
+                sb_id = self._observer.connect(vm)
+                self._verifier.source = gateway_id, sb_id
         except BaseException as error:
             try:
-                gateway.terminate(grace_seconds=CASE_CONSTANTS.start_vm_gateway_and_connect_grace_seconds)
+                self._stop_process("gateway", gateway, CASE_CONSTANTS.start_vm_gateway_and_connect_grace_seconds)
             except Exception as cleanup_error:
                 error.add_note(
                     "gateway cleanup after startup failure also failed: "
                     f"{cleanup_error}"
                 )
             raise
-        return gateway
+        return vm, gateway
 
     def _create_runtime(
         self,

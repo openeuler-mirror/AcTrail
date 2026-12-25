@@ -30,10 +30,6 @@ def bounded_environment_int(
     return value
 
 
-def optional_absolute_path(value: str | None, name: str) -> Path | None:
-    return absolute_path(value, name) if value else None
-
-
 def absolute_path(value: str, name: str) -> Path:
     path = Path(value).expanduser()
     if not path.is_absolute():

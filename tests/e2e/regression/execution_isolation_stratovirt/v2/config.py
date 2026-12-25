@@ -18,10 +18,6 @@ class StratoVirtExecutionIsolationConfig(
     ENVIRONMENT_PREFIX: ClassVar[str] = "EXECUTION_ISOLATION_STRATOVIRT_E2E_"
     DEFAULT_VM_ROOT: ClassVar[str] = CASE_CONSTANTS.vm_root
     BACKEND: ClassVar[str] = "stratovirt"
-    VMM_COMMAND: ClassVar[str] = "stratovirt"
-    PROFILE_RUNTIME_CONFIG: ClassVar[str] = (
-        "VIRTUAL_CONTAINER_E2E_STRATOVIRT_DATA_CONFIG"
-    )
     SUPPORTED_ARCHITECTURES: ClassVar[frozenset[str]] = frozenset(
         {"aarch64", "x86_64"}
     )

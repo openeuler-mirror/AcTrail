@@ -5,10 +5,7 @@
 # has the CRI configure a network namespace before the sandbox exists, and Kata
 # then mirrors that interface into the Guest. This helper reproduces that order
 # for the V2 acceptance run, so `--egress-mode network` can be verified on a
-# single node:
-#
-#   VIRTUAL_CONTAINER_E2E_NETWORK_NAMESPACE_HELPER=<this script>
-#   ACTRAIL_TEST_CNI_CONFIG=/etc/actrail-cni-test/net.json
+# single node. Configure cni_config in /etc/actrail/kata-test.toml.
 set -euo pipefail
 
 usage() {
@@ -69,16 +66,23 @@ run_plugin() {
 case "$ACTION" in
   add)
     ip netns add "$NAME"
-    if ! run_plugin ADD >/dev/null; then
-      ip netns del "$NAME" || true
-      fail "CNI ADD failed for $NAME"
-    fi
+    rollback() {
+      run_plugin DEL >/dev/null || echo "CNI rollback failed for $NAME" >&2
+      ip netns del "$NAME" || echo "namespace rollback failed for $NAME" >&2
+    }
+    trap rollback EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    run_plugin ADD >/dev/null || fail "CNI ADD failed for $NAME"
+    trap - EXIT INT TERM
     echo "$NETNS_PATH"
     ;;
   del)
-    # Both steps are best effort so a half-created namespace is still removed.
-    run_plugin DEL >/dev/null 2>&1 || true
-    ip netns del "$NAME" 2>/dev/null || true
+    # Attempt both operations and propagate failure from either one.
+    rc=0
+    run_plugin DEL >/dev/null || rc=$?
+    ip netns del "$NAME" || rc=$?
+    exit "$rc"
     ;;
   *)
     usage >&2

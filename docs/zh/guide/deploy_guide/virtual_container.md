@@ -46,18 +46,17 @@ flowchart LR
 
 - 宿主与 Guest 使用 openEuler 24.03，支持 x86_64、aarch64；宿主具备 root 权限、可用的 `/dev/kvm`，至少 16 GiB 内存和 40 GiB 磁盘空间。
 - 软件包、Kata 静态包、Guest 内核和镜像均使用宿主机对应的架构；宿主能访问系统软件源、发布文件、镜像仓库和模型服务。
-- 后续宿主命令在同一个 **root Bash** 中执行，直到明确提示进入工作负载容器。
+- 在宿主机打开两个 **root Bash** 终端。终端 A 负责部署、启动、验收和清理，保留到操作结束。终端 B 仅用于进入工作负载容器运行 Agent。
 
 ## 依赖仓库说明
 
 | 依赖 | 来源与用途 |
 | --- | --- |
-| AcTrail RPM | [AcTrail 发布页](https://gitcode.com/openeuler/AcTrail/releases/latest/)，提供程序、TLS 运行库和插件 |
-| AcTrail 源码 | [AcTrail 仓库](https://gitcode.com/openeuler/AcTrail)，准备与 RPM 对应版本的源码，使用其中的 Guest 基础镜像制作工具和配置模板 |
+| AcTrail RPM | [AcTrail 发布页](https://gitcode.com/openeuler/AcTrail/releases/latest/)。选择包含 Kata 部署工具、模板、程序、TLS 运行库和插件的构建 |
 | 宿主运行时与工具 | openEuler 软件源中的 containerd、StratoVirt、CNI 插件、Podman、socat、Squid 和镜像制作工具 |
 | Kata | [3.32.0 静态包](https://github.com/kata-containers/kata-containers/releases/tag/3.32.0)，解压到 `/opt/kata`，提供运行时、shim、kata-agent、Cloud Hypervisor 和配置模板 |
 | Guest 内核 | `6.18.56-208-debug`，或满足 eBPF 采集、virtio-fs 文件共享和 vsock 通信要求的兼容内核 |
-| Guest 基础镜像 | 使用仓库工具和 Kata 静态包制作 openEuler 24.03 LTS SP3 镜像 |
+| Guest 基础镜像 | 使用 RPM 中的工具和 Kata 静态包制作 openEuler 24.03 LTS SP3 镜像 |
 | Collector | [OpenTelemetry Collector Contrib 0.157.0](https://github.com/open-telemetry/opentelemetry-collector-releases/releases/tag/v0.157.0)，安装与宿主机架构匹配的 RPM |
 | Agent | [xiaoO 0.2.3 RPM](https://gitcode.com/openeuler/xiaoO)，或 npm 包 `opencode-ai@1.19.5`、`@anthropic-ai/claude-code@2.1.325` |
 
@@ -70,7 +69,7 @@ flowchart LR
     Input["准备材料<br/>RPM / Kata / 内核 / 镜像"] --> Runtime["安装宿主运行时<br/>准备 Guest 基础镜像"]
     Runtime --> Net["分配网段与地址<br/>准备网络 / Agent / 代理 / Collector"]
     Net --> Guest["安装 Guest 采集程序<br/>配置服务与外送"]
-    Guest --> Task["启动工作负载<br/>运行 Agent"]
+    Guest --> Task["终端 A 启动后台容器<br/>终端 B 运行 Agent"]
 ```
 
 ## 安装与配置
@@ -85,12 +84,20 @@ RPM_NAME='<AcTrail RPM 包文件名>'
 export RPM="$INPUT/$RPM_NAME"
 dnf install -y "$RPM"
 dnf install -y containerd stratovirt containernetworking-plugins podman \
-  socat squid firewalld nodejs npm curl jq python3 bpftool \
+  socat squid firewalld nodejs npm curl jq python3 bpftool binutils gawk sed grep \
   iproute util-linux parted e2fsprogs cpio gzip tar zstd file findutils \
   bash coreutils ca-certificates glibc-common kmod systemd-udev
 ```
 
 仅使用 CH 时，DNF 安装命令中可省略 `stratovirt`；CH 程序由下一步的 Kata 静态包提供。
+
+请使用包含 Kata 部署工具的 AcTrail RPM。以下检查失败时，请先获取配套的软件包。
+
+```bash
+export DEPLOY=/usr/libexec/actrail/kata
+test -x "$DEPLOY/host/cni-netns.sh" && echo cni-netns-ready
+python3 "$DEPLOY/host/prepare-artifacts.py" --help
+```
 
 **安装 Collector Contrib。** 从上方依赖表中的 Collector 发布页下载 **0.157.0 的 Linux Contrib RPM**，保存到 `INPUT` 指定的目录。
 
@@ -103,13 +110,11 @@ dnf install -y "$INPUT/$COLLECTOR_RPM_NAME"
 
 ### 准备部署目录与 Kata 运行时
 
-`SB` 保存本次部署的镜像、配置和工作目录。下面新建一个目录；需要固定位置时，将第一行替换为 `export SB='<新部署目录的绝对路径>'`。从上方 AcTrail 仓库下载与 RPM 对应版本的源码并解压，`SRC` 填解压后的源码目录。
+`SB` 存放本次部署的基础镜像、外送服务配置和工作目录。部署工具与模板由 RPM 提供。
 
 ```bash
 export SB=$(mktemp -d /var/tmp/actrail-kata.XXXXXX)
 install -d -m 0755 "$SB"
-SRC='<AcTrail 源码目录的绝对路径>'
-export DEPLOY="$SRC/deploy/virtual-container"
 export BACKEND=stratovirt  # 使用 Cloud Hypervisor 时改为 cloud-hypervisor
 export IMAGE=localhost/actrail-workload:24.03
 export BASE_IMAGE="$SB/base.img"
@@ -148,15 +153,21 @@ systemctl restart containerd
 cat > "$SB/build/Containerfile" <<'EOF'
 FROM docker.io/openeuler/openeuler:24.03-lts
 RUN dnf install -y bash ca-certificates curl nodejs npm python3 util-linux shadow \
-    coreutils glibc-common libgcc \
+    coreutils gawk grep sed glibc-common libgcc \
     && groupadd -g 39000 actrail \
     && useradd -u 1000 -g 39000 -m -s /bin/bash actrail \
     && dnf clean all
+ENV PATH="/opt/actrail/cli:${PATH}:/opt/agent"
 CMD ["/bin/bash"]
 EOF
 podman build --format oci -t "$IMAGE" "$SB/build"
-podman save --format oci-archive -o "$SB/workload.tar" "$IMAGE"
-ctr -n default images import "$SB/workload.tar"
+(
+  set -e
+  tmp=$(mktemp -d "$SB/build/import.XXXXXX")
+  trap 'rm -f -- "$tmp/workload.tar" && rmdir -- "$tmp"' EXIT
+  podman save --format oci-archive -o "$tmp/workload.tar" "$IMAGE"
+  ctr -n default images import "$tmp/workload.tar"
+)
 ```
 
 ### 准备 Guest 内核与基础镜像
@@ -171,7 +182,6 @@ export KERNEL='<Guest 内核文件的绝对路径>'
 
 ```bash
 bash "$DEPLOY/guest/build-openeuler-image.sh" \
-  --rootfs "$SB/rootfs" \
   --output-image "$BASE_IMAGE" \
   --kata-initrd /opt/kata/share/kata-containers/kata-containers-initrd.img \
   --expected-agent-version 3.32.0 --require-agent-policy
@@ -213,11 +223,11 @@ flowchart LR
 ```bash
 export BR=actrail-cni0 GW=10.89.77.1 SUBNET=10.89.77.0/24
 export PROXY_PORT=3128 COL_PORT=4318 GUEST_PORT=14318
-export CNI_CONFIG="$SB/cni.json"
+export ACTRAIL_TEST_CNI_CONFIG="$SB/cni.json"
 ip link add "$BR" type bridge
 ip addr add "$GW/24" dev "$BR"
 ip link set "$BR" up
-cat > "$CNI_CONFIG" <<EOF
+cat > "$ACTRAIL_TEST_CNI_CONFIG" <<EOF
 {
   "cniVersion":"0.4.0", "name":"actrail-test", "type":"bridge",
   "bridge":"$BR", "isGateway":true, "ipMasq":false,
@@ -225,10 +235,11 @@ cat > "$CNI_CONFIG" <<EOF
 }
 EOF
 CNI_BRIDGE=$(rpm -ql containernetworking-plugins | awk '/\/bridge$/ {print; exit}')
-export CNI_PATH=$(dirname "$CNI_BRIDGE")
+export ACTRAIL_TEST_CNI_PATH="${CNI_BRIDGE%/*}"
+test -x "$CNI_BRIDGE" && test -x "$ACTRAIL_TEST_CNI_PATH/host-local" && echo cni-plugins-ready
 ```
 
-为新建网桥配置防火墙区域，允许 Guest 访问宿主代理。已有 `actrail-test` 区域时，跳过创建区域的命令。
+确认输出 `cni-plugins-ready` 后，为新建网桥配置防火墙区域，允许 Guest 访问宿主代理。已有 `actrail-test` 区域时，跳过创建区域的命令。
 
 ```bash
 systemctl enable --now firewalld
@@ -243,7 +254,7 @@ firewall-cmd --reload
 Guest 通过网卡将记录直接发送到宿主 Collector。选择本路径时执行：
 
 ```bash
-export MODE=network
+export EGRESS=network
 export OTEL_ENDPOINT="http://$GW:$COL_PORT/v1/traces"
 firewall-cmd --permanent --zone=actrail-test --add-port="$COL_PORT/tcp"
 firewall-cmd --reload
@@ -254,18 +265,9 @@ firewall-cmd --reload
 记录经 Guest 本地转发，通过 vsock 送到宿主 Collector。选择本路径时执行，跳过上面的 CNI 外送命令：
 
 ```bash
-export MODE=vsock
+export EGRESS=vsock
 export VSOCK_PORT=43180
 export OTEL_ENDPOINT="http://127.0.0.1:$GUEST_PORT/v1/traces"
-```
-
-#### 准备共用的镜像与配置目录
-
-**选择 CNI 或 vsock 外送后，都需执行本节。** 使用选定的 `MODE` 创建 Guest 镜像与配置目录，后续步骤使用此目录：
-
-```bash
-ART="$SB/$MODE"
-install -d "$ART"
 ```
 
 ### 准备 Agent 与挂载目录
@@ -276,30 +278,33 @@ install -d "$ART"
 
 ```bash
 AGENT=xiaoo
+AGENT_DIR="$SB/agents/$AGENT"
 AGENT_COMMAND=xiaoo
 XIAOO_RPM_NAME='<xiaoO RPM 包文件名>'
 dnf install -y "$INPUT/$XIAOO_RPM_NAME"
-install -D -m 0755 /usr/bin/xiaoo "$SB/agents/$AGENT/$AGENT_COMMAND"
+install -D -m 0755 /usr/bin/xiaoo "$AGENT_DIR/$AGENT_COMMAND"
 ```
 
 **OpenCode：**
 
 ```bash
 AGENT=opencode
+AGENT_DIR="$SB/agents/$AGENT"
 AGENT_COMMAND=opencode.exe
 npm install -g opencode-ai@1.19.5
 install -D -m 0755 "$(npm root -g)/opencode-ai/bin/opencode.exe" \
-  "$SB/agents/$AGENT/$AGENT_COMMAND"
+  "$AGENT_DIR/$AGENT_COMMAND"
 ```
 
 **Claude Code：**
 
 ```bash
 AGENT=claude
+AGENT_DIR="$SB/agents/$AGENT"
 AGENT_COMMAND=claude.exe
 npm install -g @anthropic-ai/claude-code@2.1.325
 install -D -m 0755 "$(npm root -g)/@anthropic-ai/claude-code/bin/claude.exe" \
-  "$SB/agents/$AGENT/$AGENT_COMMAND"
+  "$AGENT_DIR/$AGENT_COMMAND"
 ```
 
 让工作负载用户可以写入工作目录：
@@ -361,275 +366,145 @@ EOF
 
 #### 启动宿主 vsock 转发
 
-仅 `MODE=vsock` 时需要宿主转发；CNI 网络外送直接连接 Collector。StratoVirt 使用宿主 AF_VSOCK 监听：
+仅 `EGRESS=vsock` 时需要宿主转发；CNI 网络外送直接连接 Collector。StratoVirt 使用宿主 AF_VSOCK 监听：
 
 ```bash
-if [[ "$MODE" == vsock && "$BACKEND" == stratovirt ]]; then
+if [[ "$EGRESS" == vsock && "$BACKEND" == stratovirt ]]; then
   modprobe vhost_vsock
   socat -d -d VSOCK-LISTEN:$VSOCK_PORT,fork TCP4:127.0.0.1:$COL_PORT \
     >"$SB/vsock.log" 2>&1 &
 fi
 ```
 
-**CH 的 vsock 外送：** 每台 VM 使用独立的 Unix socket `/run/vc/vm/<sandbox>/clh.sock_$VSOCK_PORT`。在宿主机安装源码中已有的转发脚本和 systemd 单元，设置本页的端口，然后启用目录监视服务；它会随 VM 启停对应的转发实例。
+**CH 的 vsock 外送：** 每台 VM 使用独立的 Unix socket `/run/vc/vm/<sandbox>/clh.sock_$VSOCK_PORT`。在宿主机上配置 systemd 单元，让它们直接调用 RPM 中的转发脚本。设置端口后，启用目录监视服务，由它随 VM 启停转发实例。
 
 ```bash
-if [[ "$MODE" == vsock && "$BACKEND" == cloud-hypervisor ]]; then
+if [[ "$EGRESS" == vsock && "$BACKEND" == cloud-hypervisor ]]; then
   CH_EGRESS="$DEPLOY/vsock-egress"
   CH_DROPIN=/etc/systemd/system/actrail-vsock-host-cloud-hypervisor@.service.d
-  install -d /usr/local/libexec/actrail-vsock-egress "$CH_DROPIN"
-  install -m 0755 "$CH_EGRESS/host-bridge.sh" "$CH_EGRESS/ch-reconcile.sh" \
-    /usr/local/libexec/actrail-vsock-egress/
-  install -m 0644 "$CH_EGRESS"/systemd/actrail-vsock-host-cloud-hypervisor* \
-    /etc/systemd/system/
+  install -d "$CH_DROPIN"
+  for unit in "$CH_EGRESS"/systemd/actrail-vsock-host-cloud-hypervisor*; do
+    sed "s|/usr/local/libexec/actrail-vsock-egress/|$CH_EGRESS/|g" "$unit" > "/etc/systemd/system/$(basename "$unit")"
+  done
   cat > "$CH_DROPIN/ports.conf" <<EOF
 [Service]
 ExecStart=
-ExecStart=/usr/local/libexec/actrail-vsock-egress/host-bridge.sh --backend cloud-hypervisor --clh-vsock-socket /run/vc/vm/%I/clh.sock --vsock-port $VSOCK_PORT --collector-port $COL_PORT
+ExecStart=$CH_EGRESS/host-bridge.sh --backend cloud-hypervisor --clh-vsock-socket /run/vc/vm/%I/clh.sock --vsock-port $VSOCK_PORT --collector-port $COL_PORT
 EOF
   systemctl daemon-reload
   systemctl enable --now actrail-vsock-host-cloud-hypervisor-reconcile.path
 fi
 ```
 
-两种后端的 Guest 转发配置均见下文「设置 Guest 开机服务」。
+### 生成并激活部署包
 
-### 安装并配置 Guest 采集服务
-
-在宿主机操作 Guest 镜像副本，程序、TLS 运行库和插件均取自已安装的 AcTrail RPM。
-
-#### 复制程序和运行库
-
-挂载基础镜像的副本，将采集服务装入 Guest，并将客户端放入 `workload-bundle`。`ldd` 用于取得需要复制的动态库路径。
+在宿主机上执行。工具从 RPM 读取程序、运行库和 Guest 专用 OTEL 插件模板，将采集服务注入基础镜像的副本，生成客户端目录和 Kata 配置。确认 `EGRESS`、`BACKEND`、`OTEL_ENDPOINT` 和 `KERNEL` 已按上文设置。
 
 ```bash
-BUNDLE="$ART/workload-bundle"
-MOUNT_DIR="$ART/mnt"
-install -d "$BUNDLE/bin" "$BUNDLE/lib" "$BUNDLE/etc/actrail" "$MOUNT_DIR"
-cp --sparse=always --reflink=auto "$BASE_IMAGE" "$ART/guest.img"
-LOOP_DEV=$(losetup --find --show --partscan "$ART/guest.img")
-trap 'if mountpoint -q "$MOUNT_DIR"; then umount "$MOUNT_DIR"; fi; losetup -d "$LOOP_DEV"' EXIT
-udevadm settle
-mount "$LOOP_DEV"p1 "$MOUNT_DIR"
-GUEST_CONF="$MOUNT_DIR/etc/actrail"
-UNITS="$MOUNT_DIR/usr/lib/systemd/system"
-install -d "$GUEST_CONF/plugins/otel-http" \
-  "$MOUNT_DIR/usr/local/bin" "$MOUNT_DIR/usr/local/lib/actrail"
-install -m 0755 /usr/bin/actraild /usr/bin/actrailctl "$MOUNT_DIR/usr/local/bin/"
-install -m 0755 /usr/bin/actrailctl "$BUNDLE/bin/"
-install -m 0755 /usr/bin/libactrail_tls_payload_probe_sync{,-musl}.so "$BUNDLE/lib/"
-ldd /usr/bin/actraild /usr/bin/actrailctl /usr/bin/libactrail_tls_payload_probe_sync.so \
-  > "$ART/dependencies.txt"
-while read -r LIB; do
-  case "$(basename "$LIB")" in
-    libc.so.*|libpthread.so.*|libdl.so.*|libm.so.*|libgcc_s.so.*|librt.so.*|libresolv.so.*) continue ;;
-  esac
-  install -m 0644 "$LIB" "$BUNDLE/lib/"
-done < <(awk '$2=="=>" && $3 ~ /^\// {print $3}' "$ART/dependencies.txt" | sort -u)
-cp -a "$BUNDLE/lib/." "$MOUNT_DIR/usr/local/lib/actrail/"
-chroot "$MOUNT_DIR" groupadd -g 39000 actrail
-```
-
-#### 生成采集配置和客户端配置
-
-用 `guest/operator.conf` 模板生成采集配置，开启文件观测和请求头脱敏，并设置[网络配置阶段](#配置网络与记录外送)选定的外送地址。
-
-```bash
-cp "$DEPLOY/guest/operator.conf" "$ART/guest.patch.toml"
-cat >> "$ART/guest.patch.toml" <<'EOF'
-
-[checkpoint]
-catalog_path = "/run/actrail/private/checkpoint.db"
-[plugins.startup]
-enabled = true
-[[plugins.startup.load]]
-instance = "kata-guest.otel-http"
-manifest = "/usr/share/actrail/plugins/otel-http/otel-http.plugin.toml"
-plugin_config = "/etc/actrail/plugins/otel-http/otel-http.config.toml"
-EOF
-actrailctl init --output "$GUEST_CONF/operator.conf" --patch "$ART/guest.patch.toml"
-sed -e 's|/dev/actrail/|/run/actrail/|g' \
-  -e 's|/usr/local/lib/actrail/|/opt/actrail/lib/|g' \
-  "$GUEST_CONF/operator.conf" > "$BUNDLE/etc/actrail/operator.conf"
-chmod 0644 "$BUNDLE/etc/actrail/operator.conf"
-PLUGIN=/usr/share/actrail/plugins/otel-http
-install -d "$MOUNT_DIR/usr/share/actrail/plugins"
-cp -a "$PLUGIN" "$MOUNT_DIR/usr/share/actrail/plugins/"
-sed -E '/^"(file\.(modify|read|write|bulk_read)|fs\.enumerate|http\.message)" *=/s/= .*/= true/' \
-  "$PLUGIN/otel-http.config.toml" > "$GUEST_CONF/plugins/otel-http/otel-http.config.toml"
-sed -i -E "s|^endpoint = .*|endpoint = \"$OTEL_ENDPOINT\"|" \
-  "$GUEST_CONF/plugins/otel-http/otel-http.config.toml"
-```
-
-#### 设置 Guest 开机服务
-
-配置采集服务开机启动，并为运行配置和记录准备可写目录。服务使用 `root:actrail`，Guest 与容器的 `actrail` 组 GID 必须一致（示例为 39000），才能访问共享 socket。
-
-```bash
-install -d "$MOUNT_DIR/usr/lib/tmpfiles.d" "$UNITS/kata-agent.service.d"
-cat > "$MOUNT_DIR/usr/lib/tmpfiles.d/actrail.conf" <<'EOF'
-d /dev/actrail 0750 root actrail -
-EOF
-cat > "$UNITS/actraild.service" <<'EOF'
-[Unit]
-Description=AcTrail Guest observation service
-After=local-fs.target
-[Service]
-User=root
-Group=actrail
-Environment=LD_LIBRARY_PATH=/usr/local/lib/actrail
-RuntimeDirectory=actrail
-RuntimeDirectoryMode=0750
-ExecStartPre=/usr/bin/mkdir -p /run/actrail/private
-ExecStartPre=/usr/bin/chmod 0700 /run/actrail/private
-ExecStartPre=/usr/bin/systemd-tmpfiles --create --prefix=/dev/actrail
-ExecStartPre=/usr/bin/cp -r /etc/actrail/. /run/actrail/private/conf
-ExecStart=/usr/local/bin/actraild --config /run/actrail/private/conf/operator.conf run
-TimeoutStartSec=60
-TimeoutStopSec=30
-Restart=on-failure
-[Install]
-WantedBy=multi-user.target kata-containers.target
-EOF
-cat > "$UNITS/kata-agent.service.d/10-actrail-interface.conf" <<'EOF'
-[Service]
-ExecStartPre=/usr/bin/systemd-tmpfiles --create --prefix=/dev/actrail
-EOF
-systemctl --root="$MOUNT_DIR" enable actraild.service
-```
-
-仅 vsock 模式需要以下 Guest 转发服务。
-
-```bash
-if [[ "$MODE" == vsock ]]; then
-  cat > "$UNITS/actrail-vsock-guest-bridge.service" <<EOF
-[Unit]
-Description=AcTrail Guest record relay
-After=local-fs.target
-[Service]
-ExecStart=/usr/bin/socat -d -d TCP4-LISTEN:$GUEST_PORT,bind=127.0.0.1,reuseaddr,fork VSOCK-CONNECT:2:$VSOCK_PORT
-Restart=on-failure
-[Install]
-WantedBy=multi-user.target kata-containers.target
-EOF
-  systemctl --root="$MOUNT_DIR" enable actrail-vsock-guest-bridge.service
-fi
-```
-
-#### 完成镜像与 Kata 配置
-
-卸载 Guest 镜像，再按 `BACKEND` 复制对应的 Kata 配置模板：
-
-```bash
-umount "$MOUNT_DIR"
-losetup -d "$LOOP_DEV"
-trap - EXIT
+unset ART
 case "$BACKEND" in
-  stratovirt) KATA_TEMPLATE=configuration-stratovirt.toml ;;
-  cloud-hypervisor) KATA_TEMPLATE=configuration-clh.toml ;;
+  stratovirt) HV=/usr/bin/stratovirt ;;
+  cloud-hypervisor) HV=/opt/kata/bin/cloud-hypervisor ;;
 esac
-cp "/opt/kata/share/defaults/kata-containers/$KATA_TEMPLATE" \
-  "$ART/configuration-data.toml"
+case "$EGRESS" in
+  network) EGRESS_ARGS=(--egress-mode network) ;;
+  vsock) EGRESS_ARGS=(--egress-mode vsock-bridge --vsock-port "$VSOCK_PORT") ;;
+esac
+python3 "$DEPLOY/host/prepare-artifacts.py" \
+  --backend "$BACKEND" --hypervisor "$HV" --kernel "$KERNEL" \
+  --image-source "$BASE_IMAGE" --workload-image "$IMAGE" --image-pull-policy never \
+  "${EGRESS_ARGS[@]}" --otel-endpoint "$OTEL_ENDPOINT" --activate &&
+  ART=$(readlink -e "/var/lib/actrail/kata/current/$BACKEND-$EGRESS")
 ```
 
-编辑 `$ART/configuration-data.toml`，按所选后端修改下面对应的一组字段，其余模板内容保留。`kernel` 填前面 `KERNEL` 的实际路径，`image` 填本次 `$ART/guest.img` 的实际路径；TOML 文件中填写完整路径，不使用 Shell 变量。
-
-**StratoVirt：**
-
-```toml
-[hypervisor.stratovirt]
-path = "/usr/bin/stratovirt"
-valid_hypervisor_paths = ["/usr/bin/stratovirt"]
-kernel = "<Guest 内核文件的绝对路径>"
-image = "<本次 guest.img 的绝对路径>"
-initrd = ""
-rootfs_type = "ext4"
-```
-
-**Cloud Hypervisor（CH）：**
-
-```toml
-[hypervisor.clh]
-path = "/opt/kata/bin/cloud-hypervisor"
-valid_hypervisor_paths = ["/opt/kata/bin/cloud-hypervisor"]
-kernel = "<CH Guest 内核文件的绝对路径>"
-image = "<本次 guest.img 的绝对路径>"
-initrd = ""
-rootfs_type = "ext4"
-```
+仅在命令成功并输出 `ACTRAIL_ARTIFACTS_READY` 后继续。失败时先排查错误，避免误用上次部署。每个版本含 `guest.img`、`configuration-data.toml`、`workload-bundle/` 和 `manifest.json`。工具按输入摘要复用有效的缓存。每个后端和外送方式组合只有一个 `current` 链接，`--activate` 在准备成功后更新它。旧包保留在磁盘上，请监控可用空间。仅在停机维护时清理已确认不再被任何链接、配置、进程或挂载引用的旧包。容器通过只读挂载使用配套客户端，无需手工复制依赖。
 
 ## 启动与检查
 
-### 启动工作负载容器
+### 终端 A · 在宿主机启动工作负载容器
 
-在原宿主终端创建网络命名空间，连接 CNI 网桥，再启动 Kata 工作负载。
+在前面完成部署的终端执行。`EGRESS` 选择记录外送路径，`CID` 同时用作容器名和网络命名空间名。两种外送方式都用 `cni-netns.sh add` 为 Agent 创建业务网络，返回的路径直接传给 `ctr run --with-ns`。
 
 ```bash
-TASK_NAME="actrail-$AGENT-$(date +%Y%m%d-%H%M%S)"
-export CNI_CONTAINERID="$TASK_NAME"
-export CNI_NETNS="/run/netns/$TASK_NAME"
-export CNI_IFNAME=eth0
-ip netns add "$TASK_NAME"
-CNI_COMMAND=ADD "$CNI_PATH/bridge" < "$CNI_CONFIG"
-ctr -n default run --rm -t --runtime io.containerd.kata332.v2 \
-  --runtime-config-path "$ART/configuration-data.toml" \
-  --with-ns "network:$CNI_NETNS" \
-  --env TERM=xterm-256color --env "TRACE=$MODE-$TASK_NAME" \
-  --env "AGENT_COMMAND=$AGENT_COMMAND" \
-  --env "HTTP_PROXY=http://$GW:$PROXY_PORT" --env "HTTPS_PROXY=http://$GW:$PROXY_PORT" \
-  --env "http_proxy=http://$GW:$PROXY_PORT" --env "https_proxy=http://$GW:$PROXY_PORT" \
-  --env "NO_PROXY=127.0.0.1,localhost,$GW" --env "no_proxy=127.0.0.1,localhost,$GW" \
-  --mount "type=bind,src=$BUNDLE,dst=/opt/actrail,options=rbind:ro" \
-  --mount type=bind,src=/dev/actrail,dst=/run/actrail,options=rbind:ro \
-  --mount "type=bind,src=$SB/agents/$AGENT,dst=/opt/agent,options=rbind:ro" \
-  --mount "type=bind,src=$WORKDIR,dst=/workspace,options=rbind:rw" \
-  "$IMAGE" "$TASK_NAME" /bin/bash
+CID="actrail-$AGENT-$(date +%Y%m%d-%H%M%S)-$(cut -c1-8 /proc/sys/kernel/random/uuid)"
+TRACE="$EGRESS-$CID"
+(
+  set -e
+  test -f "${ART:?}/manifest.json"
+  test -x "$AGENT_DIR/$AGENT_COMMAND"
+  CNI_NETNS=$("$DEPLOY/host/cni-netns.sh" add "$CID")
+  trap '"$DEPLOY/host/cni-netns.sh" del "$CID"' EXIT
+  ctr -n default run -d --runtime io.containerd.kata332.v2 \
+    --runtime-config-path "$ART/configuration-data.toml" \
+    --with-ns "network:$CNI_NETNS" \
+    --env TERM=xterm-256color --env HOME=/home/actrail \
+    --env "TRACE=$TRACE" --env "AGENT_COMMAND=$AGENT_COMMAND" \
+    --env "HTTP_PROXY=http://$GW:$PROXY_PORT" --env "HTTPS_PROXY=http://$GW:$PROXY_PORT" \
+    --env "http_proxy=http://$GW:$PROXY_PORT" --env "https_proxy=http://$GW:$PROXY_PORT" \
+    --env "NO_PROXY=127.0.0.1,localhost,$GW" --env "no_proxy=127.0.0.1,localhost,$GW" \
+    --mount "type=bind,src=$ART/workload-bundle,dst=/opt/actrail,options=rbind:ro" \
+    --mount type=bind,src=/dev/actrail,dst=/run/actrail,options=rbind:ro \
+    --mount "type=bind,src=$AGENT_DIR,dst=/opt/agent,options=rbind:ro" \
+    --mount "type=bind,src=$WORKDIR,dst=/workspace,options=rbind:rw" \
+    "$IMAGE" "$CID" /bin/sleep 14400 < /dev/null
+  trap - EXIT
+  echo "CID=$CID"
+)
 ```
 
-挂载源 `/dev/actrail` 属于 Guest 系统，容器通过 `/run/actrail` 访问它。
+启动失败时会回收本次创建的网络命名空间。启动成功后会输出 `CID=...`，容器在后台最多运行 4 小时。`/dev/actrail` 来自 Guest，容器通过 `/run/actrail` 访问它。客户端和 Agent 程序只读挂载，`/workspace` 对应宿主机可写的 `$WORKDIR`。
 
-### 启动 Agent
-
-当前终端是 **工作负载容器的 root 用户**。等待 Guest 服务创建共享 socket，再切换到工作负载用户：
+仅在启动成功后，在终端 A 等待 Guest 的控制接口，最多 60 秒。看到 `control.sock-ready` 后再进入容器。超时后容器仍在运行，可排查后重试检查，或按本节末尾的步骤清理。
 
 ```bash
-timeout 60 bash -c 'until test -S /run/actrail/control.sock; do sleep 1; done'
-runuser --pty -u actrail -- /bin/bash
+ctr -n default tasks exec --exec-id "ready-$(date +%s)" --user 1000:39000 "$CID" \
+  /usr/bin/timeout 60 /bin/bash -c 'until test -S /run/actrail/control.sock; do sleep 1; done; echo control.sock-ready' \
+  < /dev/null
 ```
 
-在 **容器的 actrail 用户** 下，按所选 Agent 的说明配置模型地址、模型名和 API key。xiaoo 使用 `$HOME/.config/xiaoo/config.toml`，OpenCode 使用 `$HOME/.config/opencode/opencode.json`；Claude Code 按其登录或模型配置方式设置。
+### 终端 B · 进入容器并启动 Agent
 
-使用挂载的客户端和配套运行库启动 Agent：
+在同一宿主机的另一个 root 终端，先粘贴并执行终端 A 输出的整行 `CID=...`，再以 `actrail` 用户进入工作负载容器。
 
 ```bash
-export PATH="/opt/agent:$PATH"
+ctr -n default tasks exec -t --exec-id "tui-$(date +%s)" --user 1000:39000 "${CID:?}" /bin/bash
+```
+
+在容器内配置模型地址、模型名和 API key。xiaoo 使用 `$HOME/.config/xiaoo/config.toml`，OpenCode 使用 `$HOME/.config/opencode/opencode.json`。Claude Code 按其登录或模型配置方式设置。然后启动 Agent 并发送一条测试消息。
+
+```bash
 cd /workspace
-case "$(uname -m)" in
-  x86_64) LOADER=/lib64/ld-linux-x86-64.so.2 ;;
-  aarch64) LOADER=/lib/ld-linux-aarch64.so.1 ;;
-esac
-actrail_ctl() {
-  "$LOADER" --library-path /opt/actrail/lib /opt/actrail/bin/actrailctl \
-    --config /opt/actrail/etc/actrail/operator.conf "$@"
-}
-actrail_ctl launch --name "$TRACE" \
-  --host-ebpf required --seccomp-notify disabled --exit-settle "$AGENT_COMMAND"
+actrailctl launch --name "$TRACE" --host-ebpf required -- "$AGENT_COMMAND"
 ```
-
-外送记录保存在宿主机的 `$SB/collector/traces.jsonl`，Agent 工作文件保存在宿主机的 `WORKDIR`。
 
 ### 部署检查
 
-完成一次实际任务后，退出 Agent，留在容器的 `actrail` 用户终端，沿用上面定义的命令检查服务连接：
+**终端 B，容器内。** 收到回复并退出 Agent 后，检查 Guest 服务连接。
 
 ```bash
-actrail_ctl doctor
+actrailctl doctor
 ```
 
-应报告 `storage_ready=true`。在宿主机的记录文件中查找本次 Trace 名称（`MODE-TASK_NAME`），确认记录已外送。可在另一个宿主终端执行，填写本次的实际值：
+确认输出包含 `storage_ready=true`。执行 `exit` 返回宿主机，后台容器继续运行。
+
+**终端 A，宿主机。** 按本次 `$TRACE` 统计 Collector 收到的 span。
 
 ```bash
-grep -F '<本次 TRACE 的值>' '<本次 SB 的绝对路径>/collector/traces.jsonl'
+jq -r --arg trace "${TRACE:?}" '
+  .resourceSpans[]?
+  | select(any(.resource.attributes[]?; .key == "actrail.trace.display_name" and .value.stringValue == $trace))
+  | .scopeSpans[]?.spans[]? | 1
+' "${RAW:?}" | awk 'END { print "spans =", NR; exit (NR == 0) }'
 ```
 
-应出现包含本次 Trace 名称的记录；记录可能稍晚于任务产生，无输出时稍后重试。
+`spans = N` 且 `N > 0` 表示本次记录已外送。记录按批发送，未命中时等待几秒重试。
+
+### 终端 A · 清理本次任务
+
+确认终端 B 已退出容器。先停止任务、删除容器，再用原 CNI 配置释放网络命名空间。此操作保留宿主机的工作目录和采集记录。
+
+```bash
+ctr -n default tasks rm -f "${CID:?}" &&
+  ctr -n default containers rm "$CID" &&
+  "$DEPLOY/host/cni-netns.sh" del "$CID"
+```

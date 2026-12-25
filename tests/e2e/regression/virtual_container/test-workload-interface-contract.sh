@@ -8,7 +8,6 @@ OTEL_STARTUP="$ROOT_DIR/deploy/virtual-container/guest/otel-http-startup.toml"
 GUEST_UNIT="$ROOT_DIR/deploy/virtual-container/guest/actraild.service"
 SCENARIO="$ROOT_DIR/tests/e2e/regression/virtual_container/v2/scenario.py"
 MATRIX="$ROOT_DIR/tests/e2e/regression/virtual_container/v2/matrix.py"
-CONSTANTS="$ROOT_DIR/tests/e2e/regression/virtual_container/v2/constants.py"
 CONTAINER_MANAGER="$ROOT_DIR/tests/e2e/common/kata_runtime/container.py"
 NAMESPACE_ASSERTION="$ROOT_DIR/tests/e2e/regression/virtual_container/assert-pid-namespace"
 INJECTOR="$ROOT_DIR/deploy/virtual-container/guest/inject-image.sh"
@@ -53,6 +52,7 @@ assert_section_line() {
   ' "$file" || fail "$file section [$section] is missing: $line"
 }
 
+assert_line "$WORKLOAD_CONTAINERFILE" 'ENV PATH="/opt/actrail/cli:${PATH}:/opt/agent"'
 assert_line "$GUEST_CONFIG" 'socket_path = "/dev/actrail/control.sock"'
 assert_line "$GUEST_CONFIG" 'sync_event_socket_path = "/dev/actrail/tls-sync.sock"'
 assert_line "$GUEST_CONFIG" 'pid_file = "/run/actrail/private/actraild.pid"'
@@ -98,24 +98,12 @@ grep -Fq -- 'workload_socket_target=/run/actrail' \
 grep -Fq -- 'KataMount(self._workload_bundle, "/opt/actrail", read_only=True)' \
   "$SCENARIO" \
   || fail "V2 scenario does not mount workload tools read-only"
-grep -Fq -- '--user' "$CONTAINER_MANAGER" \
-  || fail "Kata lifecycle manager does not apply workload UID/GID"
-grep -Fq -- '/usr/bin/setpriv' "$CONTAINER_MANAGER" \
-  || fail "Kata lifecycle manager has no containerd 1.6 user fallback"
 grep -Fq -- '"--require-ebpf"' "$SCENARIO" \
   || fail "V2 data scenario does not gate its eBPF guest kernel"
 grep -Fq -- '[ -S /run/actrail/control.sock ]' "$SCENARIO" \
   || fail "V2 scenario does not wait for daemon readiness"
 grep -Fq -- '-naccept 1' "$SCENARIO" \
   || fail "V2 TLS server is not bounded to one test connection"
-grep -Fq -- 'name="deny"' "$MATRIX" \
-  || fail "V2 matrix does not test wrong-GID access rejection"
-grep -Fq -- 'name="launch"' "$MATRIX" \
-  || fail "V2 matrix does not exercise a completed launch"
-grep -Fq -- 'name="namespace"' "$MATRIX" \
-  || fail "V2 matrix does not exercise daemon-resolved PID namespace"
-grep -Fq -- '/opt/actrail-test/assert-pid-namespace' "$MATRIX" \
-  || fail "V2 matrix does not assert the trace PID namespace"
 grep -Fq -- 'KataMount(self._case_dir, "/opt/actrail-test", read_only=True)' \
   "$SCENARIO" \
   || fail "V2 scenario does not mount assertion tools read-only"
@@ -128,25 +116,21 @@ grep -Fq -- 'pidns=$EXPECTED_PID_NAMESPACE ' "$NAMESPACE_ASSERTION" \
 if grep -Fq -- 'container=' "$NAMESPACE_ASSERTION"; then
   fail "PID namespace assertion must not use container ID as a test criterion"
 fi
-grep -Fq -- '/opt/actrail/bin/actrail-launch' "$MATRIX" \
+grep -Fq -- '/opt/actrail/cli/actrailctl' "$MATRIX" \
   || fail "V2 matrix does not start workloads through the launcher"
 grep -Fq -- 'program_interpreter=' \
   "$ROOT_DIR/deploy/virtual-container/workload/prepare-bundle.sh" \
   || fail "workload bundle does not declare its actrailctl ELF interpreter"
 if grep -Fq -- 'export LD_LIBRARY_PATH' \
-  "$ROOT_DIR/deploy/virtual-container/workload/actrail-launch"; then
+  "$ROOT_DIR/deploy/virtual-container/workload/actrailctl.sh"; then
   fail "workload launcher exports its private library path to the Agent"
 fi
-grep -Fq -- 'docker.io/library/actrail-openeuler-workload:24.03' "$CONSTANTS" \
-  || fail "V2 runner does not default to the openEuler workload image"
 grep -Fq -- '[ \"${ID:-}\" = openEuler ]' "$SCENARIO" \
   || fail "V2 scenario does not assert the workload distribution"
 grep -Fq -- 'ARG BASE_IMAGE=openeuler/openeuler:24.03-lts' "$WORKLOAD_CONTAINERFILE" \
   || fail "workload image does not pin the openEuler release"
 grep -Eq '^[[:space:]]*RUN dnf install -y .*util-linux' "$WORKLOAD_CONTAINERFILE" \
   || fail "openEuler workload image does not provide setpriv for containerd 1.6"
-grep -Fq -- 'secrets.token_hex(16)' "$CONTAINER_MANAGER" \
-  || fail "Kata lifecycle manager reuses a fixed containerd runtime handle"
 [[ "$(grep -Fc -- '--socket-gid "$SOCKET_GID"' "$INJECTOR")" -ge 2 ]] \
   || fail "guest image injector must forward the workload socket GID to installer and verifier"
 grep -Fq -- '--startup-dependency "$STARTUP_DEPENDENCY"' "$INJECTOR" \

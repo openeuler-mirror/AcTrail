@@ -78,6 +78,7 @@ class TestCase(ABC, metaclass=TestCaseMeta):
 
     description: ClassVar[str]
     default_enabled = True
+    kata_case: bool = False
     skip_if_skipped: tuple[str, ...] = ()
 
     @abstractmethod

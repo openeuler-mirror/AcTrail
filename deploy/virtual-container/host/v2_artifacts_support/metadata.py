@@ -6,28 +6,39 @@ import os
 import re
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
+from . import INSTALLED, OTEL_PLUGIN, TOOLS
 from .checksums import sha256_file
-from .model import RELEASE_FILES, PreparationInputs
+from .model import HOST_ALERT_DIR, HOST_ALERT_FILES, PreparationInputs, validate_kata_version
 from .runtime_config import runtime_path
 
 
-def build_input_document(inputs: PreparationInputs) -> dict[str, Any]:
+def bundle_dependencies(output: str) -> dict[str, Path]:
+    """Read NUL-separated (source, destination) pairs. The loader and libc aren't copied."""
+    fields = output.removesuffix("\0").split("\0")
+    if not output or len(fields) % 2 or not output.endswith("\0"):
+        raise RuntimeError("incomplete Guest dependency list")
+    dependencies = {}
+    for index in range(0, len(fields), 2):
+        source, target = fields[index:index + 2]
+        key = f"bundle_copy.{target}" if target else f"bundle_dependency.{index // 2}"
+        if not source or key in dependencies:
+            raise RuntimeError(f"invalid Guest dependency: {key}")
+        dependencies[key] = Path(source).resolve(strict=True)
+    return dependencies
+
+
+def build_input_document(inputs: PreparationInputs, *, dependencies: dict[str, Path] | None = None) -> dict[str, Any]:
     inputs.validate()
     files: dict[str, str] = {}
-    named_inputs: dict[str, Path] = {
-        "base_config_source": inputs.base_config_source,
-        "data_config_source": inputs.data_config_source,
-        "base_image_source": inputs.base_image_source,
-        "data_image_source": inputs.data_image_source,
-        "hypervisor": inputs.hypervisor,
-        "base_kernel": inputs.base_kernel,
-        "data_kernel": inputs.data_kernel,
-    }
+    version = validate_kata_version(inputs.kata_prefix)
+    named_inputs = inputs.source_files()
+    if dependencies:
+        named_inputs.update(dependencies)
     if inputs.virtiofsd is not None:
         named_inputs["virtiofsd"] = inputs.virtiofsd
-    if inputs.sandbox_observer and inputs.data_kernel_config is not None:
+    if not inputs.runtime_only and inputs.data_kernel_config is not None:
         named_inputs["data_kernel_config"] = inputs.data_kernel_config
     if inputs.jailer is not None:
         named_inputs["jailer"] = inputs.jailer
@@ -35,16 +46,34 @@ def build_input_document(inputs: PreparationInputs) -> dict[str, Any]:
         named_inputs["xiaoo"] = inputs.xiaoo
     if inputs.workload_image_archive is not None:
         named_inputs["workload_image_archive"] = inputs.workload_image_archive
+    # The base and data profiles usually share the same large source image.
+    digests: dict[Path, str] = {}
     for name, path in sorted(named_inputs.items()):
-        files[name] = sha256_file(path)
-    for digest_name, filename in RELEASE_FILES.items():
+        if path not in digests:
+            digests[path] = sha256_file(path)
+        files[name] = digests[path]
+    for digest_name, filename in inputs.release_files.items():
         files[f"release.{digest_name}"] = sha256_file(inputs.bin_dir / filename)
     for path in sorted(inputs.tool_inputs, key=lambda item: str(item)):
         if path.is_file():
             relative = display_path(path, inputs.repo)
             files[f"tool.{relative}"] = sha256_file(path)
+    if inputs.sandbox_observer:
+        for name in HOST_ALERT_FILES.values():
+            key = f"tool.{HOST_ALERT_DIR}/{name}"
+            if key not in files:
+                files[key] = sha256_file(inputs.repo / HOST_ALERT_DIR / name)
     return {
         "format": 1,
+        "kata_version": version,
+        "bundle_environment": {
+            name: os.environ.get(name) or default
+            for name, default in (
+                ("BUNDLE_SYSROOT", "/"), ("BUNDLE_TARGET_GLIBC", ""), ("EBPF_TRANSPORT", "auto"),
+            )
+        },
+        "runtime_only": inputs.runtime_only,
+        "profiles": list(inputs.profiles),
         "backend": inputs.backend,
         "runtime": inputs.runtime,
         "otel_endpoint": inputs.otel_endpoint,
@@ -83,33 +112,33 @@ def infer_runtime_path(config: Path, backend: str, key: str) -> Path:
 
 # Files whose content ends up in an artifact: the guest, host and workload
 # bundles, the files injected into the Guest images, the Kata configs and the
-# manifest/profile writers. Documentation and the builders of the separately
+# manifest writers. Documentation and the builders of the separately
 # supplied source Guest image and workload image are not artifact inputs.
 _TOOL_INPUT_ROOTS = (
-    "deploy/virtual-container/guest",
-    "deploy/virtual-container/workload",
-    "deploy/virtual-container/vsock-egress/guest-bridge.sh",
-    "deploy/virtual-container/vsock-egress/systemd/actrail-vsock-guest-bridge.service",
-    "deploy/virtual-container/host/argparse_types.py",
-    "deploy/virtual-container/host/prepare-kata-config.py",
-    "deploy/virtual-container/host/prepare-artifacts.py",
-    "deploy/virtual-container/host/v2_artifacts.py",
-    "deploy/virtual-container/host/v2_artifacts_support",
-    "examples/plugins/builtin/otel-http",
-    "examples/plugins/builtin/sandbox-resource-alert",
+    "guest",
+    "workload",
+    "vsock-egress/guest-bridge.sh",
+    "vsock-egress/systemd/actrail-vsock-guest-bridge.service",
+    "host/argparse_types.py",
+    "host/prepare-kata-config.py",
+    "host/prepare-artifacts.py",
+    "host/v2_artifacts.py",
+    "host/v2_artifacts_support",
 )
-_NOT_TOOL_INPUTS = frozenset(
-    {
-        "deploy/virtual-container/guest/build-openeuler-image.sh",
-        "deploy/virtual-container/workload/Containerfile.openEuler",
-    }
-)
+_NOT_TOOL_INPUTS = {
+    TOOLS / "guest/build-openeuler-image.sh",
+    TOOLS / "workload/Containerfile.openEuler",
+}
 
 
-def default_tool_inputs(repo: Path) -> tuple[Path, ...]:
+def default_tool_inputs(repo: Path, *, runtime_only: bool = False) -> tuple[Path, ...]:
+    roots = [TOOLS / name for name in _TOOL_INPUT_ROOTS]
+    if not INSTALLED:
+        roots.append(OTEL_PLUGIN)  # Installed templates are already under guest/.
+    if not runtime_only:
+        roots.append(repo / HOST_ALERT_DIR)
     files: list[Path] = []
-    for relative in _TOOL_INPUT_ROOTS:
-        root = repo / relative
+    for root in roots:
         if root.is_file():
             candidates = [root]
         elif root.is_dir():
@@ -121,35 +150,35 @@ def default_tool_inputs(repo: Path) -> tuple[Path, ...]:
             for path in candidates
             if path.suffix not in {".md", ".pyc"}
             and "__pycache__" not in path.parts
-            and path.relative_to(repo).as_posix() not in _NOT_TOOL_INPUTS
+            and path not in _NOT_TOOL_INPUTS
         )
     return tuple(files)
 
 
-def release_hashes(bin_dir: Path) -> dict[str, str]:
-    return {
-        digest_name: sha256_file(bin_dir / filename)
-        for digest_name, filename in RELEASE_FILES.items()
-    }
-
-
-def source_commit(repo: Path) -> str:
-    result = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "HEAD"],
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
-    return result.stdout.strip() if result.returncode == 0 else "unknown"
+def source_commit(repo: Path, *, log: TextIO | None = None) -> str:
+    if INSTALLED:
+        return "unknown"
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False,
+        )
+    except OSError as error:
+        reason = str(error)
+    else:
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout.strip()
+        reason = f"git rev-parse exited {result.returncode}"
+    if log is not None:
+        print(f"Git revision unavailable: {reason}", file=log)
+    return "unknown"
 
 
 def restore_invoking_user_ownership(
     output_root: Path,
     manifest: Path,
-    profile_path: Path | None,
 ) -> None:
-    if os.geteuid() != 0:
+    if INSTALLED or os.geteuid() != 0:
         return
     try:
         uid = int(os.environ["SUDO_UID"])
@@ -160,8 +189,6 @@ def restore_invoking_user_ownership(
         return
     chown_tree(output_root, uid, gid, recursive=False)
     chown_tree(manifest.parent, uid, gid, recursive=True)
-    if profile_path is not None:
-        chown_tree(profile_path, uid, gid, recursive=False)
 
 
 def chown_tree(path: Path, uid: int, gid: int, *, recursive: bool) -> None:

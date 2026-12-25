@@ -30,26 +30,62 @@ for artifact in \
     || fail "release artifact missing: $artifact; run cargo build --release first"
 done
 
+# Dependency discovery is also used for read-only cache checks.
+BUNDLE_DIR="$BUNDLE_DIR" COPY_OPENSSL=0 "$PREPARE" --print-inputs \
+  >"$WORK_DIR/inputs" 2>"$WORK_DIR/discovery.log" || { cat "$WORK_DIR/discovery.log" >&2; exit 1; }
+[[ -s "$WORK_DIR/inputs" && ! -e "$BUNDLE_DIR" ]] \
+  || fail "dependency resolution wrote a bundle or returned no inputs"
+while IFS= read -r -d '' dependency; do
+  [[ -f "$dependency" ]] || fail "missing resolved dependency: $dependency"
+done <"$WORK_DIR/inputs"
+BUNDLE_DIR="$BUNDLE_DIR" COPY_OPENSSL=0 "$PREPARE" --print-inputs --with-targets >"$WORK_DIR/copies"
+[[ ! -e "$BUNDLE_DIR" ]] || fail "copy discovery wrote a bundle"
+
 install -d "$BUNDLE_DIR"
 printf 'stale\n' >"$BUNDLE_DIR/stale-from-previous-build"
 
-PATH=/usr/bin:/bin \
-BUNDLE_DIR="$BUNDLE_DIR" \
-ACTRAIL_BUILD=0 \
-COPY_OPENSSL=0 \
-EBPF_TRANSPORT=perf-buffer \
-  "$PREPARE" >/dev/null
+(
+  umask 077
+  PATH=/usr/bin:/bin \
+  BUNDLE_DIR="$BUNDLE_DIR" \
+  ACTRAIL_BUILD=0 \
+  COPY_OPENSSL=0 \
+  EBPF_TRANSPORT=perf-buffer \
+    "$PREPARE" >/dev/null
+)
 
 [[ "$(stat -c %a "$WORK_DIR")" == "$PARENT_MODE" ]] \
   || fail "bundle preparation changed the existing parent directory mode"
 [[ "$(stat -c %a "$BUNDLE_DIR")" == 755 ]] \
   || fail "published bundle root is not traversable by the workload user"
+[[ "$(stat -c %a "$BUNDLE_DIR/lib")" == 755 ]] || fail "lib not traversable by workload"
+[[ "$(stat -c %a "$BUNDLE_DIR/openssl.cnf")" == 644 ]] || fail "openssl.cnf not readable by workload"
 [[ ! -e "$BUNDLE_DIR/stale-from-previous-build" ]] \
   || fail "stale bundle file survived rebuild"
+while IFS= read -r -d '' dependency; do
+  IFS= read -r -d '' target || fail "missing copy target for $dependency"
+  printf '%s\0' "$dependency"
+  if [[ -n "$target" ]]; then
+    cmp "$dependency" "$BUNDLE_DIR/$target" || fail "wrong copy of $dependency at $target"
+  fi
+done <"$WORK_DIR/copies" >"$WORK_DIR/sources"
+cmp "$WORK_DIR/inputs" "$WORK_DIR/sources" || fail "copy discovery changed the input list"
+grep -Fzxq 'lib/libssl.so.3' "$WORK_DIR/copies" || fail "libssl SONAME missing from copy targets"
 for library in libcrypto.so.3 libelf.so.1 libssl.so.3 libz.so.1 libzstd.so.1; do
   [[ -f "$BUNDLE_DIR/lib/$library" ]] || fail "dependency closure missing $library"
 done
 [[ ! -e "$BUNDLE_DIR/libelf.so.1" ]] || fail "runtime library leaked into bundle root"
+musl_probe="$TARGET_DIR/libactrail_tls_payload_probe_sync-musl.so"
+if [[ "${COPY_MUSL_PROBE:-1}" == 0 ]] ||
+  grep -Fxq "warning: skipping incompatible musl TLS probe: $musl_probe" "$WORK_DIR/discovery.log"; then
+  if grep -Fzxq -- "$musl_probe" "$WORK_DIR/inputs"; then
+    fail "skipped musl probe included in cache inputs"
+  fi
+  [[ ! -e "$BUNDLE_DIR/lib/$(basename "$musl_probe")" ]] || fail "skipped musl probe copied"
+elif [[ -f "$musl_probe" ]]; then
+  grep -Fzxq -- "$musl_probe" "$WORK_DIR/inputs" || fail "musl TLS probe missing from cache inputs"
+  cmp "$musl_probe" "$BUNDLE_DIR/lib/$(basename "$musl_probe")" || fail "wrong musl TLS probe"
+fi
 [[ -f "$BUNDLE_DIR/BUNDLE-INFO" ]] || fail "BUNDLE-INFO missing"
 grep -Eq '^program_interpreter=/' "$BUNDLE_DIR/BUNDLE-INFO" \
   || fail "BUNDLE-INFO has no absolute program_interpreter"

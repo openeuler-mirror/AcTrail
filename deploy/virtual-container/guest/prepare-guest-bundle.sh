@@ -12,6 +12,7 @@ fail() {
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="${ACTRAIL_REPO_ROOT:-$(cd -- "$SCRIPT_DIR/../../.." && pwd)}"
 BUNDLE_DIR="${BUNDLE_DIR:-$ROOT_DIR/.actrail-guest-bundle}"
+OTEL_PLUGIN_DIR="${ACTRAIL_OTEL_PLUGIN_DIR:-$ROOT_DIR/examples/plugins/builtin/otel-http}"
 BUNDLE_SYSROOT="${BUNDLE_SYSROOT:-/}"
 BUNDLE_TARGET_GLIBC="${BUNDLE_TARGET_GLIBC:-}"
 BUNDLE_OPENSSL="${BUNDLE_OPENSSL:-}"
@@ -20,6 +21,7 @@ BUILD_PROFILE="${BUILD_PROFILE:-release}"
 CARGO_TARGET_SUBDIRECTORY="${CARGO_TARGET_SUBDIRECTORY:-target}"
 ACTRAIL_BUILD="${ACTRAIL_BUILD:-1}"
 COPY_OPENSSL="${COPY_OPENSSL:-1}"
+COPY_MUSL_PROBE="${COPY_MUSL_PROBE:-1}"
 EBPF_TRANSPORT="${EBPF_TRANSPORT:-auto}"
 
 for command_name in find install mktemp readelf readlink realpath sha256sum; do
@@ -33,6 +35,10 @@ esac
 case "$ACTRAIL_BUILD" in
   0|1) ;;
   *) fail "ACTRAIL_BUILD must be 0 or 1; got $ACTRAIL_BUILD" ;;
+esac
+case "$COPY_MUSL_PROBE" in
+  0|1) ;;
+  *) fail "COPY_MUSL_PROBE must be 0 or 1" ;;
 esac
 case "$COPY_OPENSSL" in
   0|1) ;;
@@ -173,6 +179,21 @@ validate_elf() {
   fi
 }
 
+# scripts/build-tls-sync-runtimes.sh can leave its output behind after an ABI
+# check fails. Apply the same checks before hashing or copying the optional probe.
+musl_probe_compatible() {
+  LC_ALL=C readelf -h -d -Ws "$1" 2>/dev/null | awk -v machine="$TARGET_MACHINE" '
+    $1 == "Type:" { shared = ($2 == "DYN") }
+    $1 == "Machine:" {
+      sub(/^[[:space:]]*Machine:[[:space:]]*/, "")
+      arch_ok = ($0 == machine)
+    }
+    $2 == "(NEEDED)" && /libc\.so\.6|ld-linux|libgcc_s/ { bad = 1 }
+    $7 == "UND" && $8 ~ /_dl_find_object|_Unwind_|@GLIBC_/ { bad = 1 }
+    END { exit !(shared && arch_ok && !bad) }
+  '
+}
+
 find_openssl() {
   local candidate=""
   local executable_root=""
@@ -216,6 +237,10 @@ esac
 TARGET_BASE="${CARGO_TARGET_DIR:-$ROOT_DIR/$CARGO_TARGET_SUBDIRECTORY}"
 TARGET_DIR="${ACTRAIL_BIN_DIR:-$TARGET_BASE/$TARGET_SUBDIR}"
 
+if [[ "${1:-}" == --print-inputs ]]; then
+  ACTRAIL_BUILD=0
+  exec 3>&1 1>&2
+fi
 echo "== prepare AcTrail guest bundle =="
 echo "root=$ROOT_DIR"
 echo "bundle=$FINAL_BUNDLE_DIR"
@@ -223,23 +248,23 @@ echo "profile=$BUILD_PROFILE"
 echo "sysroot=$BUNDLE_SYSROOT"
 echo "ebpf_transport=$EBPF_TRANSPORT"
 
+artifacts=(actraild actrailctl actrailviewer libactrail_tls_payload_probe_sync.so)
+packages=(-p daemon -p ctl -p view -p tls_payload_probe_sync)
+if [[ "${BUNDLE_RUNTIME_ONLY:-0}" == 0 ]]; then
+  artifacts+=(actrail-sb)
+  packages+=(-p sb)
+elif [[ "$BUNDLE_RUNTIME_ONLY" == 1 ]]; then
+  COPY_OPENSSL=0
+else
+  fail "BUNDLE_RUNTIME_ONLY must be 0 or 1"
+fi
 if [[ "$ACTRAIL_BUILD" == "1" ]]; then
   ACTRAIL_EBPF_EVENT_TRANSPORT="$EBPF_TRANSPORT" \
-    cargo build "${CARGO_PROFILE_ARGS[@]}" \
-    -p daemon \
-    -p ctl \
-    -p sb \
-    -p view \
-    -p tls_payload_probe_sync
+    cargo build "${CARGO_PROFILE_ARGS[@]}" "${packages[@]}"
 fi
 
-for artifact in \
-  "$TARGET_DIR/actraild" \
-  "$TARGET_DIR/actrailctl" \
-  "$TARGET_DIR/actrail-sb" \
-  "$TARGET_DIR/actrailviewer" \
-  "$TARGET_DIR/libactrail_tls_payload_probe_sync.so"; do
-  [[ -f "$artifact" ]] || fail "build artifact missing: $artifact"
+for name in "${artifacts[@]}"; do
+  [[ -f "$TARGET_DIR/$name" ]] || fail "build artifact missing: $TARGET_DIR/$name"
 done
 
 TARGET_MACHINE="$(elf_machine "$TARGET_DIR/actraild")"
@@ -273,56 +298,48 @@ echo "target_machine=$TARGET_MACHINE"
 echo "target_glibc_max=$TARGET_GLIBC_MAX"
 echo "program_interpreter=$PROGRAM_INTERPRETER"
 
-bundle_parent="$(dirname "$FINAL_BUNDLE_DIR")"
-mkdir -p "$bundle_parent"
-STAGING_DIR="$(mktemp -d "$bundle_parent/.actrail-guest-bundle.XXXXXX")"
-# The published bundle is mounted directly into unprivileged workloads.  Keep
-# mktemp's private parent behavior during setup, but make the bundle root
-# traversable before files are assembled and atomically published.
-chmod 0755 "$STAGING_DIR"
-cleanup_staging() {
-  [[ -n "${STAGING_DIR:-}" && -d "$STAGING_DIR" ]] && rm -rf "$STAGING_DIR"
+# Resolve once per invocation. The host can request this same dependency
+# closure without creating a staging directory or writing a bundle.
+ELF_INPUTS=()
+dependencies=()
+# Keep the standalone path list. The host also needs each copy's destination:
+# a resolved library filename can differ from the SONAME used in the bundle.
+record_input() {
+  dependencies+=("$1")
+  if [[ "$include_targets" == 1 ]]; then
+    dependencies+=("${2:-}")
+  fi
 }
-trap cleanup_staging EXIT
-
-BUNDLE_DIR="$STAGING_DIR"
-install -d \
-  "$BUNDLE_DIR/lib" \
-  "$BUNDLE_DIR/plugins/otel-http"
-install -m 0755 "$TARGET_DIR/actraild" "$BUNDLE_DIR/actraild"
-install -m 0755 "$TARGET_DIR/actrailctl" "$BUNDLE_DIR/actrailctl"
-install -m 0755 "$TARGET_DIR/actrail-sb" "$BUNDLE_DIR/actrail-sb"
-install -m 0755 "$TARGET_DIR/actrailviewer" "$BUNDLE_DIR/actrailviewer"
-install -m 0755 "$TARGET_DIR/libactrail_tls_payload_probe_sync.so" \
-  "$BUNDLE_DIR/libactrail_tls_payload_probe_sync.so"
-
-ELF_INPUTS=(
-  "$BUNDLE_DIR/actraild"
-  "$BUNDLE_DIR/actrailctl"
-  "$BUNDLE_DIR/actrail-sb"
-  "$BUNDLE_DIR/actrailviewer"
-  "$BUNDLE_DIR/libactrail_tls_payload_probe_sync.so"
-)
-
-for artifact in "${ELF_INPUTS[@]}"; do
-  validate_elf "$artifact" "$TARGET_MACHINE" "bundle artifact"
+include_targets=0
+if [[ "${2:-}" == --with-targets ]]; then
+  include_targets=1
+fi
+record_input "$interpreter_source"
+libraries=()
+openssl_source=""
+if [[ -n "${target_libc:-}" && -z "$BUNDLE_TARGET_GLIBC" ]]; then
+  record_input "$target_libc"
+fi
+for name in "${artifacts[@]}"; do
+  validate_elf "$TARGET_DIR/$name" "$TARGET_MACHINE" "bundle artifact"
+  ELF_INPUTS+=("$TARGET_DIR/$name")
 done
-
-for plugin_file in \
-  otel-http.plugin.toml \
-  otel-http.config.toml \
-  otel-http.config.v1.schema.json; do
-  install -m 0644 \
-    "$ROOT_DIR/examples/plugins/builtin/otel-http/$plugin_file" \
-    "$BUNDLE_DIR/plugins/otel-http/$plugin_file"
-done
-
+# The optional musl probe is loaded by traced workloads, not by the glibc daemon.
+musl_probe="$TARGET_DIR/libactrail_tls_payload_probe_sync-musl.so"
+if [[ "$COPY_MUSL_PROBE" == 0 || ! -f "$musl_probe" ]]; then
+  musl_probe=""
+elif musl_probe_compatible "$musl_probe"; then
+  record_input "$musl_probe" "lib/${musl_probe##*/}"
+else
+  echo "warning: skipping incompatible musl TLS probe: $musl_probe" >&2
+  musl_probe=""
+fi
 if [[ "$COPY_OPENSSL" == "1" ]]; then
   openssl_source="$(find_openssl || true)"
   if [[ -n "$openssl_source" ]]; then
     validate_elf "$openssl_source" "$TARGET_MACHINE" "openssl"
-    install -m 0755 "$openssl_source" "$BUNDLE_DIR/openssl"
-    ELF_INPUTS+=("$BUNDLE_DIR/openssl")
+    ELF_INPUTS+=("$openssl_source")
+    record_input "$openssl_source" openssl
   else
     echo "warning: openssl not found in BUNDLE_SYSROOT; guest image must provide it" >&2
   fi
@@ -357,12 +374,58 @@ while [[ "$dependency_index" -lt "${#dependency_queue[@]}" ]]; do
   [[ -n "$library_source" ]] \
     || fail "cannot resolve dependency $soname for '$TARGET_MACHINE' under BUNDLE_SYSROOT=$BUNDLE_SYSROOT"
   validate_elf "$library_source" "$TARGET_MACHINE" "dependency $soname"
-  install -m 0644 "$library_source" "$BUNDLE_DIR/lib/$soname"
+  record_input "$library_source" "lib/$soname"
+  libraries+=("$library_source")
   dependency_seen["$soname"]=copied
   enqueue_dependencies "$library_source"
 done
 
-cat >"$BUNDLE_DIR/openssl.cnf" <<'EOF'
+if [[ "${1:-}" == --print-inputs ]]; then
+  printf '%s\0' "${dependencies[@]}" >&3
+  exit 0
+fi
+
+bundle_parent="$(dirname "$FINAL_BUNDLE_DIR")"
+mkdir -p "$bundle_parent"
+STAGING_DIR="$(mktemp -d "$bundle_parent/.actrail-guest-bundle.XXXXXX")"
+# The published bundle is mounted directly into unprivileged workloads.  Keep
+# mktemp's private parent behavior during setup, but make the bundle root
+# traversable before files are assembled and atomically published.
+chmod 0755 "$STAGING_DIR"
+cleanup_staging() {
+  [[ -n "${STAGING_DIR:-}" && -d "$STAGING_DIR" ]] && rm -rf "$STAGING_DIR"
+}
+trap cleanup_staging EXIT
+
+BUNDLE_DIR="$STAGING_DIR"
+install -d -m 0755 \
+  "$BUNDLE_DIR/lib" \
+  "$BUNDLE_DIR/plugins/otel-http"
+for name in "${artifacts[@]}"; do
+  install -m 0755 "$TARGET_DIR/$name" "$BUNDLE_DIR/$name"
+done
+
+for plugin_file in \
+  otel-http.plugin.toml \
+  otel-http.config.toml \
+  otel-http.config.v1.schema.json; do
+  install -m 0644 \
+    "$OTEL_PLUGIN_DIR/$plugin_file" \
+    "$BUNDLE_DIR/plugins/otel-http/$plugin_file"
+done
+
+if [[ -n "$musl_probe" ]]; then
+  install -m 0644 "$musl_probe" "$BUNDLE_DIR/lib/"
+fi
+if [[ -n "$openssl_source" ]]; then
+  install -m 0755 "$openssl_source" "$BUNDLE_DIR/openssl"
+fi
+for index in "${!libraries[@]}"; do
+  install -m 0644 "${libraries[$index]}" "$BUNDLE_DIR/lib/${dependency_queue[$index]}"
+done
+
+if [[ "${BUNDLE_RUNTIME_ONLY:-0}" == 0 ]]; then
+  cat >"$BUNDLE_DIR/openssl.cnf" <<'EOF'
 openssl_conf = openssl_init
 
 [openssl_init]
@@ -374,6 +437,8 @@ default = default_sect
 [default_sect]
 activate = 1
 EOF
+  chmod 0644 "$BUNDLE_DIR/openssl.cnf"
+fi
 
 cat >"$BUNDLE_DIR/BUNDLE-INFO" <<EOF
 format=1
