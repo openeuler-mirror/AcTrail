@@ -1,6 +1,5 @@
 //! Command-line input for actrailweb.
 
-use std::fs;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -139,7 +138,8 @@ impl WebFlags {
         let text = path
             .as_ref()
             .map(|path| {
-                fs::read_to_string(path)
+                file_permissions::FilePermissions
+                    .read_only(path)
                     .map_err(|error| format!("read config {}: {error}", path.display()))
             })
             .transpose()?;
@@ -215,3 +215,7 @@ impl WebFlags {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/crates/apps/web/args/tests.rs"]
+mod tests;
