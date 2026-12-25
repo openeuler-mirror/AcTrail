@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 /// Bump when the activity extraction rules (`phi`) change in a way that makes
 /// previously trained models incompatible.
-pub const EXTRACTOR_VERSION: u16 = 2;
+pub const EXTRACTOR_VERSION: u16 = 3;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SourceSignature {

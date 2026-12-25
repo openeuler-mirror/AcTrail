@@ -248,27 +248,63 @@ pub fn first_command_token(command_line: &str) -> Option<String> {
         match basename(token).as_str() {
             "sudo" => {
                 index += 1;
-                while let Some(candidate) = tokens.get(index) {
-                    if *candidate == "-u" || *candidate == "--user" {
-                        index += 2;
-                    } else if candidate.starts_with('-') {
-                        index += 1;
-                    } else {
-                        break;
-                    }
-                }
+                index = skip_flags_with_values(
+                    &tokens,
+                    index,
+                    &[
+                        "-u",
+                        "--user",
+                        "-g",
+                        "--group",
+                        "-D",
+                        "--chdir",
+                        "-h",
+                        "--host",
+                        "-p",
+                        "--prompt",
+                        "-C",
+                        "--close-from",
+                        "-r",
+                        "--role",
+                        "-R",
+                        "--chroot",
+                        "-t",
+                        "--type",
+                        "-T",
+                        "--command-timeout",
+                        "-U",
+                        "--other-user",
+                    ],
+                );
             }
             "env" => {
                 index += 1;
-                while let Some(candidate) = tokens.get(index) {
-                    if candidate.starts_with('-') || is_assignment(candidate) {
+                loop {
+                    let before = index;
+                    index =
+                        skip_flags_with_values(&tokens, index, &["-u", "--unset", "-C", "--chdir"]);
+                    while tokens
+                        .get(index)
+                        .is_some_and(|candidate| is_assignment(candidate))
+                    {
                         index += 1;
-                    } else {
+                    }
+                    if index == before {
                         break;
                     }
                 }
             }
-            "time" | "nohup" | "command" | "builtin" | "exec" => {
+            "time" => {
+                index = skip_flags_with_values(
+                    &tokens,
+                    index + 1,
+                    &["-f", "--format", "-o", "--output"],
+                );
+            }
+            "exec" => {
+                index = skip_flags_with_values(&tokens, index + 1, &["-a"]);
+            }
+            "nohup" | "command" | "builtin" => {
                 index = skip_flags(&tokens, index + 1);
             }
             "nice" => {
@@ -285,8 +321,30 @@ pub fn first_command_token(command_line: &str) -> Option<String> {
                     index += 1;
                 }
             }
-            "stdbuf" | "ionice" => {
-                index = skip_flags_with_values(&tokens, index + 1, &[]);
+            "stdbuf" => {
+                index = skip_flags_with_values(
+                    &tokens,
+                    index + 1,
+                    &["-i", "--input", "-o", "--output", "-e", "--error"],
+                );
+            }
+            "ionice" => {
+                index = skip_flags_with_values(
+                    &tokens,
+                    index + 1,
+                    &[
+                        "-c",
+                        "--class",
+                        "-n",
+                        "--classdata",
+                        "-p",
+                        "--pid",
+                        "-P",
+                        "--pgid",
+                        "-u",
+                        "--uid",
+                    ],
+                );
             }
             _ => return Some(normalize_token(token)),
         }
