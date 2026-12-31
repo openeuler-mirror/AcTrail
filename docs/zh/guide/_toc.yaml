@@ -23,14 +23,14 @@ sections:
       - label: 插件管理
         sections:
           - label: 管理插件
-            href: ../operations/plugins/manage.md
+            href: ./plugins/manage.md
           - label: 启用 otel-http
-            href: ../operations/plugins/otel_http.md
+            href: ./plugins/otel_http.md
           - label: 启用 otel-jsonl
-            href: ../operations/plugins/otel_jsonl.md
+            href: ./plugins/otel_jsonl.md
           - label: 启用 activity-anomaly
-            href: ../operations/plugins/activity_anomaly.md
+            href: ./plugins/activity_anomaly.md
       - label: 故障排查
         sections:
           - label: 插件故障排查
-            href: ../operations/troubleshooting/plugins.md
+            href: ./troubleshooting/plugins.md
