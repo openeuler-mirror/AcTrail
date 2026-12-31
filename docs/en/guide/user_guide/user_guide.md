@@ -390,7 +390,7 @@ AcTrail comes with nine official plugins in `/usr/share/actrail/plugins/`. They 
 | `wasm.command-policy-dynamic` | Manage command execution rules dynamically at runtime | `command-policy-dynamic.config.json` (required) |
 | `wasm.network-policy-dynamic` | Manage network connection rules dynamically at runtime | `network-policy-dynamic.config.json` (required) |
 
-When loading the `actrail.activity-anomaly` plugin, explicitly grant permission to read activity and write alerts. Adjust the thresholds for request size, response size, and command duration to match your workload's baseline. For configuration and loading details, see [Enable activity-anomaly](../../operations/plugins/activity_anomaly.md).
+When loading the `actrail.activity-anomaly` plugin, explicitly grant permission to read activity and write alerts. Adjust the thresholds for request size, response size, and command duration to match your workload's baseline. For configuration and loading details, see [Enable activity-anomaly](../plugins/activity_anomaly.md).
 
 ### Configure plugins in the Web UI
 
@@ -431,7 +431,7 @@ Unload the plugin instance. If you used `--persist` when loading the instance, a
 sudo actraild plugin unload --instance <INSTANCE_ID>
 ```
 
-For discovery precedence across directories, the minimum permissions to grant with `--grant`, the list of plugins that start automatically with the daemon, or plugin package upgrades, see [Manage plugins](../../operations/plugins/manage.md).
+For discovery precedence across directories, the minimum permissions to grant with `--grant`, the list of plugins that start automatically with the daemon, or plugin package upgrades, see [Manage plugins](../plugins/manage.md).
 
 ## OTLP trace export
 
@@ -443,7 +443,7 @@ AcTrail supports three ways to export trace data using the standard OpenTelemetr
 | `otel-jsonl` | Local OTLP JSONL file (`exporter = "file"`) or JSON-RPC 2.0 requests over HTTP(S) (`exporter = "json_rpc_http"`) | Write one record per line to a local file (default `/var/lib/actrail/export/live-spans.otlp.jsonl`) or deliver records to a JSON-RPC receiver |
 | `actrailviewer export-otel` | OTLP JSON file | Export a trace snapshot by local trace ID for archiving or offline import |
 
-The following example uses `otel-http` to integrate with OpenTelemetry Collector and Prometheus. To use `otel-jsonl` to write a local JSONL file or send data to a JSON-RPC 2.0 receiver, see [Enable otel-jsonl](../../operations/plugins/otel_jsonl.md). That guide also covers overwrite policies, failure isolation, and retry idempotency.
+The following example uses `otel-http` to integrate with OpenTelemetry Collector and Prometheus. To use `otel-jsonl` to write a local JSONL file or send data to a JSON-RPC 2.0 receiver, see [Enable otel-jsonl](../plugins/otel_jsonl.md). That guide also covers overwrite policies, failure isolation, and retry idempotency.
 
 ### Integrate with OpenTelemetry Collector and Prometheus
 
@@ -535,7 +535,7 @@ Load `otel-http` on the **Plugins** page in the Web UI. Click **Configure** for 
 | `attribute_mode` | Outbound action attributes | `"metadata-only"` | `metadata-only` exports structured metadata. `full` exports the attributes the daemon has already generated |
 | `[action_kinds]` | Outbound action kinds | `default = false` with some actions enabled | Keep `default = false` and enable each action kind you want to allow for export |
 
-For HTTPS/mTLS and custom request headers in production, exporting model and tool content, tuning the deduplication capacity for terminal actions, or troubleshooting dropped-record metrics, see [Enable otel-http](../../operations/plugins/otel_http.md).
+For HTTPS/mTLS and custom request headers in production, exporting model and tool content, tuning the deduplication capacity for terminal actions, or troubleshooting dropped-record metrics, see [Enable otel-http](../plugins/otel_http.md).
 
 #### 5. Query metrics in Prometheus
 
@@ -683,5 +683,5 @@ sudo actrailviewer tls-flow --trace-id <TRACE_ID>
 | A command returns `Permission denied` | The command ran without elevated privileges | Run the command with `sudo` |
 | `sudo actraild start` fails or times out | Port or socket conflict, invalid configuration values, or an environment that is not ready | Check `/var/log/actrail/actraild.log` and run `sudo actrailctl probe --skip-daemon` |
 | A trace is missing processes, payloads, or `llm.call` or `llm.request` actions | The target process did not make the expected request, TLS capture failed, or the data retention policy limited the available data | For the same trace, query `processes`, `payloads`, and `actions` in order. Then use `diagnostics` and `tls-flow` to review errors recorded during collection |
-| A plugin is missing from discovery, reports a permission mismatch on load, or produces no output | A higher-priority directory hides the plugin, `--grant` options are missing or excessive, the configuration was not reloaded, or downstream delivery failed | Compare `[host].capabilities` in `*.plugin.toml` with the supplied `--grant` options. For the full procedure, see [Troubleshoot plugins](../../operations/troubleshooting/plugins.md) |
+| A plugin is missing from discovery, reports a permission mismatch on load, or produces no output | A higher-priority directory hides the plugin, `--grant` options are missing or excessive, the configuration was not reloaded, or downstream delivery failed | Compare `[host].capabilities` in `*.plugin.toml` with the supplied `--grant` options. For the full procedure, see [Troubleshoot plugins](../troubleshooting/plugins.md) |
 | You need to clear local trace history and runtime files | Data needs to be reset after local testing | Run `sudo actraild stop`, then `sudo actrailctl clean` |

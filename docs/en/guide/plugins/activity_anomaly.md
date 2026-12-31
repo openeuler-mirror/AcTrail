@@ -35,15 +35,15 @@ There are no implicit fallback thresholds. The plugin reads its configuration on
 ## Load the plugin
 
 ```bash
-sudo target/release/actraild --config operator.conf plugin load \
-  --manifest /absolute/path/activity-anomaly.plugin.toml \
-  --plugin-config /absolute/path/activity-anomaly.config.json \
+sudo actraild --config /etc/actrail/actraild.conf plugin load \
+  --manifest /usr/share/actrail/plugins/activity-anomaly/activity-anomaly.plugin.toml \
+  --plugin-config /usr/share/actrail/plugins/activity-anomaly/activity-anomaly.config.json \
   --grant trace-activity-read \
   --grant alert-write \
   --instance actrail.activity-anomaly \
   --persist
 
-sudo target/release/actraild --config operator.conf plugin status \
+sudo actraild --config /etc/actrail/actraild.conf plugin status \
   --instance actrail.activity-anomaly
 ```
 

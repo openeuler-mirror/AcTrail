@@ -390,7 +390,7 @@ AcTrail 通过预装插件扩展实时导出、异常告警与动态策略能力
 | `wasm.command-policy-dynamic` | 运行时动态管理命令执行规则 | 必填 `command-policy-dynamic.config.json` |
 | `wasm.network-policy-dynamic` | 运行时动态管理网络连接规则 | 必填 `network-policy-dynamic.config.json` |
 
-加载异常检测插件 `actrail.activity-anomaly` 时须显式授予活动读取与告警写入权限，并按业务基线调整请求、响应体积与命令时长阈值，配置与加载细节见[启用 activity-anomaly](../../operations/plugins/activity_anomaly.md)。
+加载异常检测插件 `actrail.activity-anomaly` 时须显式授予活动读取与告警写入权限，并按业务基线调整请求、响应体积与命令时长阈值，配置与加载细节见[启用 activity-anomaly](../plugins/activity_anomaly.md)。
 
 ### 在 Web 控制台配置插件
 
@@ -431,7 +431,7 @@ sudo actraild plugin status --instance <INSTANCE_ID>
 sudo actraild plugin unload --instance <INSTANCE_ID>
 ```
 
-涉及多目录发现优先级、最小授权（`--grant`）范围、随守护进程自动启动的插件清单或插件包升级流程时，参阅[管理插件](../../operations/plugins/manage.md)。
+涉及多目录发现优先级、最小授权（`--grant`）范围、随守护进程自动启动的插件清单或插件包升级流程时，参阅[管理插件](../plugins/manage.md)。
 
 ## OTLP Trace 导出
 
@@ -443,7 +443,7 @@ AcTrail 支持通过标准 OpenTelemetry（OTLP）接口导出轨迹数据，覆
 | `otel-jsonl` | 本地 OTLP JSONL 文件（`exporter = "file"`）或经 HTTP(S) 发送的 JSON-RPC 2.0 请求（`exporter = "json_rpc_http"`） | 写入本地逐行记录（默认 `/var/lib/actrail/export/live-spans.otlp.jsonl`），或交付给 JSON-RPC 接收端 |
 | `actrailviewer export-otel` | OTLP JSON 文件 | 按本地 Trace 编号导出轨迹快照，用于归档或离线导入 |
 
-下文以 `otel-http` 为例介绍对接 OpenTelemetry Collector 与 Prometheus 的流程；若需使用 `otel-jsonl` 写入本地 JSONL 文件或对接 JSON-RPC 2.0 接收端（含覆写策略、失败隔离与重试幂等说明），参阅[启用 otel-jsonl](../../operations/plugins/otel_jsonl.md)。
+下文以 `otel-http` 为例介绍对接 OpenTelemetry Collector 与 Prometheus 的流程；若需使用 `otel-jsonl` 写入本地 JSONL 文件或对接 JSON-RPC 2.0 接收端（含覆写策略、失败隔离与重试幂等说明），参阅[启用 otel-jsonl](../plugins/otel_jsonl.md)。
 
 ### 对接 OpenTelemetry Collector 与 Prometheus
 
@@ -535,7 +535,7 @@ sudo otelcol-contrib validate --config=/etc/otelcol-contrib/config.yaml && \
 | `attribute_mode` | Outbound action attributes | `"metadata-only"` | `metadata-only` 导出结构化元数据；`full` 导出守护进程已生成的属性 |
 | `[action_kinds]` | Outbound action kinds | `default = false`，部分动作已启用 | 保持 `default = false`，逐项启用允许导出的动作类型 |
 
-生产环境使用 HTTPS/mTLS、自定义请求头，或需要导出模型与工具正文、调整终态去重容量并排查丢弃指标时，参阅[启用 otel-http](../../operations/plugins/otel_http.md)。
+生产环境使用 HTTPS/mTLS、自定义请求头，或需要导出模型与工具正文、调整终态去重容量并排查丢弃指标时，参阅[启用 otel-http](../plugins/otel_http.md)。
 
 #### 5. 在 Prometheus 中查询指标
 
@@ -683,5 +683,5 @@ sudo actrailviewer tls-flow --trace-id <TRACE_ID>
 | 执行命令报 `Permission denied` | 未使用提权身份执行 | 使用 `sudo` 执行命令 |
 | `sudo actraild start` 失败或超时 | 端口或套接字冲突、配置文件有无效值或运行环境未就绪 | 查看 `/var/log/actrail/actraild.log`，并执行 `sudo actrailctl probe --skip-daemon` 排查 |
 | 轨迹中缺少进程、载荷或 `llm.call`、`llm.request` 动作 | 目标进程未执行预期请求、TLS 采集失败或数据保留策略限制 | 对同一轨迹依次查询 `processes`、`payloads` 和 `actions`，再用 `diagnostics` 与 `tls-flow` 查看采集端记录的异常 |
-| 插件未被发现、加载报授权不匹配或运行无输出 | 目录优先级遮蔽、缺少或多余 `--grant`、配置未重新加载或下游交付异常 | 核对 `*.plugin.toml` 中 `[host].capabilities` 与传入的 `--grant`，完整排查步骤见[插件故障排查](../../operations/troubleshooting/plugins.md) |
+| 插件未被发现、加载报授权不匹配或运行无输出 | 目录优先级遮蔽、缺少或多余 `--grant`、配置未重新加载或下游交付异常 | 核对 `*.plugin.toml` 中 `[host].capabilities` 与传入的 `--grant`，完整排查步骤见[插件故障排查](../troubleshooting/plugins.md) |
 | 需要清空本地历史轨迹与运行文件 | 本地测试后需要重置数据 | 先执行 `sudo actraild stop`，再执行 `sudo actrailctl clean` |

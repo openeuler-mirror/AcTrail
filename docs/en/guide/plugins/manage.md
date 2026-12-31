@@ -67,7 +67,7 @@ flowchart LR
 Load a plugin that requires a configuration file.
 
 ```bash
-sudo target/release/actraild --config operator.conf plugin load \
+sudo actraild --config /etc/actrail/actraild.conf plugin load \
   --manifest /absolute/path/my-plugin.plugin.toml \
   --plugin-config /absolute/path/my-plugin.config.toml \
   --instance my.instance
@@ -76,7 +76,7 @@ sudo target/release/actraild --config operator.conf plugin load \
 If the manifest declares host capabilities, grant the minimum permissions required for each one explicitly.
 
 ```bash
-sudo target/release/actraild --config operator.conf plugin load \
+sudo actraild --config /etc/actrail/actraild.conf plugin load \
   --manifest /absolute/path/my-plugin.plugin.toml \
   --instance my.instance \
   --grant context-query
@@ -86,9 +86,9 @@ Loading fails if a required grant is missing or if you grant a capability that t
 specify the scope in the grant. Limit access to the environment variables, rule types, and paths the plugin actually needs.
 
 ```bash
-sudo target/release/actraild --config operator.conf plugin list
-sudo target/release/actraild --config operator.conf plugin status --instance my.instance
-sudo target/release/actraild --config operator.conf plugin unload --instance my.instance
+sudo actraild --config /etc/actrail/actraild.conf plugin list
+sudo actraild --config /etc/actrail/actraild.conf plugin status --instance my.instance
+sudo actraild --config /etc/actrail/actraild.conf plugin unload --instance my.instance
 ```
 
 Start with `plugin status` to check runtime health. The value `state=active` confirms only that a runtime instance exists. For asynchronous
@@ -98,7 +98,7 @@ To restore a runtime registration after a daemon restart, add `--persist` when l
 `--persist` also removes the saved registration.
 
 ```bash
-sudo target/release/actraild --config operator.conf plugin unload \
+sudo actraild --config /etc/actrail/actraild.conf plugin unload \
   --instance my.instance --persist
 ```
 

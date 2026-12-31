@@ -41,4 +41,4 @@ The `active` state confirms only that a runtime instance exists. Also check `las
 
 **Resolution.** Explicitly unload and reload instances loaded at runtime. Restart the daemon to apply startup list changes. Use only one mechanism to manage each instance, either the startup list or a persisted runtime registration.
 
-For routine lifecycle operations, see [Manage plugins](../plugins/manage.md). The plugin API defines the exact interface contracts.
+For routine lifecycle operations, see [Manage plugins](../plugins/manage.md).

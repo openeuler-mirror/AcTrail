@@ -67,12 +67,12 @@ and allow `llm.tool_result`. Before enabling export, verify that local storage, 
 ## Load the plugin
 
 ```bash
-sudo target/release/actraild --config operator.conf plugin load \
-  --manifest /absolute/path/otel-http.plugin.toml \
+sudo actraild --config /etc/actrail/actraild.conf plugin load \
+  --manifest /usr/share/actrail/plugins/otel-http/otel-http.plugin.toml \
   --plugin-config /etc/actrail/plugins/otel-http.config.toml \
   --instance my.otel-http
 
-sudo target/release/actraild --config operator.conf plugin status \
+sudo actraild --config /etc/actrail/actraild.conf plugin status \
   --instance my.otel-http
 ```
 

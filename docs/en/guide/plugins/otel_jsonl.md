@@ -61,12 +61,12 @@ AcTrail always filters out `file.tty_io` upstream. Plugin settings cannot enable
 ## Load the plugin and check its status
 
 ```bash
-sudo target/release/actraild --config operator.conf plugin load \
-  --manifest /absolute/path/otel-jsonl.plugin.toml \
-  --plugin-config /absolute/path/otel-jsonl.config.toml \
+sudo actraild --config /etc/actrail/actraild.conf plugin load \
+  --manifest /usr/share/actrail/plugins/otel-jsonl/otel-jsonl.plugin.toml \
+  --plugin-config /usr/share/actrail/plugins/otel-jsonl/otel-jsonl.config.toml \
   --instance live-otel
 
-sudo target/release/actraild --config operator.conf plugin status --instance live-otel
+sudo actraild --config /etc/actrail/actraild.conf plugin status --instance live-otel
 ```
 
 The plugin initializes only the selected exporter. Updating the runtime configuration in the Web UI rebuilds the built-in consumer
